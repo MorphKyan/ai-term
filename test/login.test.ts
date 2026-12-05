@@ -296,3 +296,56 @@ test('unconfigured username pauses a login batch; skip and cancel preserve compl
   assert.equal(next.status, 'cancelled');
   assert.equal(f.manager.list()[1].status, 'ready');
 });
+
+test('disabled asset rejects SSH and SFTP before touching the gateway', async (t) => {
+  const f = await fixture(t);
+  const config = f.store.config();
+  config.assets[0].enabled = false;
+  f.manager.saveConfig(config);
+  assert.equal(new Store(path.dirname(f.store.configDir)).config().assets[0]?.enabled, false);
+  const disabled = { code: 'ASSET_DISABLED' };
+  await assert.rejects(() => f.manager.ensure('one'), disabled);
+  await assert.rejects(() => f.manager.acquire('one', 'tester'), disabled);
+  await assert.rejects(() => f.manager.importSession('one', 'example', 'example'), disabled);
+  await assert.rejects(() => f.manager.verifyHost('one', 'SHA256:testkey'), disabled);
+  await assert.rejects(() => f.manager.startBatch(['one', 'two']), disabled);
+  await assert.rejects(
+    () => f.manager.sftp({ asset: '127.0.0.1', action: 'list', remotePath: '/' }),
+    disabled,
+  );
+  assert.equal(f.gateway.screens.size, 0);
+  assert.equal(f.gateway.inputs.length, 0);
+
+  config.assets[0].enabled = true;
+  f.manager.saveConfig(config);
+  await f.manager.ensure('one');
+  config.assets[0].enabled = false;
+  assert.throws(() => f.manager.saveConfig(config), { code: 'CONFIG_IN_USE' });
+  assert.equal(f.store.config().assets[0].enabled, true);
+  await f.manager.close('one');
+  f.manager.saveConfig(config);
+  await assert.rejects(() => f.manager.ensure('one'), disabled);
+});
+
+test('serial login skips an asset disabled while waiting for an earlier asset', async (t) => {
+  const f = await fixture(t);
+  const batch = await f.manager.startBatch(['one', 'two']);
+  await eventually(
+    () => f.manager.list()[0].status,
+    (s) => s === 'waiting_code',
+  );
+  const config = f.store.config();
+  config.assets[1].enabled = false;
+  f.manager.saveConfig(config);
+  await f.manager.submitCode('one', '123456');
+  await eventually(
+    () => batch.status,
+    (s) => s === 'completed',
+  );
+  assert.deepEqual(
+    batch.results.map(({ asset }) => asset),
+    ['one', 'two'],
+  );
+  assert.match(batch.results[1].outcome, /停用.*跳过/);
+  assert.equal(f.gateway.screens.has('two'), false);
+});

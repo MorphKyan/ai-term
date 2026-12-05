@@ -309,3 +309,31 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
 });
+
+test('new assets start disabled and only enabled assets can be selected or connected', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '添加资产', exact: true }).click();
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel('服务器名称').fill('disabled-demo');
+  await modal.getByLabel('IP 地址').fill('192.0.2.177');
+  await expect(modal.getByRole('checkbox', { name: /启用资产连接/ })).not.toBeChecked();
+  await modal.getByRole('button', { name: '保存配置' }).click();
+  const card = page.locator('.asset').filter({ hasText: 'disabled-demo' });
+  await expect(card.getByText('已停用')).toBeVisible();
+  await card.locator('.asset-body').click();
+  await expect(page.getByRole('checkbox', { name: '选择 disabled-demo' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '导入已有连接' })).toBeDisabled();
+  const state = await (await request.get('/api/state')).json();
+  expect(
+    state.config.assets.find((asset: { name: string }) => asset.name === 'disabled-demo').enabled,
+  ).toBe(false);
+  await card.getByRole('button', { name: '配置 disabled-demo' }).click();
+  await modal.getByRole('checkbox', { name: /启用资产连接/ }).check();
+  await modal.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+  await expect(page.getByRole('checkbox', { name: '选择 disabled-demo' })).toBeEnabled();
+});

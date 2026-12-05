@@ -15,7 +15,7 @@ import type {
   ExecutionMode,
 } from '../shared.js';
 import { ToolError, accountNamePattern, identifierPattern } from '../shared.js';
-import { Store, configSchema, findAsset } from './store.js';
+import { Store, configSchema, findAsset, requireEnabledAsset } from './store.js';
 import { PortalFiles } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
 import type { SftpArgs } from '../actions.js';
@@ -257,7 +257,8 @@ export class Manager extends EventEmitter {
   }
   async restore() {
     for (const b of this.store.bindings()) {
-      if (!this.store.config().assets.some((a) => a.name === b.asset)) continue;
+      if (!this.store.config().assets.some((a) => a.name === b.asset && a.enabled !== false))
+        continue;
       const s = this.newSession(b.asset);
       s.binding = b;
       if (!(await this.terminal.exists(b))) {
@@ -297,7 +298,7 @@ export class Manager extends EventEmitter {
   }
   async ensure(name: string): Promise<SessionView> {
     return this.queue.run(name, async () => {
-      const a = this.asset(name);
+      const a = requireEnabledAsset(this.asset(name));
       let s = this.sessions.get(name);
       if (s?.binding && (await this.terminal.exists(s.binding))) {
         if (s.status === 'target_closed') {
@@ -515,14 +516,19 @@ export class Manager extends EventEmitter {
     return this.view(s);
   }
   async verifyHost(name: string, fingerprint: string) {
-    const a = this.asset(name);
+    const a = requireEnabledAsset(this.asset(name));
     const c = this.store.config();
     const b = c.bastions.find((b) => b.id === a.bastion)!;
     const scan = await this.hostScanner(b.host, b.port);
     if (!scan.fingerprints.includes(fingerprint))
       throw new ToolError('HOST_KEY_CHANGED', '主机指纹与本次确认值不符。');
-    b.fingerprint = fingerprint;
-    this.portalFiles.configure(this.store.saveConfig(c));
+    const current = this.store.config();
+    requireEnabledAsset(findAsset(current.assets, name));
+    const gateway = current.bastions.find((item) => item.id === b.id);
+    if (!gateway || gateway.host !== b.host || gateway.port !== b.port)
+      throw new ToolError('CONFIG_CHANGED', '堡垒机配置已更改，请重新核实指纹。');
+    gateway.fingerprint = fingerprint;
+    this.portalFiles.configure(this.store.saveConfig(current));
     return this.ensure(name);
   }
   async importSession(name: string, socket: string, tmuxName: string) {
@@ -530,7 +536,7 @@ export class Manager extends EventEmitter {
       throw new ToolError('INVALID_SESSION', 'Invalid tmux session or socket name.');
     return this.queue.run('$registry', () =>
       this.queue.run(name, async () => {
-        this.asset(name);
+        requireEnabledAsset(this.asset(name));
         if (this.sessions.get(name)?.binding)
           throw new ToolError('ALREADY_CONNECTED', '资产已有登记连接，请先关闭。');
         const b = (await this.terminal.list(socket)).find((b) => b.name === tmuxName);
@@ -541,6 +547,7 @@ export class Manager extends EventEmitter {
           )
         )
           throw new ToolError('ALREADY_REGISTERED', '该终端已登记。');
+        requireEnabledAsset(this.asset(name));
         const s = this.newSession(name);
         const screen = await this.terminal.capture(b);
         const lastConnection = [...screen.matchAll(/Connecting to ([^@\s]+)@([\d.]+)/g)].at(-1);
@@ -1188,7 +1195,7 @@ export class Manager extends EventEmitter {
     const selected = this.store
       .config()
       .assets.filter((a) => assets.includes(a.name))
-      .map((a) => a.name);
+      .map((a) => requireEnabledAsset(a).name);
     if (!selected.length) throw new ToolError('EMPTY_BATCH', '请先选择资产。');
     const b: Batch = {
       id: randomUUID(),
@@ -1214,6 +1221,12 @@ export class Manager extends EventEmitter {
           if (b.status !== 'running') continue;
           while (b.index < b.assets.length) {
             const name = b.assets[b.index];
+            const configured = this.store.config().assets.find((a) => a.name === name);
+            if (!configured || configured.enabled === false) {
+              b.results.push({ asset: name, outcome: '资产已移除或停用，已跳过' });
+              b.index++;
+              continue;
+            }
             let s = this.sessions.get(name);
             if (!s || s.status === 'disconnected' || s.status === 'target_closed') {
               await this.ensure(name);
@@ -1288,9 +1301,13 @@ export class Manager extends EventEmitter {
             .join('；'),
       );
     const config = parsed.data;
-    for (const s of this.sessions.values())
-      if (s.binding && !config.assets.some((a) => a.name === s.asset))
+    for (const s of this.sessions.values()) {
+      const asset = config.assets.find((a) => a.name === s.asset);
+      if (s.binding && !asset)
         throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
+      if (asset?.enabled === false && (s.binding || s.status === 'connecting'))
+        throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
+    }
     const c = this.store.saveConfig(config);
     this.portalFiles.configure(c);
     this.change();
@@ -1388,6 +1405,7 @@ export class Manager extends EventEmitter {
       case 'connect':
         return this.ensure(args.asset);
       case 'reconnect':
+        requireEnabledAsset(this.asset(args.asset));
         if (this.sessions.has(args.asset)) await this.close(args.asset);
         return this.ensure(args.asset);
       case 'import':

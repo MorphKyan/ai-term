@@ -145,6 +145,14 @@ export function ConfigEditor({
           <legend>服务器</legend>
           <fieldset>
             <legend>服务器 {assetIndex + 1}</legend>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={asset.enabled !== false}
+                onChange={(event) => updateAsset({ enabled: event.target.checked })}
+              />
+              启用资产连接（SSH / SFTP）
+            </label>
             <div className="config-grid">
               {(['name', 'ip', 'username', 'promptPattern'] as const).map((field) => (
                 <label key={field}>

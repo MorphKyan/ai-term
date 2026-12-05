@@ -16,6 +16,7 @@ export interface Asset {
   username?: string;
   bastion: string;
   promptPattern?: string;
+  enabled?: boolean;
 }
 export interface Config {
   bastions: Bastion[];

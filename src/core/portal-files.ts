@@ -3,7 +3,7 @@ import { ToolError, type Asset, type Bastion, type Config } from '../shared.js';
 import { PortalSession, portalBaseUrl } from './portal.js';
 import { KeyedQueue } from './queue.js';
 import { SftpClient, assertBatchPath, type SftpOptions } from './sftp.js';
-import { Store, findAsset } from './store.js';
+import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { scanHost, saveTrustedKeys } from './tmux.js';
 
 function requiredPath(value: string | undefined, name: string) {
@@ -115,6 +115,7 @@ export class PortalFiles {
     const gateway = config.bastions.find((item) => item.id === bastion.id);
     return (
       current?.ip === asset.ip &&
+      current.enabled !== false &&
       current.username === asset.username &&
       current.bastion === bastion.id &&
       gateway?.host === bastion.host &&
@@ -196,12 +197,14 @@ export class PortalFiles {
         ? requiredPath(args.localPath, 'localPath')
         : undefined;
     const newPath = action === 'rename' ? requiredPath(args.newPath, 'newPath') : undefined;
-    const { name, bastion } = findAsset(this.store.config().assets, args.asset);
+    const { name, bastion } = requireEnabledAsset(
+      findAsset(this.store.config().assets, args.asset),
+    );
     const started = Date.now();
     return this.assetQueue.run(name, async () => {
       options.signal?.throwIfAborted();
       const { client, account } = await this.withPortal(bastion, (portal, gateway, config) => {
-        const asset = findAsset(config.assets, args.asset);
+        const asset = requireEnabledAsset(findAsset(config.assets, args.asset));
         if (asset.name !== name || asset.bastion !== bastion)
           throw new ToolError('CONFIG_CHANGED', '资产配置已更改，请重新发起 SFTP 操作。');
         return this.connect(portal, gateway, asset, args.account, options.signal);

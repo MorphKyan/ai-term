@@ -61,7 +61,9 @@ function App() {
       setAsset(state.config.assets[0]?.name ?? '');
     if (state)
       setSelected((names) =>
-        names.filter((name) => state.config.assets.some((a) => a.name === name)),
+        names.filter((name) =>
+          state.config.assets.some((a) => a.name === name && a.enabled !== false),
+        ),
       );
   }, [state, asset]);
   useEffect(() => {
@@ -107,6 +109,9 @@ function App() {
   }, [tokens, leaseSeconds]);
   const current = state?.sessions.find((s) => s.asset === asset);
   const configAsset = state?.config.assets.find((a) => a.name === asset);
+  const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
+  const enabledNames =
+    state?.config.assets.filter((a) => a.enabled !== false).map((a) => a.name) ?? [];
   const bastion = state?.config.bastions.find((b) => b.id === configAsset?.bastion);
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
@@ -128,7 +133,7 @@ function App() {
     const draft = structuredClone(state!.config);
     if (add) {
       index = draft.assets.length;
-      draft.assets.push({ name: '', ip: '', bastion: draft.bastions[0]?.id ?? '' });
+      draft.assets.push({ name: '', ip: '', bastion: draft.bastions[0]?.id ?? '', enabled: false });
     }
     setConfigInitial(draft);
     setConfigIndex(index);
@@ -199,11 +204,7 @@ function App() {
           <div className="select-tools">
             <button
               onClick={() =>
-                setSelected(
-                  selected.length === state.config.assets.length
-                    ? []
-                    : state.config.assets.map((a) => a.name),
-                )
+                setSelected(selected.length === enabledNames.length ? [] : enabledNames)
               }
             >
               全选 / 清空
@@ -224,7 +225,8 @@ function App() {
                   <input
                     type="checkbox"
                     aria-label={`选择 ${a.name}`}
-                    checked={selected.includes(a.name)}
+                    checked={a.enabled !== false && selected.includes(a.name)}
+                    disabled={a.enabled === false}
                     onChange={(e) =>
                       setSelected(
                         e.target.checked
@@ -252,7 +254,7 @@ function App() {
                     )}
                     <small>
                       <i className={`status-dot ${s.status}`} />
-                      {labels[s.status]}
+                      {a.enabled === false ? '已停用' : labels[s.status]}
                     </small>
                   </button>
                   <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
@@ -376,13 +378,13 @@ function App() {
             <div>
               <button
                 className="primary"
-                disabled={busy || !asset}
+                disabled={busy || !assetEnabled}
                 onClick={() => sessionAction('connect')}
               >
                 {current?.status === 'target_closed' ? '重新选择资产' : '连接 / 复用'}
               </button>
               <button
-                disabled={busy || current?.status === 'disconnected'}
+                disabled={busy || !assetEnabled || current?.status === 'disconnected'}
                 onClick={() => sessionAction('reconnect')}
                 title="结束当前连接并重新登录，需要新的验证码"
               >
@@ -392,7 +394,7 @@ function App() {
                 用户名与密码{bastion && state.credentials[bastion.id] ? ' · 已记住' : ''}
               </button>
               <button
-                disabled={busy}
+                disabled={busy || !assetEnabled}
                 onClick={() =>
                   perform(async () => {
                     setDiscovered(await call('discover'));

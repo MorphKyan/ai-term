@@ -16,6 +16,12 @@ export function findAsset(assets: Asset[], nameOrIp: string): Asset {
   return matches[0];
 }
 
+export function requireEnabledAsset(asset: Asset): Asset {
+  if (asset.enabled === false)
+    throw new ToolError('ASSET_DISABLED', '资产已停用，请先在资产配置中启用连接。');
+  return asset;
+}
+
 const name = z.string().regex(identifierPattern);
 const username = z.string().regex(accountNamePattern);
 const assetSchema = z.object({
@@ -24,6 +30,7 @@ const assetSchema = z.object({
   username: username.optional(),
   bastion: name,
   promptPattern: z.string().max(256).optional(),
+  enabled: z.boolean().optional(),
 });
 export const configSchema = z
   .object({
