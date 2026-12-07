@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createDecipheriv, createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { deflateSync } from 'node:zlib';
 import { Store } from '../src/core/store.js';
 import { Manager } from '../src/core/manager.js';
@@ -16,7 +17,8 @@ import {
   encryptField,
   portalBaseUrl,
 } from '../src/core/portal.js';
-import type { Bastion } from '../src/shared.js';
+import type { Bastion, Binding } from '../src/shared.js';
+import type { Terminal, TerminalBridge } from '../src/core/tmux.js';
 
 const loginSession = '11111111-1111-4111-8111-111111111111';
 const smsSession = '22222222-2222-4222-8222-222222222222';
@@ -191,13 +193,14 @@ async function mockPortal() {
     }
     if (url.pathname === '/shterm/api/deviceAccess/accessUrl' && req.method === 'POST') {
       if (!cookie.includes('SESSION=ok')) return redirect('/shterm/login');
-      const payload = {
-        Host: '127.0.0.1',
-        Port: '22',
-        User: 'tester',
-        PWD: 'OTP:test',
-        st: 'app@10.0.0.5',
-      };
+      let requested: { proto?: string } = {};
+      try {
+        requested = JSON.parse(body);
+      } catch {}
+      const payload =
+        requested.proto === 'ssh'
+          ? { hn: '127.0.0.1', pn: '22', un: 'tester', pw: 'OTP:test', st: 'app@10.0.0.5' }
+          : { Host: '127.0.0.1', Port: '22', User: 'tester', PWD: 'OTP:test', st: 'app@10.0.0.5' };
       return json({
         url: `accessclient://${deflateSync(Buffer.from(JSON.stringify(payload))).toString('base64')}`,
       });
@@ -238,6 +241,7 @@ test('portal login, SMS code, devices and access payload', async (t) => {
   const awaiting = await portal.login('tester', 'secret');
   assert.equal(awaiting.status, 'awaiting_code');
   assert.equal(awaiting.username, 'tester');
+  assert.equal((await portal.probe()).status, 'awaiting_code');
   const loggedIn = await portal.submitCode('123456');
   assert.equal(loggedIn.status, 'logged_in');
 
@@ -249,6 +253,14 @@ test('portal login, SMS code, devices and access payload', async (t) => {
   const access = await portal.sftpTarget(42, 'app', '10.0.0.5');
   assert.equal(access.host, '127.0.0.1');
   assert.equal(access.password, 'OTP:test');
+
+  const ssh = await portal.sshTarget(42, 'app', '10.0.0.5');
+  assert.deepEqual(ssh, {
+    host: '127.0.0.1',
+    port: 22,
+    username: 'tester',
+    password: 'OTP:test',
+  });
 
   const restored = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
   assert.equal(restored.state().status, 'logged_in');
@@ -444,4 +456,87 @@ test('encrypted field matches the portal-side crypto-js output', () => {
     encryptField('secret', 'fe4885d1-a7f5-4fc9-8255-c44cd427373e', iv),
     '__RIS_ENC{5D6ACAFFE8556DFE8C6C2DB4276D6077@00112233445566778899aabbccddeeff@d57c20050549a11fa55ec14a9b6a7f491122edad3749134d1abe6f8c7f115bdc}',
   );
+});
+
+class SshBridge extends EventEmitter implements TerminalBridge {
+  ready = Promise.resolve();
+  close() {}
+}
+
+class SshTerminal implements Terminal {
+  commands: string[] = [];
+  screens = new Map<string, string>();
+  async create(socket: string, name: string, command: string): Promise<Binding> {
+    this.commands.push(command);
+    this.screens.set(name, '[app@local ~]$ ');
+    return { asset: name, socket, name, pane: name };
+  }
+  async exists(_b: Binding) {
+    return true;
+  }
+  async capture(b: Binding) {
+    return this.screens.get(b.name)!;
+  }
+  async send(_b: Binding, _text: string) {}
+  async key(_b: Binding, _key: string) {}
+  async resize(_b: Binding, _cols: number, _rows: number) {}
+  async close(b: Binding) {
+    this.screens.delete(b.name);
+  }
+  async rename(b: Binding, name: string) {
+    return { ...b, name };
+  }
+  async list() {
+    return [];
+  }
+  bridge(_b: Binding) {
+    return new SshBridge();
+  }
+}
+
+test('portal SSH replaces the interactive login and keeps the OTP out of the command line', async (t) => {
+  const mock = await mockPortal();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-ssh-'));
+  const store = new Store(root);
+  const config = store.config();
+  const bastion: Bastion = {
+    id: 'qizhi',
+    name: 'Test portal',
+    host: '10.0.0.9',
+    port: 22,
+    username: 'tester',
+    fingerprint: 'SHA256:testkey',
+    portalUrl: mock.baseUrl,
+  };
+  config.bastions = [bastion];
+  config.assets = [{ name: 'one', ip: '10.0.0.5', username: 'app', bastion: 'qizhi' }];
+  store.saveConfig(config);
+  const login = new PortalSession(store, bastion);
+  assert.equal((await login.login('tester', 'secret')).status, 'awaiting_code');
+  assert.equal((await login.submitCode('123456')).status, 'logged_in');
+  const terminal = new SshTerminal();
+  const manager = new Manager(store, terminal, async () => ({
+    fingerprints: ['SHA256:testkey'],
+    keys: '127.0.0.1 ssh-rsa TESTKEY\n',
+  }));
+  t.after(async () => {
+    manager.dispose();
+    login.close();
+    await mock.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  await manager.ensure('one');
+  await eventually(
+    () => manager.list()[0].status,
+    (status) => status === 'ready',
+  );
+  assert.equal(terminal.commands.length, 1);
+  assert.match(terminal.commands[0], /portal-ssh-one\.sh/);
+  assert.doesNotMatch(terminal.commands[0], /OTP:|Password/);
+  const wrapper = path.join(root, 'state', 'portal-ssh-one.sh');
+  assert.equal(fs.statSync(wrapper).mode & 0o777, 0o700);
+  assert.match(fs.readFileSync(wrapper, 'utf8'), /BASTION_BRIDGE_SSH_PASSWORD/);
+  await manager.close('one');
+  assert.equal(fs.existsSync(wrapper), false);
 });

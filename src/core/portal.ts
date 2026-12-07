@@ -329,6 +329,8 @@ export class PortalSession {
   }
 
   async probe() {
+    // Do not discard a pending SMS challenge while the user is entering it.
+    if (this.current.status === 'awaiting_code') return this.state();
     if (this.hasCookies()) await this.verify(this.current.username ?? this.bastion.username);
     else if (this.current.status === 'logged_in') this.expire();
     return this.state();
@@ -360,6 +362,51 @@ export class PortalSession {
     }));
     this.deviceCache = { at: Date.now(), devices };
     return devices;
+  }
+
+  async sshTarget(dev: number, account: string, ip: string) {
+    this.requireLogin();
+    const response = await this.request('POST', '/api/deviceAccess/accessUrl', {
+      json: {
+        account,
+        misc: {
+          resolution: '1803x1036:maximize',
+          win2008IpListStr: '',
+          isDualAuth: false,
+          recheckCode: '',
+        },
+        proto: 'ssh',
+        dev,
+      },
+      referer: '/business/resourceaccess',
+    });
+    this.assertAuthenticated(response);
+    if (response.status === 403)
+      throw new ToolError('PORTAL_FORBIDDEN', '当前门户账号没有该资产或账号的访问权限。');
+    if (response.status !== 200)
+      throw new ToolError('PORTAL_ACCESS_FAILED', '门户未返回可用的访问地址。');
+    const data = (await response.json()) as any;
+    if (!data || typeof data.url !== 'string')
+      throw new ToolError('PORTAL_ACCESS_FAILED', '门户未返回可用的访问地址。');
+    const { hn, pn, un, pw, st } = decodeAccessClientUrl(data.url);
+    const port = Number(pn);
+    if (
+      typeof hn !== 'string' ||
+      !/^[a-z0-9][a-z0-9.-]*$/i.test(hn) ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      typeof un !== 'string' ||
+      !un ||
+      /[\s\x00]/.test(un) ||
+      typeof pw !== 'string' ||
+      !pw ||
+      /[\r\n\x00]/.test(pw)
+    )
+      throw new ToolError('PORTAL_ACCESS_FAILED', '门户返回的 SSH 访问凭据不完整。');
+    if (st !== `${account}@${ip}`)
+      throw new ToolError('PORTAL_ACCESS_MISMATCH', '门户返回的资产与请求不一致。');
+    return { host: hn, port, username: un, password: pw };
   }
 
   async sftpTarget(dev: number, account: string, ip: string) {

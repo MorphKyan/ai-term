@@ -310,30 +310,42 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
 });
 
-test('new assets start disabled and only enabled assets can be selected or connected', async ({
-  page,
-  request,
-}) => {
+test('asset switches control access from the sidebar and the header', async ({ page, request }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '添加资产', exact: true }).click();
   const modal = page.getByRole('dialog');
   await modal.getByLabel('服务器名称').fill('disabled-demo');
   await modal.getByLabel('IP 地址').fill('192.0.2.177');
-  await expect(modal.getByRole('checkbox', { name: /启用资产连接/ })).not.toBeChecked();
   await modal.getByRole('button', { name: '保存配置' }).click();
   const card = page.locator('.asset').filter({ hasText: 'disabled-demo' });
+  const assetSwitch = card.getByRole('switch', { name: '连接开关 disabled-demo' });
+  const allSwitch = page.getByRole('switch', { name: '全部资产连接' });
+  const connect = page.getByRole('button', { name: '连接 / 复用' });
+  const selection = page.getByRole('checkbox', { name: '选择 disabled-demo' });
   await expect(card.getByText('已停用')).toBeVisible();
+  await expect(assetSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(allSwitch).toHaveAttribute('aria-checked', 'false');
   await card.locator('.asset-body').click();
-  await expect(page.getByRole('checkbox', { name: '选择 disabled-demo' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
+  await expect(selection).toBeDisabled();
+  await expect(connect).toBeDisabled();
   await expect(page.getByRole('button', { name: '导入已有连接' })).toBeDisabled();
   const state = await (await request.get('/api/state')).json();
   expect(
     state.config.assets.find((asset: { name: string }) => asset.name === 'disabled-demo').enabled,
   ).toBe(false);
-  await card.getByRole('button', { name: '配置 disabled-demo' }).click();
-  await modal.getByRole('checkbox', { name: /启用资产连接/ }).check();
-  await modal.getByRole('button', { name: '保存配置' }).click();
-  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
-  await expect(page.getByRole('checkbox', { name: '选择 disabled-demo' })).toBeEnabled();
+  await allSwitch.click();
+  await expect(allSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(assetSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(selection).toBeEnabled();
+  await expect(connect).toBeEnabled();
+  await assetSwitch.click();
+  await expect(assetSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(allSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect(selection).toBeDisabled();
+  await expect(connect).toBeDisabled();
+  const disabled = await (await request.get('/api/state')).json();
+  expect(
+    disabled.config.assets.find((asset: { name: string }) => asset.name === 'disabled-demo')
+      .enabled,
+  ).toBe(false);
 });

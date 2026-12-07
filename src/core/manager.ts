@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
   Asset,
+  Bastion,
   Config,
   Binding,
   SessionView,
@@ -61,6 +63,9 @@ type Session = {
   output: string;
   cursor: number;
   fingerprint?: string;
+  sshHost?: string;
+  sshPort?: number;
+  portalAuthFile?: string;
   extraSecrets: string[];
   passwordSubmitted: boolean;
   codeSubmitted: boolean;
@@ -81,6 +86,7 @@ export class Manager extends EventEmitter {
   private knownSecrets = new Set<string>();
   private readonly portalFiles: PortalFiles;
   private timer: NodeJS.Timeout;
+  private portalTimer: NodeJS.Timeout;
   private disposed = false;
   private readonly runningPort: number;
   constructor(
@@ -102,11 +108,19 @@ export class Manager extends EventEmitter {
     }
     this.timer = setInterval(() => void this.expire(), 1000);
     this.timer.unref();
+    this.portalTimer = setInterval(() => {
+      void this.portalFiles
+        .probe()
+        .then(() => this.change())
+        .catch(() => {});
+    }, 60_000);
+    this.portalTimer.unref();
   }
   private newSession(asset: string): Session {
     const previous = this.sessions.get(asset);
     if (previous?.inspectTimer) clearTimeout(previous.inspectTimer);
     if (previous?.loginTimer) clearTimeout(previous.loginTimer);
+    this.removePortalAuth(previous);
     const s: Session = {
       asset,
       status: 'connecting',
@@ -261,6 +275,8 @@ export class Manager extends EventEmitter {
         continue;
       const s = this.newSession(b.asset);
       s.binding = b;
+      const wrapper = path.join(this.store.stateDir, `portal-ssh-${b.asset}.sh`);
+      if (fs.existsSync(wrapper)) s.portalAuthFile = wrapper;
       if (!(await this.terminal.exists(b))) {
         s.binding = undefined;
         s.status = 'disconnected';
@@ -313,7 +329,17 @@ export class Manager extends EventEmitter {
       s = this.newSession(name);
       const bastion = this.store.config().bastions.find((b) => b.id === a.bastion)!;
       try {
-        const scan = await this.hostScanner(bastion.host, bastion.port);
+        let target: { host: string; port: number; username: string; password: string } | undefined;
+        try {
+          target = await this.portalFiles.sshTarget(a, bastion);
+        } catch (e) {
+          if (!(e instanceof ToolError) || e.code !== 'PORTAL_LOGIN_REQUIRED') throw e;
+        }
+        const host = target?.host ?? bastion.host;
+        const port = target?.port ?? bastion.port;
+        s.sshHost = host;
+        s.sshPort = port;
+        const scan = await this.hostScanner(host, port);
         const match = bastion.fingerprint ? scan.fingerprints.indexOf(bastion.fingerprint) : -1;
         if (match === -1) {
           s.fingerprint = scan.fingerprints[0];
@@ -322,40 +348,14 @@ export class Manager extends EventEmitter {
         }
         saveTrustedKeys(
           this.store.knownHostsPath,
-          bastion.host,
-          bastion.port,
+          host,
+          port,
           scan.keys.trim().split('\n')[match] + '\n',
         );
-        const args = [
-          'ssh',
-          '-tt',
-          '-o',
-          'StrictHostKeyChecking=yes',
-          '-o',
-          'UpdateHostKeys=no',
-          '-o',
-          'GlobalKnownHostsFile=/dev/null',
-          '-o',
-          `UserKnownHostsFile=${this.store.knownHostsPath}`,
-          '-o',
-          'ConnectTimeout=10',
-          '-o',
-          'ServerAliveInterval=30',
-          '-o',
-          'ServerAliveCountMax=3',
-          '-o',
-          'PubkeyAuthentication=no',
-          '-o',
-          'PreferredAuthentications=keyboard-interactive,password',
-          '-p',
-          String(bastion.port),
-          `${bastion.username}@${bastion.host}`,
-        ];
-        s.binding = await this.terminal.create(
-          TMUX_SOCKET,
-          name,
-          'exec ' + args.map(shellQuote).join(' '),
-        );
+        const command = target
+          ? this.portalSshCommand(s, a, target)
+          : 'exec ' + this.legacySshArgs(bastion).map(shellQuote).join(' ');
+        s.binding = await this.terminal.create(TMUX_SOCKET, name, command);
         this.saveBindings();
         await this.connectBridge(s);
         this.armLoginTimeout(s);
@@ -366,6 +366,107 @@ export class Manager extends EventEmitter {
       }
       return this.view(s);
     });
+  }
+  private removePortalAuth(s?: Session) {
+    if (!s?.portalAuthFile) return;
+    try {
+      fs.unlinkSync(s.portalAuthFile);
+    } catch {}
+    s.portalAuthFile = undefined;
+  }
+  private ensureSshAskpass() {
+    const file = path.join(this.store.stateDir, 'portal-ssh-askpass.sh');
+    const script = '#!/bin/sh\nprintf \'%s\\n\' "$BASTION_BRIDGE_SSH_PASSWORD"\n';
+    let current = '';
+    try {
+      current = fs.readFileSync(file, 'utf8');
+    } catch {}
+    if (current !== script) fs.writeFileSync(file, script, { mode: 0o700 });
+    fs.chmodSync(file, 0o700);
+    return file;
+  }
+  private portalSshCommand(
+    s: Session,
+    asset: Asset,
+    target: { host: string; port: number; username: string; password: string },
+  ) {
+    // tmux cannot pass an environment without exposing it in the command line,
+    // so the one-time portal password lives in a private 0700 wrapper file.
+    const askpass = this.ensureSshAskpass();
+    const wrapper = path.join(this.store.stateDir, `portal-ssh-${asset.name}.sh`);
+    const script = [
+      '#!/bin/sh',
+      `export SSH_ASKPASS=${shellQuote(askpass)}`,
+      'export SSH_ASKPASS_REQUIRE=force',
+      `export BASTION_BRIDGE_SSH_PASSWORD=${shellQuote(target.password)}`,
+      'export LC_ALL=C.UTF-8',
+      `exec ${this.sshArgs(target.host, target.port, target.username).map(shellQuote).join(' ')}`,
+      '',
+    ].join('\n');
+    fs.writeFileSync(wrapper, script, { mode: 0o700 });
+    fs.chmodSync(wrapper, 0o700);
+    s.portalAuthFile = wrapper;
+    s.extraSecrets.push(target.password);
+    return 'exec ' + shellQuote(wrapper);
+  }
+  private sshArgs(host: string, port: number, username: string) {
+    return [
+      'ssh',
+      '-tt',
+      '-o',
+      'StrictHostKeyChecking=yes',
+      '-o',
+      'UpdateHostKeys=no',
+      '-o',
+      'GlobalKnownHostsFile=/dev/null',
+      '-o',
+      `UserKnownHostsFile=${this.store.knownHostsPath}`,
+      '-o',
+      'ConnectTimeout=15',
+      '-o',
+      'ServerAliveInterval=30',
+      '-o',
+      'ServerAliveCountMax=3',
+      '-o',
+      'PubkeyAuthentication=no',
+      '-o',
+      'PreferredAuthentications=password',
+      '-o',
+      'NumberOfPasswordPrompts=1',
+      '-o',
+      'LogLevel=ERROR',
+      '-p',
+      String(port),
+      '--',
+      `${username}@${host}`,
+    ];
+  }
+  private legacySshArgs(bastion: Bastion) {
+    return [
+      'ssh',
+      '-tt',
+      '-o',
+      'StrictHostKeyChecking=yes',
+      '-o',
+      'UpdateHostKeys=no',
+      '-o',
+      'GlobalKnownHostsFile=/dev/null',
+      '-o',
+      `UserKnownHostsFile=${this.store.knownHostsPath}`,
+      '-o',
+      'ConnectTimeout=10',
+      '-o',
+      'ServerAliveInterval=30',
+      '-o',
+      'ServerAliveCountMax=3',
+      '-o',
+      'PubkeyAuthentication=no',
+      '-o',
+      'PreferredAuthentications=keyboard-interactive,password',
+      '-p',
+      String(bastion.port),
+      `${bastion.username}@${bastion.host}`,
+    ];
   }
   private async inspect(s: Session) {
     if (
@@ -519,7 +620,8 @@ export class Manager extends EventEmitter {
     const a = requireEnabledAsset(this.asset(name));
     const c = this.store.config();
     const b = c.bastions.find((b) => b.id === a.bastion)!;
-    const scan = await this.hostScanner(b.host, b.port);
+    const s = this.sessions.get(name);
+    const scan = await this.hostScanner(s?.sshHost ?? b.host, s?.sshPort ?? b.port);
     if (!scan.fingerprints.includes(fingerprint))
       throw new ToolError('HOST_KEY_CHANGED', '主机指纹与本次确认值不符。');
     const current = this.store.config();
@@ -1184,6 +1286,7 @@ export class Manager extends EventEmitter {
       this.endAbnormally(s, 'unknown', '连接被人工关闭。');
       s.binding = undefined;
       s.lease = undefined;
+      this.removePortalAuth(s);
       this.setStatus(s, 'disconnected');
       this.saveBindings();
       return this.view(s);
@@ -1463,6 +1566,7 @@ export class Manager extends EventEmitter {
   dispose() {
     this.disposed = true;
     clearInterval(this.timer);
+    clearInterval(this.portalTimer);
     for (const s of this.sessions.values()) {
       if (s.inspectTimer) clearTimeout(s.inspectTimer);
       if (s.loginTimer) clearTimeout(s.loginTimer);

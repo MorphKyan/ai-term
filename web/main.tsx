@@ -112,6 +112,9 @@ function App() {
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
   const enabledNames =
     state?.config.assets.filter((a) => a.enabled !== false).map((a) => a.name) ?? [];
+  const allEnabled =
+    Boolean(state?.config.assets.length) &&
+    (state?.config.assets.every((a) => a.enabled !== false) ?? false);
   const bastion = state?.config.bastions.find((b) => b.id === configAsset?.bastion);
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
@@ -139,6 +142,14 @@ function App() {
     setConfigIndex(index);
     setCloseRequest(0);
     setModal('config');
+  }
+  function setEnabled(enabled: boolean, names?: string[]) {
+    const config = structuredClone(state!.config);
+    for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
+    return perform(async () => {
+      await call('config_save', { config });
+      setState(await (await fetch('/api/state')).json());
+    });
   }
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
@@ -184,6 +195,21 @@ function App() {
               <span className="portal-label">{portalLabels[portal?.status ?? 'logged_out']}</span>
             </button>
           )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={allEnabled}
+            aria-label="全部资产连接"
+            className={`switch global-switch ${allEnabled ? 'on' : ''}`}
+            disabled={busy || !state.config.assets.length}
+            title={allEnabled ? '停用全部资产连接' : '启用全部资产连接'}
+            onClick={() => void setEnabled(!allEnabled)}
+          >
+            <span className="switch-track">
+              <span className="switch-knob" />
+            </span>
+            <span className="switch-label">全部资产</span>
+          </button>
           <button onClick={() => openConfig()}>系统配置</button>
         </div>
       </header>
@@ -256,6 +282,20 @@ function App() {
                       <i className={`status-dot ${s.status}`} />
                       {a.enabled === false ? '已停用' : labels[s.status]}
                     </small>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={a.enabled !== false}
+                    aria-label={`连接开关 ${a.name}`}
+                    className={`switch asset-switch ${a.enabled !== false ? 'on' : ''}`}
+                    disabled={busy}
+                    title={a.enabled === false ? '启用此资产的连接' : '停用此资产的连接'}
+                    onClick={() => void setEnabled(a.enabled === false, [a.name])}
+                  >
+                    <span className="switch-track">
+                      <span className="switch-knob" />
+                    </span>
                   </button>
                   <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
                     配置

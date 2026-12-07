@@ -60,7 +60,7 @@ export function ConfigEditor({
     >
       {assetIndex !== undefined && (
         <p>
-          连接参数修改后在下次连接生效；删除或重命名已连接资产前需关闭连接。密码通过“用户名与密码”单独设置。
+          连接参数修改后在下次连接生效；删除或重命名已连接资产前需关闭连接。连接开关在左侧资产栏，密码通过“用户名与密码”单独设置。
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -145,14 +145,6 @@ export function ConfigEditor({
           <legend>服务器</legend>
           <fieldset>
             <legend>服务器 {assetIndex + 1}</legend>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={asset.enabled !== false}
-                onChange={(event) => updateAsset({ enabled: event.target.checked })}
-              />
-              启用资产连接（SSH / SFTP）
-            </label>
             <div className="config-grid">
               {(['name', 'ip', 'username', 'promptPattern'] as const).map((field) => (
                 <label key={field}>

@@ -57,7 +57,15 @@ export class PortalFiles {
 
   async probe() {
     await Promise.allSettled(
-      this.store.config().bastions.map(({ id }) => this.withPortal(id, (portal) => portal.probe())),
+      this.store.config().bastions.map(({ id }) =>
+        this.withPortal(id, async (portal) => {
+          try {
+            await portal.probe();
+          } finally {
+            if (portal.state().status !== 'logged_in') this.closeClients(id);
+          }
+        }),
+      ),
     );
   }
 
@@ -125,6 +133,37 @@ export class PortalFiles {
     );
   }
 
+  private async selectDevice(portal: PortalSession, asset: Asset, requested?: string) {
+    const device = (await portal.devices()).find((item) => item.ip === asset.ip);
+    if (!device) throw new ToolError('PORTAL_ASSET_NOT_FOUND', '门户中未找到该资产的访问入口。');
+    const supports = (account: string) =>
+      !device.accounts.length || device.accounts.includes(account);
+    if (requested && !supports(requested))
+      throw new ToolError('PORTAL_ACCOUNT_INVALID', `门户中该资产没有账号 ${requested}。`);
+    const account =
+      requested ??
+      (asset.username && supports(asset.username) ? asset.username : undefined) ??
+      (device.accounts.length === 1 ? device.accounts[0] : undefined);
+    if (!account)
+      throw new ToolError(
+        'PORTAL_ACCOUNT_REQUIRED',
+        device.accounts.length
+          ? `请指定登录账号：${device.accounts.join('、')}`
+          : '请先在资产配置中填写登录账号。',
+      );
+    return { device, account };
+  }
+
+  async sshTarget(asset: Asset, bastion: Bastion) {
+    return this.withPortal(bastion.id, async (portal, _gateway, config) => {
+      const current = requireEnabledAsset(findAsset(config.assets, asset.name));
+      if (current.ip !== asset.ip || current.bastion !== bastion.id)
+        throw new ToolError('CONFIG_CHANGED', '资产配置已更改，请重新发起 SSH 连接。');
+      const { device, account } = await this.selectDevice(portal, current);
+      return portal.sshTarget(device.id, account, current.ip);
+    });
+  }
+
   private async connect(
     portal: PortalSession,
     bastion: Bastion,
@@ -134,23 +173,7 @@ export class PortalFiles {
   ) {
     try {
       signal?.throwIfAborted();
-      const device = (await portal.devices()).find((item) => item.ip === asset.ip);
-      if (!device) throw new ToolError('PORTAL_ASSET_NOT_FOUND', '门户中未找到该资产的访问入口。');
-      const supports = (account: string) =>
-        !device.accounts.length || device.accounts.includes(account);
-      if (requested && !supports(requested))
-        throw new ToolError('SFTP_ACCOUNT_INVALID', `门户中该资产没有账号 ${requested}。`);
-      const account =
-        requested ??
-        (asset.username && supports(asset.username) ? asset.username : undefined) ??
-        (device.accounts.length === 1 ? device.accounts[0] : undefined);
-      if (!account)
-        throw new ToolError(
-          'SFTP_ACCOUNT_REQUIRED',
-          device.accounts.length
-            ? `请指定登录账号：${device.accounts.join('、')}`
-            : '请先在资产配置中填写登录账号。',
-        );
+      const { device, account } = await this.selectDevice(portal, asset, requested);
 
       const existing = this.clients.get(asset.name);
       if (
