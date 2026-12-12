@@ -168,12 +168,10 @@ export function FilePanel({
             >
               ↑
             </button>
-            <input
-              aria-label="远程目录"
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onBlur={() => setPath(dir)}
-            />
+            <input aria-label="远程目录" value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="submit" disabled={!!busy || !path.trim() || path === dir}>
+              打开
+            </button>
             <button type="button" disabled={!!busy} onClick={() => visit(dir)}>
               刷新
             </button>
