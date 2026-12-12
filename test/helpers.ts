@@ -58,13 +58,20 @@ export async function localShell(asset = 'local-test', port?: number) {
 
 export async function localFixture() {
   const shell = await localShell();
-  const manager = new Manager(shell.store, shell.terminal);
+  const managers: Manager[] = [];
+  const createManager = () => {
+    const managed = new Manager(shell.store, shell.terminal);
+    managers.push(managed);
+    return managed;
+  };
+  const manager = createManager();
   await manager.importSession('local-test', shell.socket, 'fixture');
   return {
     ...shell,
     manager,
+    createManager,
     cleanup: () => {
-      manager.dispose();
+      while (managers.length) managers.pop()!.dispose();
       return shell.cleanup();
     },
   };

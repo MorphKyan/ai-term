@@ -7,18 +7,10 @@ import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from
 import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
-import { CommandPanel } from './command-panel';
+import { CommandPanel, type CommandDraft } from './command-panel';
 import { labels } from './status-labels';
-import type { Config, SessionView, Batch, Operation, Binding, PortalState } from '../src/shared';
-
-type State = {
-  config: Config;
-  sessions: SessionView[];
-  batches: Batch[];
-  operations: Operation[];
-  portal: Record<string, PortalState>;
-  portalCredentials: Record<string, boolean>;
-};
+import type { Config, SessionView, Binding, PortalState } from '../src/shared';
+import { parseSnapshot, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -32,25 +24,59 @@ const stateStreamLabels = {
   disconnected: '已断开',
 };
 function App() {
-  const [state, setState] = useState<State>();
+  const [state, setState] = useState<Snapshot>();
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
+  const [runningOnly, setRunningOnly] = useState(false);
+  const [assetAvailability, setAssetAvailability] = useState('all');
+  const [sortAssets, setSortAssets] = useState(false);
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('aiterm:favorites') ?? '[]');
+      return Array.isArray(saved)
+        ? saved.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('aiterm:favorites', JSON.stringify(favorites));
+    } catch {
+      /* persistence is optional */
+    }
+  }, [favorites]);
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
+  const [terminalFont, setTerminalFont] = useState(13);
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
+  const configRevisionAtOpen = useRef<string>(undefined);
   const [closeRequest, setCloseRequest] = useState(0);
   const [busy, setBusy] = useState(false);
+  const requestPending = useRef(false);
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
+  const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modal) return;
+    const launcher = document.activeElement;
+    dialog.current?.focus();
+    return () => {
+      if (launcher instanceof HTMLElement && launcher.isConnected) launcher.focus();
+    };
+  }, [modal]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
@@ -81,13 +107,26 @@ function App() {
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
     const events = new EventSource('/api/events');
+    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
     events.onmessage = (event) => {
-      setState(JSON.parse(event.data));
-      setStateStream('online');
+      try {
+        const next = parseSnapshot(JSON.parse(event.data));
+        if (!next) throw new Error('invalid snapshot');
+        clearTimeout(initialTimeout);
+        setState(next);
+        setStateStream('online');
+      } catch {
+        setStateStream('reconnecting');
+      }
     };
-    events.onerror = () =>
+    events.onerror = () => {
+      clearTimeout(initialTimeout);
       setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
-    return () => events.close();
+    };
+    return () => {
+      clearTimeout(initialTimeout);
+      events.close();
+    };
   }, [connectionAttempt]);
   useEffect(() => {
     if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
@@ -140,6 +179,13 @@ function App() {
       window.removeEventListener('online', resume);
     };
   }, [tokens, leaseSeconds]);
+  useEffect(() => {
+    if (!state || (asset && !state.config.assets.some((a) => a.name === assetOf(asset)))) return;
+    const url = new URL(location.href);
+    if (asset) url.searchParams.set('asset', asset);
+    else url.searchParams.delete('asset');
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }, [asset, state]);
   const current = state?.sessions.find((s) => s.asset === asset);
   const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
@@ -149,9 +195,19 @@ function App() {
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
   );
+  const draftKey = JSON.stringify([
+    asset,
+    configAsset?.ip,
+    configAsset?.username,
+    portalBastion?.id,
+    portalBastion?.host,
+    portalBastion?.portalUrl,
+  ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
   const token = tokens[asset];
   async function perform<T>(fn: () => Promise<T>) {
+    if (requestPending.current) return;
+    requestPending.current = true;
     setBusy(true);
     setNotice('');
     try {
@@ -159,10 +215,12 @@ function App() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
     } finally {
+      requestPending.current = false;
       setBusy(false);
     }
   }
   function openConfig(index?: number, add = false) {
+    configRevisionAtOpen.current = state!.configRevision;
     const draft = structuredClone(state!.config);
     if (add) {
       index = draft.assets.length;
@@ -173,12 +231,24 @@ function App() {
     setCloseRequest(0);
     setModal('config');
   }
+  async function saveAndRefresh(config: Config, expectedRevision: string) {
+    await call('config_save', { config, expectedRevision });
+    try {
+      const response = await fetch('/api/state');
+      const refreshed = response.ok ? parseSnapshot(await response.json()) : undefined;
+      if (!refreshed) throw new Error('invalid snapshot');
+      setState(refreshed);
+      return true;
+    } catch {
+      setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
+      return false;
+    }
+  }
   function setEnabled(enabled: boolean, names?: string[]) {
     const config = structuredClone(state!.config);
     for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
     return perform(async () => {
-      await call('config_save', { config });
-      setState(await (await fetch('/api/state')).json());
+      await saveAndRefresh(config, state!.configRevision);
     });
   }
   function sessionAction(action: string, extra = {}) {
@@ -234,10 +304,18 @@ function App() {
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
-    const rows = groups.get(a.name)!;
+    if (favoriteOnly && !favorites.includes(a.name)) return [];
+    if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
+      return [];
+    const rows: SessionView[] = groups.get(a.name) ?? [
+      { asset: a.name, ip: a.ip, status: 'disconnected' },
+    ];
     const stats = connectionStats(rows);
     const matching = rows.filter(
-      (row) => (!occupiedOnly || row.lease) && matchesAsset(a, row, query),
+      (row) =>
+        (!occupiedOnly || row.lease) &&
+        (!runningOnly || row.activeOperation) &&
+        matchesAsset(a, row, query),
     );
     const s =
       matching.find((row) => row.activeOperation) ??
@@ -246,9 +324,14 @@ function App() {
       matching[0];
     return s ? [{ a, index, s, stats }] : [];
   });
+  if (sortAssets)
+    visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
-  const filtering = Boolean(query.trim() || occupiedOnly);
+  const filtering = Boolean(
+    query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
+  );
+  const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
@@ -333,11 +416,41 @@ function App() {
               placeholder="名称、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button
+              type="button"
+              aria-pressed={favoriteOnly}
+              onClick={() => setFavoriteOnly(!favoriteOnly)}
+            >
+              只看收藏
+            </button>
+            <button
+              type="button"
+              aria-pressed={runningOnly}
+              onClick={() => setRunningOnly(!runningOnly)}
+            >
+              执行中
+            </button>
             <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
               占用中
             </button>
           </div>
           <div className="select-tools">
+            <select
+              aria-label="资产启用状态"
+              value={assetAvailability}
+              onChange={(event) => setAssetAvailability(event.target.value)}
+            >
+              <option value="all">全部状态</option>
+              <option value="enabled">已启用</option>
+              <option value="disabled">已停用</option>
+            </select>
+            <button
+              type="button"
+              aria-pressed={sortAssets}
+              onClick={() => setSortAssets(!sortAssets)}
+            >
+              按名称排序
+            </button>
             <button
               disabled={!enabledNames.length}
               onClick={() => {
@@ -362,13 +475,45 @@ function App() {
               串行登录 ({visibleSelection.length})
             </button>
           </div>
-          {filtering && !visibleAssets.length && (
+          {filtering &&
+            configAsset &&
+            !visibleAssets.some(({ a }) => a.name === configAsset.name) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setOccupiedOnly(false);
+                  setAssetAvailability('all');
+                  setFavoriteOnly(false);
+                  setRunningOnly(false);
+                }}
+              >
+                显示当前资产
+              </button>
+            )}
+          {selected.length > 0 && (
+            <button type="button" onClick={() => setSelected([])}>
+              取消全部勾选 ({selected.length})
+            </button>
+          )}
+          {filtering && hiddenSelectionCount > 0 && (
+            <small role="status">
+              另有 {hiddenSelectionCount} 个已选资产被筛选隐藏，不会加入本批。
+            </small>
+          )}
+          {!state.config.assets.length && (
+            <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
+          )}
+          {state.config.assets.length > 0 && filtering && !visibleAssets.length && (
             <p className="asset-empty">
               没有匹配的资产。
               <button
                 onClick={() => {
                   setQuery('');
                   setOccupiedOnly(false);
+                  setAssetAvailability('all');
+                  setFavoriteOnly(false);
+                  setRunningOnly(false);
                 }}
               >
                 清除筛选
@@ -394,6 +539,7 @@ function App() {
                   />
                   <button
                     className="asset-body"
+                    aria-current={assetOf(asset) === a.name ? 'true' : undefined}
                     onClick={() => {
                       setAsset(s.asset);
                     }}
@@ -433,6 +579,20 @@ function App() {
                     <span className="switch-track">
                       <span className="switch-knob" />
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`收藏 ${a.name}`}
+                    aria-pressed={favorites.includes(a.name)}
+                    onClick={() =>
+                      setFavorites((saved) =>
+                        saved.includes(a.name)
+                          ? saved.filter((x) => x !== a.name)
+                          : [...saved, a.name],
+                      )
+                    }
+                  >
+                    {favorites.includes(a.name) ? '★' : '☆'}
                   </button>
                   <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
                     配置
@@ -542,6 +702,11 @@ function App() {
               </div>
             </div>
           )}
+          {configAsset && !assetEnabled && (
+            <p className="session-message">
+              此资产已停用。要建立新连接，请先在侧栏打开它的连接开关。
+            </p>
+          )}
           {current?.message && <p className="session-message">{current.message}</p>}
           {current?.status === 'needs_host_verification' && (
             <div className="challenge host-key">
@@ -627,6 +792,20 @@ function App() {
             <div className="terminal-shell">
               <div className="terminal-title">
                 <span>● ● ●</span>
+                <label>
+                  字号{' '}
+                  <select
+                    aria-label="终端字号"
+                    value={terminalFont}
+                    onChange={(event) => setTerminalFont(Number(event.target.value))}
+                  >
+                    {[11, 13, 15, 17, 19].map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <span>
                   {asset && !terminalOnline
                     ? '终端重连中…'
@@ -642,6 +821,7 @@ function App() {
                   key={asset}
                   asset={asset}
                   token={token}
+                  fontSize={terminalFont}
                   report={setNotice}
                   onConnection={setTerminalOnline}
                 />
@@ -678,12 +858,16 @@ function App() {
               <button
                 className="danger"
                 disabled={busy || Boolean(current?.lease) || current?.status === 'disconnected'}
-                onClick={() =>
-                  perform(async () => {
+                onClick={() => {
+                  if (!window.confirm(`关闭 ${asset} 的 SSH 连接？此操作会结束当前 Shell。`))
+                    return;
+                  void perform(async () => {
                     await call('close', { asset });
-                    setAsset(assetOf(asset));
-                  })
-                }
+                    setAsset((selectedAsset) =>
+                      selectedAsset === asset ? assetOf(asset) : selectedAsset,
+                    );
+                  });
+                }}
               >
                 关闭连接
               </button>
@@ -706,12 +890,14 @@ function App() {
             </details>
           )}
           <CommandPanel
-            key={asset}
+            key={draftKey}
             asset={asset}
             ready={!occupiedByOther && current?.status === 'ready'}
             token={token}
             busy={busy}
             operations={recent}
+            drafts={commandDrafts.current}
+            draftKey={draftKey}
             perform={perform}
             notice={setNotice}
           />
@@ -742,9 +928,40 @@ function App() {
           }}
         >
           <div
+            ref={dialog}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="配置与连接"
+            onKeyDown={(event) => {
+              if (event.key === 'Tab') {
+                const stops = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>(
+                    'button, input, textarea, select, summary, a[href], [tabindex]',
+                  ),
+                ).filter(
+                  (element) =>
+                    element.tabIndex >= 0 &&
+                    !element.matches(':disabled') &&
+                    element.getClientRects().length,
+                );
+                const active = document.activeElement;
+                const index = stops.findIndex((element) => element === active);
+                if (
+                  !stops.length ||
+                  index === -1 ||
+                  (event.shiftKey ? index === 0 : index === stops.length - 1)
+                ) {
+                  event.preventDefault();
+                  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+                }
+                return;
+              }
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing || busy) return;
+              event.preventDefault();
+              if (modal === 'config') setCloseRequest((n) => n + 1);
+              else setModal(undefined);
+            }}
             className={`modal ${modal === 'config' ? 'wide' : ''}`}
           >
             <div className="section-top">
@@ -787,12 +1004,21 @@ function App() {
                 close={() => setModal(undefined)}
                 busy={busy}
                 save={async (config) => {
+                  const expectedRevision = configRevisionAtOpen.current;
+                  if (!expectedRevision || expectedRevision !== state.configRevision)
+                    throw new Error(
+                      '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
+                    );
+                  if (requestPending.current) return;
+                  requestPending.current = true;
                   setBusy(true);
                   try {
-                    await call('config_save', { config });
-                    setState(await (await fetch('/api/state')).json());
+                    const refreshed = await saveAndRefresh(config, expectedRevision);
                     setModal(undefined);
+                    if (refreshed && config.port !== state.config.port)
+                      setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
                   } finally {
+                    requestPending.current = false;
                     setBusy(false);
                   }
                 }}

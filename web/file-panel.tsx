@@ -11,10 +11,49 @@ interface Edit {
   file: string;
   status: string;
 }
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+function readEntries(value: unknown): Entry[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (e): e is Entry =>
+        record(e) &&
+        typeof e.name === 'string' &&
+        typeof e.path === 'string' &&
+        e.path.startsWith('/') &&
+        typeof e.type === 'string' &&
+        typeof e.size === 'number' &&
+        Number.isFinite(e.size) &&
+        typeof e.mtime === 'number' &&
+        Number.isFinite(e.mtime),
+    )
+  ) {
+    throw new Error('目录数据无效，已保留上次读取的内容。');
+  }
+  return value;
+}
+function readEdits(value: unknown): Edit[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (e): e is Edit =>
+        record(e) &&
+        typeof e.remotePath === 'string' &&
+        typeof e.file === 'string' &&
+        typeof e.status === 'string',
+    )
+  ) {
+    throw new Error('无法确认编辑状态。');
+  }
+  return value;
+}
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-function compareEntries(a: Entry, b: Entry) {
+function compareEntries(a: Entry, b: Entry, order: string) {
   return (
     Number(b.type === 'directory') - Number(a.type === 'directory') ||
+    (order === 'size' ? b.size - a.size : order === 'mtime' ? b.mtime - a.mtime : 0) ||
     fileNameOrder.compare(a.name, b.name) ||
     (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
@@ -41,16 +80,29 @@ export function FilePanel({
   login: () => void;
 }) {
   const [dir, setDir] = useState('/');
+  const listedDir = useRef('/');
+  const [previousDir, setPreviousDir] = useState<string>();
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
+  const [sortOrder, setSortOrder] = useState('name');
+  const [entryType, setEntryType] = useState('all');
+  const [rowLimit, setRowLimit] = useState(100);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
+  const [copyMessage, setCopyMessage] = useState('');
+  const [uploadMessage, setUploadMessage] = useState('');
+  const [uploadDraft, setUploadDraft] = useState<{ files: File[]; destination: string }>();
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
+  const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const actionPending = useRef(false);
+  const uploadController = useRef<AbortController>(undefined);
+  useEffect(() => () => uploadController.current?.abort(), [online]);
   const request = useCallback(
-    async (action: string, remotePath = '/', file?: File) => {
+    async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
         method: 'POST',
         headers: {
@@ -60,9 +112,25 @@ export function FilePanel({
           ...(file ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
         body: file,
+        signal,
       });
-      if (!res.ok) throw new Error((await res.json()).error?.message || '文件操作失败');
+      if (!res.ok) {
+        const failure: unknown = await res.json().catch(() => undefined);
+        const error =
+          failure && typeof failure === 'object' && 'error' in failure ? failure.error : undefined;
+        const message =
+          error && typeof error === 'object' && 'message' in error ? error.message : undefined;
+        throw new Error(
+          typeof message === 'string' && message ? message : '文件操作失败，请检查连接后重试。',
+        );
+      }
       if (action === 'download') {
+        if (
+          res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
+          'application/octet-stream'
+        ) {
+          throw new Error('未收到有效文件，请检查连接后重试。');
+        }
         const a = document.createElement('a');
         a.href = URL.createObjectURL(await res.blob());
         a.download = remotePath.split('/').pop()!;
@@ -75,6 +143,8 @@ export function FilePanel({
     [asset, token],
   );
   const perform = useCallback(async (message: string, task: () => Promise<void>) => {
+    if (actionPending.current) return;
+    actionPending.current = true;
     setBusy(message);
     setError('');
     try {
@@ -82,6 +152,7 @@ export function FilePanel({
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
+      actionPending.current = false;
       setBusy('');
     }
   }, []);
@@ -98,9 +169,16 @@ export function FilePanel({
             return out;
           }, [])
           .join('/');
-      const items = await request('list', normalized);
-      setEntries([...(items as Entry[])].sort(compareEntries));
+      const items = readEntries(await request('list', normalized));
+      setEntries(items);
+      if (listedDir.current !== normalized) {
+        setFilter('');
+        setRowLimit(100);
+        setPreviousDir(listedDir.current);
+      }
+      listedDir.current = normalized;
       setDir(normalized);
+      setCopyMessage('');
       setPath(normalized);
     },
     [request],
@@ -110,35 +188,46 @@ export function FilePanel({
     [perform, list],
   );
   useEffect(() => {
-    if (online) void visit('/');
+    if (online) void visit(listedDir.current);
   }, [online, visit]);
   useEffect(() => {
-    let active = true;
+    if (!online || collapsed) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
     async function poll() {
       try {
-        const state = await request('status');
-        if (active) setEdits(state);
-      } catch (e) {
-        if (active) setError(String(e));
+        const state = readEdits(await request('status', '/', undefined, controller.signal));
+        if (!controller.signal.aborted) {
+          setEdits(state);
+          setStatusUnavailable(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStatusUnavailable(true);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000);
       }
     }
     void poll();
-    const timer = setInterval(poll, 2000);
     return () => {
-      active = false;
-      clearInterval(timer);
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, [request]);
+  }, [request, online, collapsed, statusRevision]);
   const term = filter.trim().toLowerCase();
-  const visible = term
-    ? entries.filter((entry) => entry.name.toLowerCase().includes(term))
-    : entries;
+  const visible = entries
+    .filter(
+      (entry) =>
+        (entryType === 'all' || entry.type === entryType) &&
+        (!term || entry.name.toLowerCase().includes(term)),
+    )
+    .sort((a, b) => compareEntries(a, b, sortOrder));
+  const isFiltered = Boolean(term || entryType !== 'all');
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
-        SFTP ‹
+        SFTP ‹{edits.length > 0 && ` · 上次检查：${edits.length} 项编辑`}
       </button>
     );
   return (
@@ -157,7 +246,8 @@ export function FilePanel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy) void visit(path);
+              if (path.trim() && path !== dir)
+                void visit(path.startsWith('/') ? path : dir + '/' + path);
             }}
           >
             <button
@@ -168,27 +258,22 @@ export function FilePanel({
             >
               ↑
             </button>
-            <input
-              aria-label="远程目录"
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onBlur={() => setPath(dir)}
-            />
+            <input aria-label="远程目录" value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="submit" disabled={!!busy || !path.trim() || path === dir}>
+              打开
+            </button>
             <button type="button" disabled={!!busy} onClick={() => visit(dir)}>
               刷新
             </button>
             <input
               hidden
               type="file"
+              multiple
               ref={input}
               onChange={(e) => {
-                const file = e.target.files?.[0];
+                const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (file)
-                  void perform('正在上传 ' + file.name, async () => {
-                    await request('upload', (dir === '/' ? '' : dir) + '/' + file.name, file);
-                    await list(dir);
-                  });
+                if (files.length) setUploadDraft({ files, destination: dir });
               }}
             />
             <button
@@ -197,43 +282,217 @@ export function FilePanel({
               disabled={!!busy}
               onClick={() => input.current?.click()}
             >
-              上传
+              选择上传文件
             </button>
           </form>
+          {uploadDraft && (
+            <div className="upload-preview">
+              <p>
+                待上传：{uploadDraft.files.map((file) => file.name).join('、')} →{' '}
+                {uploadDraft.destination}
+              </p>
+              <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
+                取消上传
+              </button>
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => {
+                  const { files, destination } = uploadDraft;
+                  setUploadDraft(undefined);
+                  void perform('正在上传…', async () => {
+                    setUploadMessage('');
+                    const controller = new AbortController();
+                    uploadController.current = controller;
+                    let completed = 0;
+                    try {
+                      for (const file of files) {
+                        try {
+                          controller.signal.throwIfAborted();
+                          const uploaded = await request(
+                            'upload',
+                            (destination === '/' ? '' : destination) + '/' + file.name,
+                            file,
+                            controller.signal,
+                          );
+                          if (uploaded?.ok !== true)
+                            throw new Error('无法确认上传结果，请先刷新目录。');
+                          completed++;
+                        } catch (error) {
+                          setUploadMessage(
+                            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请刷新目录核对。`,
+                          );
+                          throw error;
+                        }
+                      }
+                      controller.signal.throwIfAborted();
+                      const success =
+                        files.length === 1
+                          ? `${files[0].name} 已上传`
+                          : `${completed} 个文件已上传`;
+                      setUploadMessage(success + '。');
+                      try {
+                        if (listedDir.current === destination) await list(destination);
+                      } catch {
+                        setUploadMessage(`${success}，但目录未刷新。请使用刷新按钮，不必再上传。`);
+                      }
+                    } finally {
+                      if (uploadController.current === controller)
+                        uploadController.current = undefined;
+                    }
+                  });
+                }}
+              >
+                确认上传
+              </button>
+            </div>
+          )}
+          <nav className="file-path" aria-label="目录导航">
+            {previousDir && (
+              <button
+                type="button"
+                disabled={!!busy}
+                title={previousDir}
+                onClick={() => visit(previousDir)}
+              >
+                返回上一目录
+              </button>
+            )}
+            <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
+              根目录
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(dir);
+                  setCopyMessage('已复制当前目录。');
+                } catch {
+                  setCopyMessage('无法访问剪贴板，请手动复制目录。');
+                }
+              }}
+            >
+              复制目录
+            </button>
+            {dir
+              .split('/')
+              .filter(Boolean)
+              .map((segment, index, segments) => {
+                const destination = '/' + segments.slice(0, index + 1).join('/');
+                return (
+                  <button
+                    key={destination}
+                    type="button"
+                    aria-current={destination === dir ? 'location' : undefined}
+                    disabled={!!busy || destination === dir}
+                    onClick={() => visit(destination)}
+                  >
+                    {segment}
+                  </button>
+                );
+              })}
+          </nav>
           <small>
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
+            {isFiltered && ` · 匹配 ${visible.length} 项`}
           </small>
           {busy && <small role="status">{busy}</small>}
+          {copyMessage && <small role="status">{copyMessage}</small>}
+          {uploadMessage && <small role="status">{uploadMessage}</small>}
           {entries.length > 0 && (
             <input
               type="search"
               aria-label="筛选当前目录文件"
               placeholder="按名称筛选当前目录"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => {
+                setRowLimit(100);
+                setFilter(event.target.value);
+              }}
             />
           )}
+          {entries.length > 0 && (
+            <select
+              aria-label="文件排序"
+              value={sortOrder}
+              onChange={(event) => {
+                setRowLimit(100);
+                setSortOrder(event.target.value);
+              }}
+            >
+              <option value="name">名称</option>
+              <option value="size">大小（降序）</option>
+              <option value="mtime">修改时间（最新优先）</option>
+            </select>
+          )}
+          {entries.length > 0 && (
+            <select
+              aria-label="文件类型"
+              value={entryType}
+              onChange={(event) => {
+                setRowLimit(100);
+                setEntryType(event.target.value);
+              }}
+            >
+              <option value="all">所有类型</option>
+              <option value="directory">仅目录</option>
+              <option value="file">仅文件</option>
+            </select>
+          )}
           <div className="file-list">
-            {visible.map((e) => (
+            {visible.slice(0, rowLimit).map((e) => (
               <div key={e.path}>
-                <button
-                  title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
-                  disabled={!!busy || !['directory', 'file'].includes(e.type)}
-                  onClick={() =>
-                    e.type === 'directory'
-                      ? visit(e.path)
-                      : perform('正在打开…', async () => {
-                          await request('edit', e.path);
-                          setEdits(await request('status'));
-                        })
-                  }
-                >
-                  <span>{e.type === 'directory' ? '📁' : e.type === 'file' ? '📄' : '↗'}</span>
-                  {e.name}
-                </button>
+                {e.type === 'directory' ? (
+                  <button
+                    type="button"
+                    title={e.name}
+                    disabled={!!busy}
+                    onClick={() => visit(e.path)}
+                  >
+                    <span aria-hidden="true">📁</span>
+                    {e.name}
+                  </button>
+                ) : (
+                  <div
+                    className="file-name"
+                    title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
+                  >
+                    <span aria-hidden="true">{e.type === 'file' ? '📄' : '↗'}</span>
+                    {e.name}
+                  </div>
+                )}
                 {e.type === 'file' && (
                   <>
                     <small>{size(e.size)}</small>
+                    <button
+                      type="button"
+                      aria-label={'复制路径 ' + e.name}
+                      title="复制完整远程路径"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(e.path);
+                          setCopyMessage('已复制文件路径。');
+                        } catch {
+                          setCopyMessage('无法访问剪贴板。');
+                        }
+                      }}
+                    >
+                      路径
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      aria-label={'编辑 ' + e.name}
+                      title="打开本机编辑器，保存会同步到远端"
+                      onClick={() =>
+                        perform('正在打开…', async () => {
+                          await request('edit', e.path);
+                          setStatusRevision((n) => n + 1);
+                        })
+                      }
+                    >
+                      编辑
+                    </button>
                     <button
                       disabled={!!busy}
                       aria-label={'下载 ' + e.name}
@@ -246,8 +505,13 @@ export function FilePanel({
                 )}
               </div>
             ))}
+            {visible.length > rowLimit && (
+              <button type="button" onClick={() => setRowLimit((n) => n + 100)}>
+                显示更多文件（{rowLimit}/{visible.length}）
+              </button>
+            )}
             {!busy && !error && !entries.length && <p>空目录</p>}
-            {!busy && !error && term && entries.length > 0 && !visible.length && (
+            {!busy && !error && isFiltered && entries.length > 0 && !visible.length && (
               <p role="status">没有匹配的文件或目录</p>
             )}
           </div>
@@ -255,24 +519,32 @@ export function FilePanel({
       )}
       {error && <small role="alert">{error}</small>}
       <footer>
+        {online && statusUnavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
         {edits.map((e) => (
           <div key={e.remotePath}>
             <b>{e.remotePath}</b> · {e.status}{' '}
             <button
               disabled={!!busy}
-              onClick={() =>
-                perform('停止中…', async () => {
+              onClick={() => {
+                if (
+                  (e.status === '待同步' ||
+                    e.status === '上传中' ||
+                    e.status.startsWith('同步失败')) &&
+                  !window.confirm(`停止 ${e.remotePath} 的同步？未同步的修改可能丢失。`)
+                )
+                  return;
+                void perform('停止中…', async () => {
                   await request('stop', e.remotePath);
-                  setEdits(await request('status'));
-                })
-              }
+                  setStatusRevision((n) => n + 1);
+                });
+              }}
             >
               停止同步
             </button>
             <div>{e.file}</div>
           </div>
         ))}
-        点击文件名在本机编辑，保存自动覆盖远端。释放前请等待同步完成。
+        点击「编辑」在本机打开，保存会同步到远端。释放前请等待同步完成。
       </footer>
     </aside>
   );

@@ -6,11 +6,13 @@ import '@xterm/xterm/css/xterm.css';
 export function WebTerminal({
   asset,
   token,
+  fontSize,
   report,
   onConnection,
 }: {
   asset: string;
   token?: string;
+  fontSize: number;
   report: (message: string) => void;
   onConnection: (online: boolean) => void;
 }) {
@@ -18,14 +20,20 @@ export function WebTerminal({
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const syncInputRef = useRef<() => void>(undefined);
+  const setFont = useRef<(size: number) => void>(undefined);
+  const fontRef = useRef(fontSize);
+  fontRef.current = fontSize;
+  useEffect(() => {
+    setFont.current?.(fontSize);
+  }, [fontSize]);
   useEffect(() => {
     syncInputRef.current?.();
   }, [token]);
   useEffect(() => {
     const terminal = new Terminal({
-      fontSize: 13,
+      fontSize: fontRef.current,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
-      cursorBlink: true,
+      cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       scrollback: 5000,
       theme: {
         background: '#101821',
@@ -41,6 +49,7 @@ export function WebTerminal({
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/terminal/${encodeURIComponent(asset)}`;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
+    let reconnectDelay = 1000;
     const resize = () => {
       fit.fit();
       if (socket?.readyState === WebSocket.OPEN && tokenRef.current)
@@ -52,6 +61,10 @@ export function WebTerminal({
             rows: terminal.rows,
           }),
         );
+    };
+    setFont.current = (size) => {
+      terminal.options.fontSize = size;
+      resize();
     };
     const syncInput = () => {
       terminal.options.disableStdin = socket?.readyState !== WebSocket.OPEN || !tokenRef.current;
@@ -69,33 +82,47 @@ export function WebTerminal({
       syncInput();
       connection.onopen = () => {
         if (socket !== connection) return;
+        const healthySocket = connection;
+        window.setTimeout(() => {
+          if (socket === healthySocket && healthySocket.readyState === WebSocket.OPEN)
+            reconnectDelay = 1000;
+        }, 5000);
         syncInput();
         onConnection(true);
       };
       connection.onmessage = (event) => {
         if (socket !== connection) return;
-        const message = JSON.parse(event.data);
-        if (message.type === 'snapshot') {
-          terminal.reset();
-          terminal.write(message.text.replace(/\n\s*$/, '').replace(/\r?\n/g, '\r\n'));
+        let message: { type?: string; text?: string; message?: string } | null;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
         }
-        if (message.type === 'output')
-          terminal.write(message.text, () => {
+        if (!message || typeof message !== 'object') return;
+        const { text } = message;
+        if (message.type === 'snapshot' && typeof text === 'string') {
+          terminal.reset();
+          terminal.write(text.replace(/\n\s*$/, '').replace(/\r?\n/g, '\r\n'));
+        }
+        if (message.type === 'output' && typeof text === 'string')
+          terminal.write(text, () => {
             if (socket === connection && connection.readyState === WebSocket.OPEN)
               connection.send(
                 JSON.stringify({
                   type: 'ack',
-                  bytes: new TextEncoder().encode(message.text).length,
+                  bytes: new TextEncoder().encode(text).length,
                 }),
               );
           });
-        if (message.type === 'error') report(message.message);
+        if (message.type === 'error' && typeof message.message === 'string')
+          report(message.message);
       };
       connection.onclose = () => {
         if (socket !== connection) return;
         syncInput();
         onConnection(false);
-        retry = window.setTimeout(connect, 1000);
+        retry = window.setTimeout(connect, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, 8000);
       };
     };
     const resume = () => {
@@ -117,6 +144,7 @@ export function WebTerminal({
       window.removeEventListener('online', resume);
       clearTimeout(retry);
       syncInputRef.current = undefined;
+      setFont.current = undefined;
       observer.disconnect();
       subscription.dispose();
       const connection = socket;
@@ -125,5 +153,12 @@ export function WebTerminal({
       terminal.dispose();
     };
   }, [asset]);
-  return <div className="terminal-container" ref={mount} data-testid="terminal" />;
+  return (
+    <div
+      className="terminal-container"
+      ref={mount}
+      data-testid="terminal"
+      data-font-size={fontSize}
+    />
+  );
 }

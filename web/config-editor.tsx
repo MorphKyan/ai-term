@@ -19,12 +19,21 @@ export function ConfigEditor({
   const [config, setConfig] = useState(initial);
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [removedAsset, setRemovedAsset] = useState<Asset>();
   const form = useRef<HTMLFormElement>(null);
+  const continueEditing = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirmClose) continueEditing.current?.focus();
+  }, [confirmClose]);
   const dirty = JSON.stringify(config) !== JSON.stringify(initial);
   const asset =
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
       : undefined;
+  const duplicateName = Boolean(
+    asset?.name &&
+    config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
+  );
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -67,53 +76,65 @@ export function ConfigEditor({
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">
           <legend>堡垒机</legend>
-          {config.bastions.map((bastion, index) => (
-            <fieldset key={index}>
-              <legend>堡垒机 {index + 1}</legend>
-              <div className="config-grid">
-                {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
-                  <label key={field}>
-                    {
+          {config.bastions.map((bastion, index) => {
+            const linked = config.assets.filter(
+              (asset) => bastion.id && asset.bastion === bastion.id,
+            );
+            return (
+              <fieldset key={index}>
+                <legend>堡垒机 {index + 1}</legend>
+                <div className="config-grid">
+                  {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
+                    <label key={field}>
                       {
-                        id: '标识',
-                        name: '显示名称',
-                        host: '主机地址',
-                        fingerprint: 'SSH 指纹（可选）',
-                        portalUrl: '门户地址（可选，默认 https://主机/shterm）',
-                      }[field]
-                    }
-                    <input
-                      required={field !== 'fingerprint' && field !== 'portalUrl'}
-                      placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
-                      value={bastion[field] ?? ''}
-                      onChange={(event) =>
-                        setConfig({
-                          ...config,
-                          bastions: config.bastions.map((b, i) =>
-                            i === index
-                              ? {
-                                  ...b,
-                                  [field]: event.target.value || undefined,
-                                }
-                              : b,
-                          ),
-                        })
+                        {
+                          id: '标识',
+                          name: '显示名称',
+                          host: '主机地址',
+                          fingerprint: 'SSH 指纹（可选）',
+                          portalUrl: '门户地址（可选，默认 https://主机/shterm）',
+                        }[field]
                       }
-                    />
-                  </label>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="danger"
-                onClick={() =>
-                  setConfig({ ...config, bastions: config.bastions.filter((_, i) => i !== index) })
-                }
-              >
-                删除堡垒机 {index + 1}
-              </button>
-            </fieldset>
-          ))}
+                      <input
+                        required={field !== 'fingerprint' && field !== 'portalUrl'}
+                        placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
+                        value={bastion[field] ?? ''}
+                        onChange={(event) =>
+                          setConfig({
+                            ...config,
+                            bastions: config.bastions.map((b, i) =>
+                              i === index
+                                ? {
+                                    ...b,
+                                    [field]: event.target.value || undefined,
+                                  }
+                                : b,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                {linked.length > 0 && (
+                  <p>请先调整关联资产：{linked.map((asset) => asset.name).join('、')}</p>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={linked.length > 0}
+                  onClick={() =>
+                    setConfig({
+                      ...config,
+                      bastions: config.bastions.filter((_, i) => i !== index),
+                    })
+                  }
+                >
+                  删除堡垒机 {index + 1}
+                </button>
+              </fieldset>
+            );
+          })}
           <button
             type="button"
             onClick={() =>
@@ -130,6 +151,14 @@ export function ConfigEditor({
       {asset && assetIndex !== undefined && (
         <fieldset disabled={busy} className="config-fields">
           <legend>服务器</legend>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={asset.enabled !== false}
+              onChange={(event) => updateAsset({ enabled: event.target.checked })}
+            />
+            允许建立新连接
+          </label>
           <fieldset>
             <legend>服务器 {assetIndex + 1}</legend>
             <div className="config-grid">
@@ -145,11 +174,16 @@ export function ConfigEditor({
                   }
                   <input
                     required={field === 'name' || field === 'ip'}
+                    aria-invalid={field === 'name' && duplicateName ? true : undefined}
+                    aria-describedby={
+                      field === 'name' && duplicateName ? 'duplicate-asset' : undefined
+                    }
                     value={asset[field] ?? ''}
                     onChange={(event) => updateAsset({ [field]: event.target.value || undefined })}
                   />
                 </label>
               ))}
+              {duplicateName && <p id="duplicate-asset">已有同名资产，请改用不同的名称。</p>}
               <label>
                 所属堡垒机
                 <select
@@ -169,14 +203,32 @@ export function ConfigEditor({
             <button
               type="button"
               className="danger"
-              onClick={() =>
-                setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) })
-              }
+              onClick={() => {
+                setRemovedAsset(asset);
+                setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) });
+              }}
             >
               删除服务器 {assetIndex + 1}
             </button>
           </fieldset>
         </fieldset>
+      )}
+      {removedAsset && assetIndex !== undefined && (
+        <p role="status">
+          待删除：{removedAsset.name}，保存后生效。{' '}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const assets = [...config.assets];
+              assets.splice(assetIndex, 0, removedAsset);
+              setConfig({ ...config, assets });
+              setRemovedAsset(undefined);
+            }}
+          >
+            撤销删除
+          </button>
+        </p>
       )}
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">
@@ -242,12 +294,27 @@ export function ConfigEditor({
           <button type="button" disabled={busy} onClick={close}>
             不保存
           </button>
-          <button type="button" onClick={() => setConfirmClose(false)}>
+          <button ref={continueEditing} type="button" onClick={() => setConfirmClose(false)}>
             继续编辑
           </button>
         </div>
       )}
       <div className="modal-actions">
+        <button
+          type="button"
+          disabled={busy || !dirty}
+          onClick={() => {
+            setConfig(initial);
+            setRemovedAsset(undefined);
+            setError('');
+            setConfirmClose(false);
+          }}
+        >
+          还原表单
+        </button>
+        <button type="button" disabled={busy} onClick={dismiss}>
+          取消
+        </button>
         <button className="primary" disabled={busy}>
           保存配置
         </button>

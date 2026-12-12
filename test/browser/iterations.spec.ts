@@ -1,0 +1,478 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+
+async function workspace(page: Page, request: APIRequestContext) {
+  const state = await (await request.get('/api/state')).json();
+  const base = state.config.assets[0];
+  state.config.assets = [
+    base,
+    { ...base, name: 'fixture-10', enabled: false },
+    { ...base, name: 'fixture-2' },
+  ];
+  state.sessions = [
+    { asset: base.name, ip: base.ip, status: 'ready', connected: true },
+    { asset: base.name + '~scratch', ip: base.ip, status: 'ready', connected: true },
+    { asset: 'fixture-10', ip: base.ip, status: 'disconnected' },
+    { asset: 'fixture-2', ip: base.ip, status: 'disconnected' },
+  ];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  return state;
+}
+
+test('a viewed sibling survives reload without taking over', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(page).toHaveURL(/asset=demo%7Escratch/);
+  await page.reload();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
+});
+
+test('disabled assets can be isolated and are never batch-selectable', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByLabel('资产启用状态').selectOption('disabled');
+  await expect(page.locator('.asset-body strong')).toHaveText(['fixture-10']);
+  await expect(page.getByRole('checkbox', { name: '选择 fixture-10' })).toBeDisabled();
+  await page.locator('.asset-body').click();
+  await expect(page.getByText('此资产已停用。', { exact: false })).toBeVisible();
+});
+
+test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-10', 'fixture-2']);
+  await page.getByRole('button', { name: '按名称排序' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-2', 'fixture-10']);
+});
+
+test('batch selection can be cleared even when the selected asset is hidden', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
+  await page.getByLabel('搜索资产').fill('fixture');
+  await page.getByRole('button', { name: '取消全部勾选 (1)' }).click();
+  await page.getByLabel('搜索资产').clear();
+  await expect(page.getByRole('checkbox', { name: '选择 demo', exact: true })).not.toBeChecked();
+});
+
+test('reveal current clears filters without changing the selected connection', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/?asset=demo~scratch');
+  await page.getByLabel('搜索资产').fill('fixture');
+  await page.getByRole('button', { name: '显示当前资产' }).click();
+  await expect(page.getByLabel('搜索资产')).toHaveValue('');
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+});
+
+test('favorites persist locally and filter to the saved assets', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '收藏 fixture-2' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: '只看收藏' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['fixture-2']);
+});
+
+test('the running filter selects the precise busy sibling', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.sessions[1].activeOperation = 'synthetic-job';
+  await page.goto('/');
+  await page.locator('.asset-search').getByRole('button', { name: '执行中', exact: true }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
+  await page.locator('.asset-body').click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+});
+
+test('canceling close keeps the current SSH session', async ({ page, request }) => {
+  await workspace(page, request);
+  let closes = 0;
+  await page.route('**/api/rpc', (route) => {
+    if (route.request().postDataJSON().action === 'close') closes++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/?asset=demo~scratch');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('button', { name: '关闭连接' }).click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  expect(closes).toBe(0);
+});
+
+test('a late close response never changes the asset the user switched to', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/rpc', async (route) => {
+    if (route.request().postDataJSON().action === 'close') await wait;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/?asset=demo~scratch');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '关闭连接' }).click();
+  await page.locator('.asset-body').filter({ hasText: 'fixture-2' }).click();
+  release();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+  await expect(page.locator('h1')).toHaveText('fixture-2');
+});
+
+function operations(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: 'fixture-op-' + i,
+    asset: 'demo',
+    command: 'fixture command ' + i,
+    status: i === 0 ? 'unknown' : 'completed',
+    exitCode: i === 0 ? null : 0,
+    createdAt: 1700000000000,
+    finishedAt: 1700000001250,
+    outputDropped: false,
+  }));
+}
+
+test('history status and text filters work together', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(3);
+  state.operations[2].exitCode = 2;
+  await page.goto('/');
+  await page.getByText('最近操作 (3)', { exact: true }).click();
+  await page.getByLabel('操作状态').selectOption('unknown');
+  await expect(page.locator('.history > button')).toHaveCount(1);
+  await page.getByLabel('筛选最近操作').fill('command 2');
+  await expect(page.getByText('没有匹配的操作。')).toBeVisible();
+  await page.getByLabel('操作状态').selectOption('nonzero');
+  await expect(page.locator('.history > button')).toContainText('fixture command 2');
+});
+
+test('history searches all rows while initially rendering only twenty', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(25);
+  await page.goto('/');
+  await page.getByText('最近操作 (25)', { exact: true }).click();
+  await expect(page.locator('.history > button')).toHaveCount(20);
+  await page.getByRole('button', { name: '显示更多操作' }).click();
+  await expect(page.locator('.history > button')).toHaveCount(25);
+  await page.getByLabel('筛选最近操作').fill('fixture-op-24');
+  await expect(page.locator('.history > button')).toContainText('fixture command 24');
+  await expect(page.locator('.history > button')).toContainText('1.25 秒');
+});
+
+test('output wrap keeps the original text intact', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const result = {
+    ...state.operations[0],
+    output: 'unbroken'.repeat(30),
+    truncated: false,
+    cursor: 240,
+  };
+  await page.route('**/api/rpc', (route) => route.fulfill({ json: { ok: true, result } }));
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '输出自动换行' }).click();
+  await expect(page.locator('.result pre')).toHaveCSS('white-space', 'pre-wrap');
+  await expect(page.locator('.result pre')).toHaveText(result.output);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制已加载输出' }).click();
+  await expect(page.getByText('已复制当前已加载的输出。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(result.output);
+});
+
+test('drafts follow their connection and disappear on reload', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  const command = page.getByLabel('命令', { exact: true });
+  await command.fill('first draft');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(command).toHaveValue('');
+  await command.fill('second draft');
+  await page.getByRole('button', { name: '返回默认连接' }).click();
+  await expect(command).toHaveValue('first draft');
+  await page.getByRole('button', { name: '清空当前草稿' }).click();
+  await expect(command).toHaveValue('');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(command).toHaveValue('second draft');
+  await page.reload();
+  await expect(command).toHaveValue('');
+});
+
+test('refresh reads operation history and does not submit a command', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const requests: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    requests.push(route.request().postDataJSON().action);
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: {
+          ...state.operations[0],
+          output: 'read ' + requests.length,
+          cursor: 6,
+          truncated: false,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result pre')).toHaveText('read 2');
+  await expect(page.locator('.history > button')).toHaveAttribute('aria-pressed', 'true');
+  expect(requests).toEqual(['operation_read', 'operation_read']);
+  await page.getByLabel('命令', { exact: true }).fill('unsubmitted draft');
+  await page.getByRole('button', { name: '收起当前结果' }).click();
+  await expect(page.locator('.result')).toHaveCount(0);
+  await expect(page.getByLabel('命令', { exact: true })).toHaveValue('unsubmitted draft');
+  await expect(page.locator('.history > button')).toHaveCount(1);
+});
+
+test('a failed poll preserves the last known status and offers a read-only recovery', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let reads = 0;
+  await page.route('**/api/rpc', (route) => {
+    if (route.request().postDataJSON().action === 'operation_wait') return route.abort();
+    reads++;
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: {
+          ...state.operations[0],
+          status: reads === 1 ? 'running' : 'completed',
+          output: 'observed',
+          cursor: 8,
+          truncated: false,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await page.clock.fastForward(2200);
+  await expect(page.getByText('暂时无法获取最新状态。', { exact: false })).toBeVisible();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result strong')).toContainText('已完成');
+});
+
+test('late compact status snapshots do not erase a loaded output page', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const base = { ...state.operations[0], status: 'running' };
+  await page.route('**/api/rpc', (route) => {
+    const { args, action } = route.request().postDataJSON();
+    const result =
+      args?.cursor === 5
+        ? { ...base, output: ' world', cursor: 11, truncated: false }
+        : {
+            ...base,
+            status: action === 'operation_wait' ? 'completed' : 'running',
+            output: 'hello',
+            cursor: 5,
+            truncated: true,
+          };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '读取后续输出' }).click();
+  await expect(page.locator('.result pre')).toHaveText('hello world');
+  await page.clock.fastForward(2200);
+  await expect(page.locator('.result strong')).toContainText('已完成');
+  await expect(page.locator('.result pre')).toHaveText('hello world');
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result pre')).toHaveText('hello world');
+});
+
+test('reusing an asset name for a different IP does not restore the old draft', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  await page.goto('/');
+  const command = page.getByLabel('命令', { exact: true });
+  await command.fill('draft for the old host');
+  state.config.assets[0].ip = '192.0.2.80';
+  await page.getByRole('button', { name: '重新连接' }).click();
+  await expect(page.locator('.session-heading')).toContainText('192.0.2.80');
+  await expect(command).toHaveValue('');
+});
+
+test('two activation events before rerender submit only one takeover request', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let submitted = 0;
+  await page.route('**/api/rpc', (route) => {
+    submitted++;
+    return route.fulfill({ json: { ok: true, result: { lease: { token: 'fixture-only' } } } });
+  });
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  await takeover.evaluate((button) => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeEnabled();
+  expect(submitted).toBe(1);
+});
+
+test('a malformed operation response cannot erase the currently displayed output', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let valid = true;
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        result: valid
+          ? { ...state.operations[0], output: 'retained', cursor: 8, truncated: false }
+          : { id: 'wrong-operation' },
+      },
+    }),
+  );
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result pre')).toHaveText('retained');
+  valid = false;
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.getByText('收到无效的操作结果，已保留之前的内容。')).toBeVisible();
+  await expect(page.locator('.result pre')).toHaveText('retained');
+});
+
+test('dismissing a running result aborts its pending status request', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/rpc', async (route) => {
+    if (route.request().postDataJSON().action === 'operation_wait') await wait;
+    await route
+      .fulfill({
+        json: {
+          ok: true,
+          result: {
+            ...state.operations[0],
+            status: 'running',
+            output: 'working',
+            cursor: 7,
+            truncated: false,
+          },
+        },
+      })
+      .catch(() => {});
+  });
+  try {
+    await page.goto('/');
+    await page.clock.install();
+    await page.getByText('最近操作 (1)', { exact: true }).click();
+    await page.locator('.history > button').click();
+    await expect(page.locator('.result pre')).toHaveText('working');
+    const poll = page.waitForRequest((r) => r.postDataJSON()?.action === 'operation_wait');
+    await page.clock.fastForward(2200);
+    await poll;
+    const aborted = page.waitForEvent('requestfailed', {
+      predicate: (r) => r.postDataJSON()?.action === 'operation_wait',
+    });
+    await page.getByRole('button', { name: '收起当前结果' }).click();
+    await aborted;
+    await expect(page.locator('.result')).toHaveCount(0);
+  } finally {
+    release();
+  }
+});
+
+test('terminal accepts valid output after malformed frames', async ({ page, request }) => {
+  await workspace(page, request);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    socket.send('{malformed');
+    socket.send(JSON.stringify({ type: 'output', text: 12 }));
+    socket.send(JSON.stringify({ type: 'snapshot', text: 'terminal is still usable' }));
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('terminal')).toContainText('terminal is still usable');
+  expect(errors).toEqual([]);
+});
+
+test('a rapidly dropping terminal connection backs off its next automatic retry', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.clock.install();
+  let connections = 0;
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    connections++;
+    void socket.close();
+  });
+  await page.goto('/');
+  await expect.poll(() => connections).toBe(1);
+  await page.clock.fastForward(1100);
+  await expect.poll(() => connections).toBe(2);
+  await page.clock.fastForward(1100);
+  expect(connections).toBe(2);
+  await page.clock.fastForward(1200);
+  await expect.poll(() => connections).toBe(3);
+});
+
+test('changing text size preserves the same terminal socket and displayed text', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let opened = 0;
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    opened++;
+    socket.send(JSON.stringify({ type: 'snapshot', text: 'kept on screen' }));
+  });
+  await page.goto('/');
+  const terminal = page.getByTestId('terminal');
+  await expect(terminal).toContainText('kept on screen');
+  await page.getByLabel('终端字号').selectOption('17');
+  await expect(terminal).toHaveAttribute('data-font-size', '17');
+  await expect(terminal).toContainText('kept on screen');
+  expect(opened).toBe(1);
+});

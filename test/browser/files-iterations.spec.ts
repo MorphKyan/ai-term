@@ -1,0 +1,363 @@
+import { test, expect, type Page, type APIRequestContext, type Route } from '@playwright/test';
+
+const entries = [
+  { name: 'nested', path: '/nested', type: 'directory', size: 0, mtime: 0 },
+  { name: 'alpha.txt', path: '/alpha.txt', type: 'file', size: 1, mtime: 2000 },
+  { name: 'omega.txt', path: '/omega.txt', type: 'file', size: 2048, mtime: 1000 },
+];
+
+async function files(
+  page: Page,
+  request: APIRequestContext,
+  intercept?: (route: Route, action: string, path: string) => Promise<unknown> | undefined,
+  expectedCount = 3,
+) {
+  const state = await (await request.get('/api/state')).json();
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
+  );
+  await page.route('**/api/files', (route) => {
+    const { action, remotePath } = JSON.parse(
+      decodeURIComponent(route.request().headers()['x-file-request']),
+    );
+    return (
+      intercept?.(route, action, remotePath) ??
+      route.fulfill({
+        json:
+          action === 'list' && remotePath === '/'
+            ? entries
+            : action === 'status' || action === 'list'
+              ? []
+              : { ok: true },
+      })
+    );
+  });
+  await page.goto('/?asset=demo');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  const panel = page.getByLabel('SFTP 文件');
+  await expect(panel.getByText(`共 ${expectedCount} 项`, { exact: false })).toBeVisible();
+  return panel;
+}
+
+test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
+  const panel = await files(page, request);
+  await panel.getByLabel('远程目录').fill('/nested/deep');
+  await panel.getByRole('button', { name: '打开', exact: true }).click();
+  const nav = panel.getByRole('navigation', { name: '目录导航' });
+  await expect(nav.getByRole('button', { name: 'deep' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  await nav.getByRole('button', { name: 'nested' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
+  await panel.getByLabel('远程目录').fill('./other');
+  await panel.getByLabel('远程目录').press('Enter');
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested/other');
+  await nav.getByRole('button', { name: '返回上一目录' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
+  await nav.getByRole('button', { name: '根目录' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/');
+});
+
+test('size and modified sorting keep folders first and do not fetch again', async ({
+  page,
+  request,
+}) => {
+  let lists = 0;
+  const panel = await files(page, request, (_, action) => {
+    if (action === 'list') lists++;
+    return undefined;
+  });
+  const rows = panel.locator('.file-list > div > :first-child');
+  await panel.getByLabel('文件排序').selectOption('size');
+  await expect(rows).toHaveText([/nested/, /omega/, /alpha/]);
+  await panel.getByLabel('文件排序').selectOption('mtime');
+  await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
+  expect(lists).toBe(1);
+});
+
+test('type and name filters compose without hiding original totals', async ({ page, request }) => {
+  const panel = await files(page, request);
+  await panel.getByLabel('文件类型').selectOption('file');
+  await panel.getByLabel('筛选当前目录文件').fill('omega');
+  await expect(panel.locator('.file-list > div')).toHaveCount(1);
+  await expect(panel.getByText('共 3 项 · 匹配 1 项', { exact: false })).toBeVisible();
+});
+
+test('copy directory copies the confirmed path, not a typed unsaved path', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await panel.getByLabel('远程目录').fill('/not-opened');
+  await panel.getByRole('button', { name: '复制目录' }).click();
+  await expect(panel.getByText('已复制当前目录。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/');
+});
+
+test('download accepts binary payloads but never saves a proxy HTML page', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request, (route, action, path) =>
+    action === 'download'
+      ? path === '/alpha.txt'
+        ? route.fulfill({ contentType: 'text/html', body: 'not a file' })
+        : route.fulfill({ contentType: 'application/octet-stream', body: 'valid file' })
+      : undefined,
+  );
+  await panel.getByRole('button', { name: '下载 alpha.txt' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('未收到有效文件，请检查连接后重试。');
+  const downloaded = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '下载 omega.txt' }).click();
+  expect((await downloaded).suggestedFilename()).toBe('omega.txt');
+});
+
+test('an upload is not reported as failed just because the directory refresh fails', async ({
+  page,
+  request,
+}) => {
+  let sent = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'upload') {
+      sent++;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return action === 'list' && sent ? route.fulfill({ status: 502 }) : undefined;
+  });
+  await panel
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('mock') });
+  await expect(panel.getByText('待上传：new.txt → /')).toBeVisible();
+  expect(sent).toBe(0);
+  await panel.getByRole('button', { name: '确认上传' }).click();
+  await expect(panel.getByText('new.txt 已上传，但目录未刷新。', { exact: false })).toBeVisible();
+  expect(sent).toBe(1);
+});
+
+test('opening a remote editor requires the explicit Edit button', async ({ page, request }) => {
+  let editRequests = 0;
+  let statusAfterEdit = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'status' && editRequests) statusAfterEdit++;
+    if (action === 'edit') {
+      editRequests++;
+      return route.fulfill({ json: { file: 'mock' } });
+    }
+    return undefined;
+  });
+  await panel.locator('.file-name').getByText('alpha.txt', { exact: false }).click();
+  expect(editRequests).toBe(0);
+  await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
+  await expect.poll(() => editRequests).toBe(1);
+  await expect.poll(() => statusAfterEdit).toBe(1);
+});
+
+test('collapsing SFTP pauses status requests and expanding refreshes once', async ({
+  page,
+  request,
+}) => {
+  let count = 0;
+  await page.clock.install();
+  const panel = await files(page, request, (_, action) => {
+    if (action === 'status') count++;
+    return undefined;
+  });
+  await expect.poll(() => count).toBe(1);
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await page.clock.fastForward(6000);
+  expect(count).toBe(1);
+  await page.getByRole('button', { name: 'SFTP ‹' }).click();
+  await expect.poll(() => count).toBe(2);
+});
+
+test('malformed SFTP data keeps the last valid list and updates status separately', async ({
+  page,
+  request,
+}) => {
+  let invalid = false;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'status') return route.fulfill({ json: { not: 'an edit list' } });
+    if (action === 'list' && invalid) return route.fulfill({ json: [{ name: 'partial' }] });
+    return undefined;
+  });
+  await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+  invalid = true;
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByRole('alert')).toHaveText('目录数据无效，已保留上次读取的内容。');
+  await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
+});
+
+test('a batch stops on an unconfirmed upload and reports what was completed', async ({
+  page,
+  request,
+}) => {
+  const uploads: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'upload') return undefined;
+    uploads.push(path);
+    return route.fulfill(path === '/second.txt' ? { status: 502 } : { json: { ok: true } });
+  });
+  await panel.locator('input[type=file]').setInputFiles(
+    ['first', 'second', 'third'].map((name) => ({
+      name: name + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(name),
+    })),
+  );
+  await panel.getByRole('button', { name: '确认上传' }).click();
+  await expect(panel.getByText('已确认上传 1/3 个。', { exact: false })).toBeVisible();
+  expect(uploads).toEqual(['/first.txt', '/second.txt']);
+});
+
+test('a collapsed file panel shows last-known edit activity', async ({ page, request }) => {
+  const panel = await files(page, request, (route, action) =>
+    action === 'status'
+      ? route.fulfill({
+          json: [{ remotePath: '/alpha.txt', file: 'fixture local file', status: '监听中' }],
+        })
+      : undefined,
+  );
+  await expect(panel.getByText('监听中', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await expect(page.getByRole('button', { name: 'SFTP ‹ · 上次检查：1 项编辑' })).toBeVisible();
+});
+
+test('canceling the unsynced edit warning does not send a stop request', async ({
+  page,
+  request,
+}) => {
+  let stops = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'stop') stops++;
+    return action === 'status'
+      ? route.fulfill({ json: [{ remotePath: '/alpha.txt', file: 'fixture', status: '待同步' }] })
+      : undefined;
+  });
+  await expect(panel.getByText('待同步', { exact: false })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await panel.getByRole('button', { name: '停止同步' }).click();
+  expect(stops).toBe(0);
+});
+
+test('releasing the owning session stops a queued batch before its next upload', async ({
+  page,
+  request,
+}) => {
+  const uploads: string[] = [];
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'upload') return undefined;
+    uploads.push(path);
+    return held.then(() => route.fulfill({ json: { ok: true } })).catch(() => undefined);
+  });
+  try {
+    await panel.locator('input[type=file]').setInputFiles(
+      ['first', 'second'].map((name) => ({
+        name: name + '.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(name),
+      })),
+    );
+    await panel.getByRole('button', { name: '确认上传' }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    const failed = page.waitForEvent('requestfailed', {
+      predicate: (r) =>
+        r.url().endsWith('/api/files') &&
+        Boolean(r.headers()['x-file-request']?.includes('upload')),
+    });
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+    await failed;
+    await expect(panel).toBeHidden();
+    expect(uploads).toEqual(['/first.txt']);
+  } finally {
+    finish();
+  }
+});
+
+test('relogin resumes the last confirmed directory', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  const id = state.config.assets[0].bastion;
+  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'retry: 150\ndata: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
+  );
+  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
+  await page.goto('/?asset=demo');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  const panel = page.getByLabel('SFTP 文件');
+  await panel.getByLabel('远程目录').fill('/restored');
+  await panel.getByRole('button', { name: '打开', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  state.portal[id] = { status: 'logged_out', url: 'https://portal.example.test' };
+  await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
+  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
+  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+});
+
+test('copying a file path sends no edit or download request', async ({ page, request }) => {
+  const actions: string[] = [];
+  const panel = await files(page, request, (_, action) => {
+    actions.push(action);
+    return undefined;
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await panel.getByRole('button', { name: '复制路径 alpha.txt' }).click();
+  await expect(panel.getByText('已复制文件路径。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/alpha.txt');
+  expect(actions.every((action) => ['list', 'status'].includes(action))).toBe(true);
+});
+
+test('large directories show a limited set of rows but search the whole listing', async ({
+  page,
+  request,
+}) => {
+  const entries = Array.from({ length: 125 }, (_, i) => ({
+    name: 'file-' + i,
+    path: '/file-' + i,
+    type: 'file',
+    size: i,
+    mtime: 0,
+  }));
+  const panel = await files(
+    page,
+    request,
+    (route, action) => (action === 'list' ? route.fulfill({ json: entries }) : undefined),
+    125,
+  );
+  await expect(panel.locator('.file-list > div')).toHaveCount(100);
+  const filter = panel.getByLabel('筛选当前目录文件');
+  await filter.fill('file-124');
+  await expect(panel.locator('.file-list > div')).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: '下载 file-124', exact: true })).toBeVisible();
+  await filter.clear();
+  await panel.getByRole('button', { name: '显示更多文件（100/125）' }).click();
+  await expect(panel.locator('.file-list > div')).toHaveCount(125);
+});

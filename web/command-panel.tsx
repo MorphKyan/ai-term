@@ -3,12 +3,45 @@ import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
 
+function readResult(value: unknown, expectedId?: string): OperationResult {
+  if (value && typeof value === 'object') {
+    const result = value as Partial<OperationResult>;
+    if (
+      typeof result.id === 'string' &&
+      (!expectedId || result.id === expectedId) &&
+      typeof result.output === 'string' &&
+      Number.isSafeInteger(result.cursor) &&
+      result.cursor! >= 0 &&
+      typeof result.truncated === 'boolean' &&
+      ['running', 'completed', 'interrupted', 'unknown'].includes(result.status ?? '')
+    ) {
+      return result as OperationResult;
+    }
+  }
+  throw new Error('收到无效的操作结果，已保留之前的内容。');
+}
+function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
+  return next.cursor < previous.cursor
+    ? { ...next, output: previous.output, cursor: previous.cursor, truncated: previous.truncated }
+    : next;
+}
+function elapsed(operation: Operation) {
+  const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
+}
+
+export type CommandDraft = { command: string; cwd: string; subshell: boolean };
+const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
+
 export function CommandPanel({
   asset,
   ready,
   token,
   busy,
   operations,
+  drafts,
+  draftKey,
   perform,
   notice,
 }: {
@@ -17,36 +50,66 @@ export function CommandPanel({
   token?: string;
   busy: boolean;
   operations: Operation[];
+  drafts: Map<string, CommandDraft>;
+  draftKey: string;
   perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
   notice: (message: string) => void;
 }) {
-  const [command, setCommand] = useState('');
-  const [cwd, setCwd] = useState('');
-  const [subshell, setSubshell] = useState(false);
+  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
+  const { command, cwd, subshell } = draft;
+  function updateDraft(update: Partial<CommandDraft>) {
+    const next = { ...draft, ...update };
+    drafts.delete(draftKey);
+    drafts.set(draftKey, next);
+    if (drafts.size > 30) drafts.delete(drafts.keys().next().value!);
+    setDraft(next);
+  }
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyStatus, setHistoryStatus] = useState('all');
+  const [historyLimit, setHistoryLimit] = useState(20);
+  const historyTerm = historyQuery.trim().toLowerCase();
+  const history = operations.filter(
+    (operation) =>
+      (historyStatus === 'all' ||
+        operation.status === historyStatus ||
+        (historyStatus === 'nonzero' &&
+          operation.status === 'completed' &&
+          operation.exitCode !== null &&
+          operation.exitCode !== 0)) &&
+      (operation.command.toLowerCase().includes(historyTerm) ||
+        operation.id.toLowerCase().includes(historyTerm)),
+  );
   const [result, setResult] = useState<OperationResult>();
+  const [copiedId, setCopiedId] = useState<string>();
+  const [wrapOutput, setWrapOutput] = useState(false);
+  const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
-    if (result?.status !== 'running') return;
+    if (result?.status !== 'running' || pollIssue === result.id) return;
+    const controller = new AbortController();
     let active = true;
     let waiting = false;
     const timer = setInterval(() => {
       if (waiting) return;
       waiting = true;
-      void call('operation_wait', {
-        operationId: result.id,
-        waitMs: 0,
-        leaseToken: result.leaseToken,
-      })
-        .then((next) => {
-          if (active) setResult((r) => (r?.id === result.id && r.status === 'running' ? next : r));
+      void call(
+        'operation_wait',
+        {
+          operationId: result.id,
+          waitMs: 0,
+          leaseToken: result.leaseToken,
+        },
+        controller.signal,
+      )
+        .then((value) => {
+          const next = readResult(value, result.id);
+          if (active)
+            setResult((r) => {
+              if (r?.id !== result.id || r.status !== 'running') return r;
+              return mergeSnapshot(r, next);
+            });
         })
-        .catch((e) => {
-          if (!active) return;
-          notice(e.message);
-          setResult((r) =>
-            r?.id === result.id && r.status === 'running'
-              ? { ...r, status: 'unknown', message: e.message }
-              : r,
-          );
+        .catch(() => {
+          if (active) setPollIssue(result.id);
         })
         .finally(() => {
           waiting = false;
@@ -54,9 +117,10 @@ export function CommandPanel({
     }, 2000);
     return () => {
       active = false;
+      controller.abort();
       clearInterval(timer);
     };
-  }, [result?.id, result?.status, result?.leaseToken, notice]);
+  }, [result?.id, result?.status, result?.leaseToken, pollIssue]);
   async function run() {
     const response = await perform(() =>
       call(subshell ? 'subshell_exec' : 'exec', {
@@ -68,8 +132,13 @@ export function CommandPanel({
         waitMs: 30000,
       }),
     );
-    if (response?.id) setResult(response);
-    else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
+    if (response?.id) {
+      try {
+        setResult(readResult(response));
+      } catch {
+        notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
+      }
+    } else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
   }
   return (
     <>
@@ -83,7 +152,7 @@ export function CommandPanel({
         <textarea
           aria-label="命令"
           value={command}
-          onChange={(e) => setCommand(e.target.value)}
+          onChange={(e) => updateDraft({ command: e.target.value })}
           placeholder="输入前台命令，例如 hostname 或 tail -n 30 /path/to/log"
           rows={3}
         />
@@ -91,7 +160,7 @@ export function CommandPanel({
           <input
             aria-label="工作目录"
             value={cwd}
-            onChange={(e) => setCwd(e.target.value)}
+            onChange={(e) => updateDraft({ cwd: e.target.value })}
             placeholder={subshell ? '工作目录（仅本次有效）' : '工作目录（修改后持续保留）'}
           />
           <button
@@ -102,13 +171,20 @@ export function CommandPanel({
             {busy ? '等待结果…' : '执行并获取结果'}
           </button>
         </div>
+        <button
+          type="button"
+          disabled={busy || (!command && !cwd && !subshell)}
+          onClick={() => updateDraft(blankDraft)}
+        >
+          清空当前草稿
+        </button>
         <details>
           <summary>高级选项</summary>
           <label>
             <input
               type="checkbox"
               checked={subshell}
-              onChange={(e) => setSubshell(e.target.checked)}
+              onChange={(e) => updateDraft({ subshell: e.target.checked })}
             />
             独立子 Shell
           </label>
@@ -124,18 +200,89 @@ export function CommandPanel({
                 {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
               </strong>
               <small>{result.id}</small>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(result.id);
+                    setCopiedId(result.id);
+                  } catch {
+                    setCopiedId(undefined);
+                    notice('无法访问剪贴板，请手动选择并复制操作编号。');
+                  }
+                }}
+              >
+                {copiedId === result.id ? '已复制编号' : '复制操作编号'}
+              </button>
             </div>
-            <pre>{result.output || '（暂无输出）'}</pre>
+            <button
+              type="button"
+              aria-pressed={wrapOutput}
+              onClick={() => setWrapOutput(!wrapOutput)}
+            >
+              输出自动换行
+            </button>
+            <button
+              type="button"
+              disabled={!result.output}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(result.output);
+                  notice('已复制当前已加载的输出。');
+                } catch {
+                  notice('无法访问剪贴板，请手动选择并复制输出。');
+                }
+              }}
+            >
+              复制已加载输出
+            </button>
+            <pre className={wrapOutput ? 'wrap-output' : undefined}>
+              {result.output || '（暂无输出）'}
+            </pre>
             {result.message && <p>{result.message}</p>}
+            <button type="button" disabled={busy} onClick={() => setResult(undefined)}>
+              收起当前结果
+            </button>
+            {pollIssue === result.id && (
+              <p role="status">
+                暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                perform(async () => {
+                  const next = readResult(
+                    await call('operation_read', { operationId: result.id }),
+                    result.id,
+                  );
+                  setResult((current) =>
+                    current?.id === next.id ? mergeSnapshot(current, next) : current,
+                  );
+                  setPollIssue(undefined);
+                })
+              }
+            >
+              刷新操作结果
+            </button>
             {result.truncated && (
               <button
+                disabled={busy}
                 onClick={() =>
                   perform(async () => {
-                    const next = await call('operation_read', {
-                      operationId: result.id,
-                      cursor: result.cursor,
-                    });
-                    setResult({ ...next, output: result.output + next.output });
+                    const next = readResult(
+                      await call('operation_read', {
+                        operationId: result.id,
+                        cursor: result.cursor,
+                      }),
+                      result.id,
+                    );
+                    setResult((current) =>
+                      current?.id === result.id && current.cursor === result.cursor
+                        ? { ...next, output: current.output + next.output }
+                        : current,
+                    );
                   })
                 }
               >
@@ -150,11 +297,47 @@ export function CommandPanel({
       </section>
       <details className="history">
         <summary>最近操作 ({operations.length})</summary>
-        {operations.map((o) => (
+        {operations.length > 0 && (
+          <input
+            type="search"
+            aria-label="筛选最近操作"
+            placeholder="按命令或操作编号筛选"
+            value={historyQuery}
+            onChange={(event) => {
+              setHistoryLimit(20);
+              setHistoryQuery(event.target.value);
+            }}
+          />
+        )}
+        {operations.length > 0 && (
+          <select
+            aria-label="操作状态"
+            value={historyStatus}
+            onChange={(e) => {
+              setHistoryLimit(20);
+              setHistoryStatus(e.target.value);
+            }}
+          >
+            <option value="all">全部结果</option>
+            <option value="running">执行中</option>
+            <option value="completed">已完成</option>
+            <option value="nonzero">非零退出码</option>
+            <option value="interrupted">已中断</option>
+            <option value="unknown">结果未知</option>
+          </select>
+        )}
+        {!history.length && (
+          <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
+        )}
+        {history.slice(0, historyLimit).map((o) => (
           <button
             key={o.id}
+            aria-pressed={result?.id === o.id}
+            disabled={busy}
             onClick={() =>
-              perform(async () => setResult(await call('operation_read', { operationId: o.id })))
+              perform(async () =>
+                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id)),
+              )
             }
           >
             <span>{o.asset}</span>
@@ -162,9 +345,18 @@ export function CommandPanel({
             <span>
               {labels[o.status]}
               {o.exitCode !== null ? ` (${o.exitCode})` : ''}
+              {elapsed(o) && ' · ' + elapsed(o)}
             </span>
           </button>
         ))}
+        {history.length > historyLimit && (
+          <p>
+            <button type="button" onClick={() => setHistoryLimit((limit) => limit + 20)}>
+              显示更多操作
+            </button>{' '}
+            · 已显示 {historyLimit} / {history.length}
+          </p>
+        )}
       </details>
     </>
   );

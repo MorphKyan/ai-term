@@ -8,6 +8,7 @@ test('keyboard focus remains visible and button transitions respect reduced moti
   await page.goto('/');
   const settings = page.getByRole('button', { name: '系统配置' });
   await expect(settings).toHaveCSS('transition-duration', '0s');
+  await expect(page.getByTestId('terminal').locator('.xterm')).toBeVisible();
   let reachedSettings = false;
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('Tab');
@@ -117,6 +118,12 @@ test('existing terminal works without portal login and has no SSH password form'
   await page.getByRole('button', { name: '执行并获取结果' }).click();
   await expect(page.locator('.result pre')).toHaveText('browser-result');
   await expect(page.locator('.result strong')).toContainText('退出码 0');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制操作编号' }).click();
+  await expect(page.getByRole('button', { name: '已复制编号' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    await page.locator('.result small').innerText(),
+  );
   await page.getByRole('button', { name: '释放', exact: true }).click();
   await expect(page.getByRole('button', { name: /用户名与密码/ })).toHaveCount(0);
   const state = await (await request.get('/api/state')).json();
@@ -342,8 +349,14 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
     await expect(page.locator('.assets')).not.toContainText('edited-server');
     expect(errors).toEqual([]);
   } finally {
+    const current = await (await request.get('/api/state')).json();
     await request
-      .post('/api/rpc', { data: { action: 'config_save', args: { config: original } } })
+      .post('/api/rpc', {
+        data: {
+          action: 'config_save',
+          args: { config: original, expectedRevision: current.configRevision },
+        },
+      })
       .catch(() => {});
   }
 });
@@ -409,6 +422,14 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户用户名')).toHaveValue('tester');
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
+  await expect(modal).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  expect(await modal.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await modal.getByLabel('门户密码').press('Escape');
+  await expect(modal).toBeHidden();
+  await expect(chip).toBeFocused();
 });
 
 test('asset switches control access from the sidebar and the header', async ({ page, request }) => {
@@ -460,10 +481,12 @@ test('asset filters and script monitor follow the selected terminal', async ({ p
   await search.fill('DEMO');
   const card = page.locator('.asset').filter({ hasText: 'demo' }).first();
   await expect(card).toBeVisible();
+  await expect(card.locator('.asset-body')).toHaveAttribute('aria-current', 'true');
   await search.fill('127.0.0.1');
   await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
   await search.fill('no-such-asset');
   await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
+  await expect(page.getByText('另有 1 个已选资产被筛选隐藏，不会加入本批。')).toBeVisible();
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
   await page.getByRole('button', { name: '占用中', exact: true }).click();
@@ -477,6 +500,13 @@ test('asset filters and script monitor follow the selected terminal', async ({ p
   await expect(preview.locator('summary')).toContainText('独立子 Shell · 2 行 · 已完成 · 退出码 0');
   await preview.locator('summary').click();
   await expect(preview.locator('pre')).toHaveText(command);
+  const history = page.locator('details.history').filter({ hasText: '最近操作' }).first();
+  await history.locator('summary').click();
+  const historySearch = history.getByRole('searchbox', { name: '筛选最近操作' });
+  await historySearch.fill('not-present-999');
+  await expect(history.getByText('没有匹配的操作。')).toBeVisible();
+  await historySearch.fill('NAME=');
+  await expect(history.getByRole('button').filter({ hasText: 'name=' })).toBeVisible();
 });
 
 test('system limit and switching between two real terminals preserve read-only access', async ({
@@ -526,13 +556,17 @@ test('system limit and switching between two real terminals preserve read-only a
     expect((await rpc('release', { asset: key, leaseToken })).ok).toBe(true);
     leaseToken = undefined;
     await panel.locator('[title="demo~logs"]').click();
+    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '关闭连接' }).click();
     await expect(panel).toContainText('1/2');
     await expect(page.locator('h1')).toHaveText('demo');
   } finally {
     if (leaseToken) await rpc('release', { asset: key, leaseToken });
     await rpc('close', { asset: key });
-    await rpc('config_save', { config });
+    const current = await (await request.get('/api/state')).json();
+    expect(
+      (await rpc('config_save', { config, expectedRevision: current.configRevision })).ok,
+    ).toBe(true);
     await extra.cleanup();
   }
 });
@@ -542,7 +576,10 @@ test('takeover shows remote directories and file counts beside the terminal', as
   request,
 }) => {
   const state = await (await request.get('/api/state')).json();
-  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
@@ -553,8 +590,14 @@ test('takeover shows remote directories and file counts beside the terminal', as
     const { action, remotePath } = JSON.parse(
       decodeURIComponent(route.request().headers()['x-file-request']),
     );
-    const folder = { type: 'directory', name: 'logs', path: '/logs' };
-    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536 };
+    if (action === 'list' && remotePath === '/bad')
+      return route.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: '<strong>proxy detail</strong>',
+      });
+    const folder = { type: 'directory', name: 'logs', path: '/logs', size: 0, mtime: 0 };
+    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536, mtime: 0 };
     const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
     return route.fulfill({
       json: action === 'list' ? (remotePath === '/' ? [folder] : [part(10), file, part(2)]) : [],
@@ -566,9 +609,14 @@ test('takeover shows remote directories and file counts beside the terminal', as
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   try {
     await expect(panel).toContainText('1 个目录');
-    await panel.getByText('logs').click();
+    await panel.getByLabel('远程目录').fill('/bad');
+    await panel.getByRole('button', { name: '打开', exact: true }).click();
+    await expect(panel.getByRole('alert')).toHaveText('文件操作失败，请检查连接后重试。');
+    await expect(panel.getByTitle('logs', { exact: true })).toBeVisible();
+    await panel.getByLabel('远程目录').fill('/logs');
+    await panel.getByRole('button', { name: '打开', exact: true }).click();
     await expect(panel).toContainText('3 个文件');
-    await expect(panel.locator('.file-list > div > button:first-child')).toHaveText([
+    await expect(panel.locator('.file-list > div > :first-child')).toHaveText([
       /demo\.txt/,
       /part2/,
       /part10/,
@@ -581,11 +629,150 @@ test('takeover shows remote directories and file counts beside the terminal', as
     await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
     await filter.fill('DEMO');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
-    await filter.clear();
+    await expect(panel.getByText('匹配 1 项', { exact: false })).toBeVisible();
     await panel.getByTitle('上级目录').click();
+    await expect(filter).toHaveValue('');
     await expect(panel).toContainText('1 个目录');
   } finally {
     await page.getByRole('button', { name: '释放', exact: true }).click();
   }
   await expect(panel).toBeHidden();
+});
+
+test('the unconfigured workspace explains the next step', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  state.config.assets = [];
+  state.sessions = [];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByText('还没有资产。', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '添加资产' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
+});
+
+test('a malformed snapshot does not erase the last usable workspace', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\ndata: {invalid\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a silent initial state stream offers recovery', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class {} as typeof EventSource;
+    window.EventSource.prototype.close = () => {};
+  });
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.getByText('正在连接本机会话后台…')).toBeVisible();
+  await page.clock.fastForward(8100);
+  await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
+});
+
+test('assets remain selectable when the snapshot has no session rows', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  state.sessions = [];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.locator('.asset-body').getByText('demo', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+});
+
+test('signed-out SFTP makes no file requests while showing the login step', async ({ page }) => {
+  const fileRequests: string[] = [];
+  await page.route('**/api/files', (route) => {
+    fileRequests.push(route.request().url());
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  try {
+    await expect(page.getByRole('button', { name: '登录门户以连接 SFTP' })).toBeVisible();
+    await page.clock.install();
+    await page.clock.fastForward(2500);
+    expect(fileRequests).toEqual([]);
+  } finally {
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+  }
+});
+
+test('SFTP does not overlap slow polls or repeat a directory submission', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  let statusCalls = 0;
+  let listCalls = 0;
+  let releasePoll!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releasePoll = resolve;
+  });
+  await page.route('**/api/files', async (route) => {
+    const { action, remotePath } = JSON.parse(
+      decodeURIComponent(route.request().headers()['x-file-request']),
+    );
+    if (action === 'status') {
+      statusCalls++;
+      await held;
+      return route.fulfill({ status: 502, contentType: 'text/html', body: '<b>gateway</b>' });
+    }
+    if (remotePath === '/only-once') listCalls++;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  try {
+    const panel = page.getByLabel('SFTP 文件');
+    await expect.poll(() => statusCalls).toBe(1);
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+    await page.clock.fastForward(6000);
+    expect(statusCalls).toBe(1);
+    await panel.getByLabel('远程目录').fill('/only-once');
+    await panel.locator('form').evaluate((form: HTMLFormElement) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+    expect(listCalls).toBe(1);
+    releasePoll();
+    await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+  } finally {
+    releasePoll();
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+  }
 });

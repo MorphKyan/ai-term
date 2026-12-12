@@ -164,11 +164,12 @@ h2 {
 .asset-search {
   display: flex;
   gap: 7px;
+  flex-wrap: wrap;
   margin-top: 16px;
 }
 .asset-search input {
   min-width: 0;
-  flex: 1;
+  flex: 1 0 100%;
   padding: 8px;
   font-size: 12px;
 }
@@ -189,7 +190,12 @@ h2 {
 .select-tools {
   display: flex;
   gap: 7px;
+  flex-wrap: wrap;
   margin: 16px 0;
+}
+.select-tools select {
+  max-width: 100%;
+  padding: 5px;
 }
 .select-tools button {
   font-size: 11px;
@@ -930,4 +936,37 @@ select:focus-visible {
   .terminal-shell {
     flex: auto;
   }
+}
+
+.result pre.wrap-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file-path {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-height: 65px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.file-path button {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.history > button[aria-pressed='true'] {
+  background: #eaf3ef;
+  border-color: #509787;
 }

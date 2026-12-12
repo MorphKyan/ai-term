@@ -51,7 +51,10 @@ const execution = {
 const subshell = { ...execution, asset: assetNameOrIpv4, leaseToken: token.optional() };
 export const actions = {
   state: z.object({}),
-  config_save: z.object({ config: z.unknown() }),
+  config_save: z.object({
+    config: z.unknown(),
+    expectedRevision: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
   list: z.object({
     query: z
       .string()
