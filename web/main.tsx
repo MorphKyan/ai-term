@@ -149,8 +149,8 @@ function App() {
     setNotice('');
     try {
       return await fn();
-    } catch (e: any) {
-      setNotice(e.message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
     } finally {
       setBusy(false);
     }

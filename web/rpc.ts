@@ -1,12 +1,31 @@
 import { ToolError } from '../src/shared';
 
 export async function call(action: string, args: unknown = {}): Promise<any> {
-  const response = await fetch('/api/rpc', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, args, owner: '网页用户' }),
-  });
-  const result = await response.json();
-  if (!result.ok) throw new ToolError(result.error.code, result.error.message);
-  return result.result;
+  let response: Response;
+  try {
+    response = await fetch('/api/rpc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, args, owner: '网页用户' }),
+    });
+  } catch {
+    throw new ToolError('SERVICE_UNREACHABLE', '无法连接本机后台。请确认后台正常后再操作。');
+  }
+  const result: unknown = await response.json().catch(() => undefined);
+  if (result && typeof result === 'object' && 'ok' in result) {
+    if (result.ok === true && response.ok) return 'result' in result ? result.result : undefined;
+    if (result.ok === false && 'error' in result) {
+      const error = result.error;
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        typeof error.code === 'string' &&
+        'message' in error &&
+        typeof error.message === 'string'
+      )
+        throw new ToolError(error.code, error.message);
+    }
+  }
+  throw new ToolError('INVALID_RESPONSE', '本机后台返回异常。请检查后台是否仍在运行。');
 }

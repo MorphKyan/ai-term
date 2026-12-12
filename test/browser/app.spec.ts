@@ -1,6 +1,18 @@
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
+test('the app reports an unreadable RPC response without showing raw HTML', async ({ page }) => {
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  await expect(takeover).toBeVisible();
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ status: 502, contentType: 'text/html', body: '<b>proxy detail</b>' }),
+  );
+  await takeover.click();
+  await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
+  await expect(page.getByRole('alert')).not.toContainText('proxy detail');
+});
+
 test('slash focuses asset search and Escape clears its query', async ({ page }) => {
   await page.goto('/');
   const search = page.getByLabel('搜索资产');
