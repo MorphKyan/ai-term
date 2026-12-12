@@ -50,23 +50,21 @@ export function WebTerminal({
     let socket: WebSocket | undefined;
     let retry: number | undefined;
     let reconnectDelay = 1000;
+    let lastSize: { cols: number; rows: number } | undefined;
     const resize = () => {
       fit.fit();
-      if (socket?.readyState === WebSocket.OPEN && tokenRef.current)
-        socket.send(
-          JSON.stringify({
-            type: 'resize',
-            leaseToken: tokenRef.current,
-            cols: terminal.cols,
-            rows: terminal.rows,
-          }),
-        );
+      if (socket?.readyState !== WebSocket.OPEN || !tokenRef.current) return;
+      const { cols, rows } = terminal;
+      if (lastSize?.cols === cols && lastSize.rows === rows) return;
+      socket.send(JSON.stringify({ type: 'resize', leaseToken: tokenRef.current, cols, rows }));
+      lastSize = { cols, rows };
     };
     setFont.current = (size) => {
       terminal.options.fontSize = size;
       resize();
     };
     const syncInput = () => {
+      lastSize = undefined;
       terminal.options.disableStdin = socket?.readyState !== WebSocket.OPEN || !tokenRef.current;
       if (socket?.readyState === WebSocket.OPEN)
         socket.send(JSON.stringify({ type: 'lease', leaseToken: tokenRef.current ?? null }));

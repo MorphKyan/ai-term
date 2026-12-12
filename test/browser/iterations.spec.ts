@@ -476,3 +476,47 @@ test('changing text size preserves the same terminal socket and displayed text',
   await expect(terminal).toContainText('kept on screen');
   expect(opened).toBe(1);
 });
+
+test('terminal sends each size once per lease and resends it on reconnect', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.addInitScript(() => {
+    window.ResizeObserver = class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          callback(entries, observer);
+          if (entries.some((entry) => entry.target.matches('[data-testid="terminal"]')))
+            callback(entries, observer);
+        });
+      }
+    };
+  });
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'fixture-only' } } } }),
+  );
+  const sizes: number[][] = [];
+  let disconnect!: () => Promise<void>;
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    disconnect = () => socket.close();
+    socket.onMessage((data) => {
+      const frame = JSON.parse(String(data));
+      if (frame.type === 'resize') sizes.push([frame.cols, frame.rows]);
+    });
+  });
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  await takeover.click();
+  await expect.poll(() => sizes.length).toBe(1);
+  await page.getByTestId('terminal').evaluate((element) => {
+    element.style.width = '420px';
+  });
+  await expect.poll(() => sizes.length).toBeGreaterThanOrEqual(2);
+  expect(sizes[1]).not.toEqual(sizes[0]);
+  await page.getByRole('button', { name: '释放', exact: true }).click();
+  await takeover.click();
+  await expect.poll(() => sizes).toEqual([sizes[0], sizes[1], sizes[1]]);
+  await disconnect();
+  await expect.poll(() => sizes).toEqual([sizes[0], sizes[1], sizes[1], sizes[1]]);
+});
