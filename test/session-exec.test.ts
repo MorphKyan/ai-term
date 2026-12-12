@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { Manager } from '../src/core/manager.js';
 import type { OperationResult } from '../src/shared.js';
 import { localFixture, eventually } from './helpers.js';
 
@@ -184,8 +183,7 @@ test(
     delete saved.executionMode;
     f.store.saveOperation(saved);
     f.manager.dispose();
-    const restored = new Manager(f.store, f.terminal);
-    t.after(() => restored.dispose());
+    const restored = f.createManager();
     await restored.restore();
     assert.equal(restored.result(first.id).executionMode, undefined);
     assert.equal(restored.result(first.id).output, 'historical\n');
@@ -285,8 +283,7 @@ test(
     await f.run('PERSISTED=retained');
     const pending = await f.run('sleep 0.2; echo done', { waitMs: 0 });
     f.manager.dispose();
-    const restored = new Manager(f.store, f.terminal);
-    t.after(() => restored.dispose());
+    const restored = f.createManager();
     await restored.restore();
     assert.equal(restored.result(pending.id).status, 'unknown');
     assert.equal(restored.result(pending.id).executionMode, 'session');

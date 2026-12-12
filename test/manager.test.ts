@@ -166,8 +166,7 @@ test(
     const acquired = await f.manager.acquire('local-test', 'test');
     const token = acquired.lease!.token;
     f.manager.dispose();
-    const second = new Manager(f.store, f.terminal);
-    t.after(() => second.dispose());
+    const second = f.createManager();
     await second.restore();
     assert.equal(second.list()[0].status, 'ready');
     assert.throws(() => second.renew('local-test', token), { code: 'LEASE_INVALID' });
@@ -180,8 +179,7 @@ test('restart drops a stale pane binding while preserving the local tmux session
   const [binding] = f.store.bindings();
   f.store.saveBindings([{ ...binding, pane: '%999999' }]);
   f.manager.dispose();
-  const restored = new Manager(f.store, f.terminal);
-  t.after(() => restored.dispose());
+  const restored = f.createManager();
   await restored.restore();
   assert.equal(restored.list()[0].status, 'disconnected');
   assert.deepEqual(f.store.bindings(), []);
