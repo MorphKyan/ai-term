@@ -117,6 +117,12 @@ test('existing terminal works without portal login and has no SSH password form'
   await page.getByRole('button', { name: '执行并获取结果' }).click();
   await expect(page.locator('.result pre')).toHaveText('browser-result');
   await expect(page.locator('.result strong')).toContainText('退出码 0');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制操作编号' }).click();
+  await expect(page.getByRole('button', { name: '已复制编号' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    await page.locator('.result small').innerText(),
+  );
   await page.getByRole('button', { name: '释放', exact: true }).click();
   await expect(page.getByRole('button', { name: /用户名与密码/ })).toHaveCount(0);
   const state = await (await request.get('/api/state')).json();

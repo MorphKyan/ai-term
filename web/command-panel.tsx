@@ -31,6 +31,7 @@ export function CommandPanel({
   );
   const [subshell, setSubshell] = useState(false);
   const [result, setResult] = useState<OperationResult>();
+  const [copiedId, setCopiedId] = useState<string>();
   useEffect(() => {
     if (result?.status !== 'running') return;
     let active = true;
@@ -131,6 +132,20 @@ export function CommandPanel({
                 {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
               </strong>
               <small>{result.id}</small>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(result.id);
+                    setCopiedId(result.id);
+                  } catch {
+                    setCopiedId(undefined);
+                    notice('无法访问剪贴板，请手动选择并复制操作编号。');
+                  }
+                }}
+              >
+                {copiedId === result.id ? '已复制编号' : '复制操作编号'}
+              </button>
             </div>
             <pre>{result.output || '（暂无输出）'}</pre>
             {result.message && <p>{result.message}</p>}
