@@ -51,3 +51,16 @@ test('natural asset sorting handles numeric suffixes', async ({ page, request })
   await page.getByRole('button', { name: '按名称排序' }).click();
   await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-2', 'fixture-10']);
 });
+
+test('batch selection can be cleared even when the selected asset is hidden', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
+  await page.getByLabel('搜索资产').fill('fixture');
+  await page.getByRole('button', { name: '取消全部勾选 (1)' }).click();
+  await page.getByLabel('搜索资产').clear();
+  await expect(page.getByRole('checkbox', { name: '选择 demo', exact: true })).not.toBeChecked();
+});

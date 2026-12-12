@@ -424,6 +424,11 @@ function App() {
               串行登录 ({visibleSelection.length})
             </button>
           </div>
+          {selected.length > 0 && (
+            <button type="button" onClick={() => setSelected([])}>
+              取消全部勾选 ({selected.length})
+            </button>
+          )}
           {filtering && hiddenSelectionCount > 0 && (
             <small role="status">
               另有 {hiddenSelectionCount} 个已选资产被筛选隐藏，不会加入本批。
