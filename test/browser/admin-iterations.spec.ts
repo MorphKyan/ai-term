@@ -110,3 +110,25 @@ test('saving a different port reports a pending restart without restarting', asy
   await expect(page.getByText('新端口 9088 已保存，重启后台后才会生效。')).toBeVisible();
   expect(actions).toEqual(['config_save']);
 });
+
+test('a failed refresh after a confirmed config save never asks for another save', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  let saves = 0;
+  await page.route('**/api/rpc', (route) => {
+    saves++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/state', (route) =>
+    route.fulfill({ status: 502, body: 'broken gateway' }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  await page.getByLabel('IP 地址').fill('192.0.2.99');
+  await page.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByText('配置已保存，但界面未能刷新。', { exact: false })).toBeVisible();
+  expect(saves).toBe(1);
+});

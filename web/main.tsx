@@ -19,6 +19,19 @@ type State = {
   portal: Record<string, PortalState>;
   portalCredentials: Record<string, boolean>;
 };
+function isSnapshot(value: unknown): value is State {
+  if (!value || typeof value !== 'object') return false;
+  const state = value as Partial<State>;
+  return (
+    Array.isArray(state.config?.assets) &&
+    Array.isArray(state.config.bastions) &&
+    Array.isArray(state.sessions) &&
+    Array.isArray(state.batches) &&
+    Array.isArray(state.operations) &&
+    !!state.portalCredentials &&
+    typeof state.portalCredentials === 'object'
+  );
+}
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -115,16 +128,8 @@ function App() {
     const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
     events.onmessage = (event) => {
       try {
-        const next = JSON.parse(event.data);
-        if (
-          !Array.isArray(next?.config?.assets) ||
-          !Array.isArray(next.config.bastions) ||
-          !Array.isArray(next.sessions) ||
-          !Array.isArray(next.batches) ||
-          !Array.isArray(next.operations) ||
-          !next.portalCredentials
-        )
-          throw new Error('invalid snapshot');
+        const next: unknown = JSON.parse(event.data);
+        if (!isSnapshot(next)) throw new Error('invalid snapshot');
         clearTimeout(initialTimeout);
         setState(next);
         setStateStream('online');
@@ -240,12 +245,24 @@ function App() {
     setCloseRequest(0);
     setModal('config');
   }
+  async function saveAndRefresh(config: Config) {
+    await call('config_save', { config });
+    try {
+      const response = await fetch('/api/state');
+      const refreshed: unknown = await response.json();
+      if (!response.ok || !isSnapshot(refreshed)) throw new Error('invalid snapshot');
+      setState(refreshed);
+      return true;
+    } catch {
+      setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
+      return false;
+    }
+  }
   function setEnabled(enabled: boolean, names?: string[]) {
     const config = structuredClone(state!.config);
     for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
     return perform(async () => {
-      await call('config_save', { config });
-      setState(await (await fetch('/api/state')).json());
+      await saveAndRefresh(config);
     });
   }
   function sessionAction(action: string, extra = {}) {
@@ -988,10 +1005,9 @@ function App() {
                 save={async (config) => {
                   setBusy(true);
                   try {
-                    await call('config_save', { config });
-                    setState(await (await fetch('/api/state')).json());
+                    const refreshed = await saveAndRefresh(config);
                     setModal(undefined);
-                    if (config.port !== state.config.port)
+                    if (refreshed && config.port !== state.config.port)
                       setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
                   } finally {
                     setBusy(false);
