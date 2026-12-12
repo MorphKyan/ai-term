@@ -289,38 +289,93 @@ test('releasing the owning session stops a queued batch before its next upload',
   }
 });
 
-test('relogin resumes the last confirmed directory', async ({ page, request }) => {
-  const state = await (await request.get('/api/state')).json();
-  const id = state.config.assets[0].bastion;
-  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'retry: 150\ndata: ' + JSON.stringify(state) + '\n\n',
-    }),
+for (const pending of ['list', 'edit'] as const) {
+  test(
+    'relogin resumes the last confirmed directory during pending ' + pending,
+    async ({ page, request }) => {
+      const state = await (await request.get('/api/state')).json();
+      const id = state.config.assets[0].bastion;
+      state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
+      await page.route('**/api/events', (route) =>
+        route.fulfill({
+          contentType: 'text/event-stream',
+          body: 'retry: 150\ndata: ' + JSON.stringify(state) + '\n\n',
+        }),
+      );
+      await page.route('**/api/rpc', (route) =>
+        route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
+      );
+
+      const actions: string[] = [];
+      let finish!: () => void;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await page.route('**/api/files', async (route) => {
+        const { action, remotePath } = JSON.parse(
+          decodeURIComponent(route.request().headers()['x-file-request']),
+        );
+        if (action === 'status') return route.fulfill({ json: [] });
+        actions.push(action + ':' + remotePath);
+        if (remotePath === '/unconfirmed' || action === 'edit') {
+          await held;
+          return route
+            .fulfill(
+              action === 'edit'
+                ? { status: 409, json: { error: { message: '编辑未完成' } } }
+                : { json: [] },
+            )
+            .catch(() => undefined);
+        }
+        const name = actions.length > 2 ? 'fresh.txt' : 'alpha.txt';
+        return route.fulfill({ json: [{ ...entries[1], name, path: '/restored/' + name }] });
+      });
+      await page.goto('/?asset=demo');
+      await page.getByRole('button', { name: '接管终端', exact: true }).click();
+      const panel = page.getByLabel('SFTP 文件');
+      await panel.getByLabel('远程目录').fill('/restored');
+      await panel.getByRole('button', { name: '打开', exact: true }).click();
+      await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
+        'aria-current',
+        'location',
+      );
+
+      await panel.getByLabel('筛选当前目录文件').fill('.txt');
+      try {
+        if (pending === 'list') {
+          await panel.getByLabel('远程目录').fill('/unconfirmed');
+          await panel.getByRole('button', { name: '打开', exact: true }).click();
+        } else {
+          await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
+        }
+        await expect.poll(() => actions.length).toBe(3);
+        state.portal[id] = { status: 'logged_out', url: 'https://portal.example.test' };
+        await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
+        state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
+
+        await expect(panel.getByLabel('远程目录')).toBeVisible();
+        if (pending === 'edit') {
+          await expect(panel.getByText('正在打开…')).toBeVisible();
+          expect(actions).toHaveLength(3);
+          finish();
+        }
+        await expect(panel.getByRole('button', { name: '编辑 fresh.txt' })).toBeEnabled();
+        if (pending === 'edit') await expect(panel.getByRole('alert')).toHaveText('编辑未完成');
+        else await expect(panel.getByRole('alert')).toHaveCount(0);
+        await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
+        await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('.txt');
+        expect(actions).toEqual([
+          'list:/',
+          'list:/restored',
+          pending === 'list' ? 'list:/unconfirmed' : 'edit:/restored/alpha.txt',
+          'list:/restored',
+        ]);
+      } finally {
+        finish();
+      }
+    },
   );
-  await page.route('**/api/rpc', (route) =>
-    route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
-  );
-  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
-  await page.goto('/?asset=demo');
-  await page.getByRole('button', { name: '接管终端', exact: true }).click();
-  const panel = page.getByLabel('SFTP 文件');
-  await panel.getByLabel('远程目录').fill('/restored');
-  await panel.getByRole('button', { name: '打开', exact: true }).click();
-  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
-    'aria-current',
-    'location',
-  );
-  state.portal[id] = { status: 'logged_out', url: 'https://portal.example.test' };
-  await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
-  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
-  await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
-  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
-    'aria-current',
-    'location',
-  );
-});
+}
 
 test('copying a file path sends no edit or download request', async ({ page, request }) => {
   const actions: string[] = [];

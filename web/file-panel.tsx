@@ -99,6 +99,8 @@ export function FilePanel({
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const actionPending = useRef(false);
+  const pendingRefresh = useRef<() => Promise<void>>(undefined);
+  const listing = useRef<AbortController>(undefined);
   const uploadController = useRef<AbortController>(undefined);
   useEffect(() => () => uploadController.current?.abort(), [online]);
   const request = useCallback(
@@ -148,9 +150,18 @@ export function FilePanel({
     setBusy(message);
     setError('');
     try {
-      await task();
-    } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      let next: (() => Promise<void>) | undefined = task;
+      while (next) {
+        try {
+          await next();
+        } catch (e) {
+          const failure = String(e instanceof Error ? e.message : e);
+          setError((previous) => (previous ? previous + ' · ' + failure : failure));
+        }
+        next = pendingRefresh.current;
+        pendingRefresh.current = undefined;
+        if (next) setBusy('正在读取目录…');
+      }
     } finally {
       actionPending.current = false;
       setBusy('');
@@ -169,7 +180,16 @@ export function FilePanel({
             return out;
           }, [])
           .join('/');
-      const items = readEntries(await request('list', normalized));
+      const signal = listing.current?.signal;
+      if (!signal || signal.aborted) return;
+      let items: Entry[];
+      try {
+        items = readEntries(await request('list', normalized, undefined, signal));
+      } catch (error) {
+        if (signal.aborted) return;
+        throw error;
+      }
+      if (signal.aborted) return;
       setEntries(items);
       if (listedDir.current !== normalized) {
         setFilter('');
@@ -188,8 +208,17 @@ export function FilePanel({
     [perform, list],
   );
   useEffect(() => {
-    if (online) void visit(listedDir.current);
-  }, [online, visit]);
+    if (!online) return;
+    const controller = new AbortController();
+    listing.current = controller;
+    // A reconnect may precede completion of another action. Queue only the read.
+    if (actionPending.current) pendingRefresh.current = () => list(listedDir.current);
+    else void visit(listedDir.current);
+    return () => {
+      controller.abort();
+      pendingRefresh.current = undefined;
+    };
+  }, [online, visit, list]);
   useEffect(() => {
     if (!online || collapsed) return;
     const controller = new AbortController();
