@@ -257,6 +257,59 @@ test('a batch stops on an unconfirmed upload and reports what was completed', as
   expect(uploads).toEqual(['/first.txt', '/second.txt']);
 });
 
+for (const confirmed of [true, false]) {
+  test(
+    'stopping a batch waits for the current upload: ' + (confirmed ? 'confirmed' : 'unknown'),
+    async ({ page, request }) => {
+      const uploads: string[] = [];
+      let finish!: () => void;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const panel = await files(page, request, (route, action, path) => {
+        if (action !== 'upload') return undefined;
+        uploads.push(path);
+        if (path !== '/second.txt') return undefined;
+        return held.then(() => route.fulfill({ json: { ok: confirmed } }));
+      });
+      const start = async (names: string[]) => {
+        await panel.locator('input[type=file]').setInputFiles(
+          names.map((name) => ({
+            name: name + '.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(name),
+          })),
+        );
+        await panel.getByRole('button', { name: '确认上传' }).click();
+      };
+      try {
+        await start(['first', 'second', 'third']);
+        await expect.poll(() => uploads.length).toBe(2);
+        await panel.getByRole('button', { name: '当前文件结束后停止上传' }).click();
+        await expect(
+          panel.getByText('正在等待当前文件的上传结果，不再上传剩余文件。'),
+        ).toBeVisible();
+        await expect(panel.getByRole('button', { name: '选择上传文件' })).toBeDisabled();
+      } finally {
+        finish();
+      }
+      await expect(
+        panel.getByText(
+          confirmed
+            ? '已确认上传 2/3 个，已停止上传剩余文件。'
+            : '已确认上传 1/3 个。second.txt 未确认',
+          { exact: false },
+        ),
+      ).toBeVisible();
+      await expect(panel.getByRole('button', { name: '选择上传文件' })).toBeEnabled();
+      expect(uploads).toEqual(['/first.txt', '/second.txt']);
+      await start(['next', 'last']);
+      await expect(panel.getByText('2 个文件已上传。')).toBeVisible();
+      expect(uploads).toEqual(['/first.txt', '/second.txt', '/next.txt', '/last.txt']);
+    },
+  );
+}
+
 test('a collapsed file panel shows last-known edit activity', async ({ page, request }) => {
   const panel = await files(page, request, (route, action) =>
     action === 'status'
