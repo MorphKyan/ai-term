@@ -76,3 +76,12 @@ test('reveal current clears filters without changing the selected connection', a
   await expect(page.getByLabel('搜索资产')).toHaveValue('');
   await expect(page.locator('h1')).toHaveText('demo~scratch');
 });
+
+test('favorites persist locally and filter to the saved assets', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '收藏 fixture-2' }).click();
+  await page.reload();
+  await page.getByRole('button', { name: '只看收藏' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['fixture-2']);
+});

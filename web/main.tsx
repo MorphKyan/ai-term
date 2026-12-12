@@ -38,6 +38,24 @@ function App() {
   const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [assetAvailability, setAssetAvailability] = useState('all');
   const [sortAssets, setSortAssets] = useState(false);
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('aiterm:favorites') ?? '[]');
+      return Array.isArray(saved)
+        ? saved.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('aiterm:favorites', JSON.stringify(favorites));
+    } catch {
+      /* persistence is optional */
+    }
+  }, [favorites]);
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
@@ -273,6 +291,7 @@ function App() {
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
+    if (favoriteOnly && !favorites.includes(a.name)) return [];
     if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
       return [];
     const rows: SessionView[] = groups.get(a.name) ?? [
@@ -293,7 +312,9 @@ function App() {
     visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
-  const filtering = Boolean(query.trim() || occupiedOnly || assetAvailability !== 'all');
+  const filtering = Boolean(
+    query.trim() || occupiedOnly || favoriteOnly || assetAvailability !== 'all',
+  );
   const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
@@ -379,6 +400,13 @@ function App() {
               placeholder="名称、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button
+              type="button"
+              aria-pressed={favoriteOnly}
+              onClick={() => setFavoriteOnly(!favoriteOnly)}
+            >
+              只看收藏
+            </button>
             <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
               占用中
             </button>
@@ -433,6 +461,7 @@ function App() {
                   setQuery('');
                   setOccupiedOnly(false);
                   setAssetAvailability('all');
+                  setFavoriteOnly(false);
                 }}
               >
                 显示当前资产
@@ -459,6 +488,7 @@ function App() {
                   setQuery('');
                   setOccupiedOnly(false);
                   setAssetAvailability('all');
+                  setFavoriteOnly(false);
                 }}
               >
                 清除筛选
@@ -524,6 +554,20 @@ function App() {
                     <span className="switch-track">
                       <span className="switch-knob" />
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`收藏 ${a.name}`}
+                    aria-pressed={favorites.includes(a.name)}
+                    onClick={() =>
+                      setFavorites((saved) =>
+                        saved.includes(a.name)
+                          ? saved.filter((x) => x !== a.name)
+                          : [...saved, a.name],
+                      )
+                    }
+                  >
+                    {favorites.includes(a.name) ? '★' : '☆'}
                   </button>
                   <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
                     配置
