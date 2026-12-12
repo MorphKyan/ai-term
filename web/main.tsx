@@ -44,6 +44,33 @@ function App() {
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (
+        modal ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.key !== '/' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, .xterm'))
+      )
+        return;
+      if (!searchInput.current) return;
+      event.preventDefault();
+      searchInput.current.focus();
+    }
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, [modal]);
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
@@ -279,7 +306,16 @@ function App() {
             <input
               type="search"
               value={query}
+              ref={searchInput}
               aria-label="搜索资产"
+              aria-keyshortcuts="/"
+              title="按 / 聚焦，按 Esc 清空"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  setQuery('');
+                }
+              }}
               placeholder="名称、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />

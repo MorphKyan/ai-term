@@ -1,6 +1,19 @@
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
+test('slash focuses asset search and Escape clears its query', async ({ page }) => {
+  await page.goto('/');
+  const search = page.getByLabel('搜索资产');
+  await expect(search).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('no-matching-test-asset');
+  await expect(page.getByText('没有匹配的资产。')).toBeVisible();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.asset-body').getByText('demo')).toBeVisible();
+});
+
 test('initial service outage exposes a retry that resumes the event stream', async ({ page }) => {
   await page.route('**/api/events', (route) => route.abort());
   await page.goto('/');
