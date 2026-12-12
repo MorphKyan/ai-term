@@ -600,3 +600,47 @@ test('reselecting history keeps loaded pages only for the same operation', async
   await expect(output).toHaveText('new');
   expect(actions).toEqual(Array(4).fill('operation_read'));
 });
+
+test('output pagination rejects rewinds and stalls but accepts cleaned pages and EOF', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const pages = [
+    { output: 'hello', cursor: 5, truncated: true },
+    { output: '', cursor: 4, truncated: false },
+    { output: 'hello', cursor: 5, truncated: false },
+    { output: '', cursor: 5, truncated: true },
+    { output: '', cursor: 9, truncated: true },
+    { output: '好', cursor: 12, truncated: true },
+    { output: '', cursor: 12, truncated: false },
+  ];
+  const reads: [string, number | undefined][] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    reads.push([action, args.cursor]);
+    const result = { ...state.operations[0], ...pages.shift() };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const more = page.getByRole('button', { name: '读取后续输出' });
+  const output = page.locator('.result pre');
+  const warning = page.getByRole('alert').filter({ hasText: '输出分页异常' });
+  for (let i = 0; i < 3; i++) {
+    await more.click();
+    await expect(warning).toBeVisible();
+    await expect(output).toHaveText('hello');
+    await warning.getByRole('button', { name: '关闭' }).click();
+  }
+  await more.click();
+  await more.click();
+  await expect(output).toHaveText('hello好');
+  await more.click();
+  await expect(more).toBeHidden();
+  await expect(output).toHaveText('hello好');
+  await expect(warning).toBeHidden();
+  expect(reads).toEqual([undefined, 5, 5, 5, 5, 9, 12].map((cursor) => ['operation_read', cursor]));
+});

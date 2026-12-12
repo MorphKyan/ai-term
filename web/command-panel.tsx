@@ -278,6 +278,15 @@ export function CommandPanel({
                       }),
                       result.id,
                     );
+                    // Cursors count raw bytes; cleaned output can be empty even after advancing.
+                    if (
+                      next.cursor < result.cursor ||
+                      (next.cursor === result.cursor && (next.output !== '' || next.truncated))
+                    ) {
+                      throw new Error(
+                        '输出分页异常，已保留当前内容。请重试读取，无需重新执行命令。',
+                      );
+                    }
                     setResult((current) =>
                       current?.id === result.id && current.cursor === result.cursor
                         ? { ...next, output: current.output + next.output }
