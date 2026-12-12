@@ -170,6 +170,13 @@ function App() {
       window.removeEventListener('online', resume);
     };
   }, [tokens, leaseSeconds]);
+  useEffect(() => {
+    if (!state || (asset && !state.config.assets.some((a) => a.name === assetOf(asset)))) return;
+    const url = new URL(location.href);
+    if (asset) url.searchParams.set('asset', asset);
+    else url.searchParams.delete('asset');
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+  }, [asset, state]);
   const current = state?.sessions.find((s) => s.asset === asset);
   const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);

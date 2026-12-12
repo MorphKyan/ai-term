@@ -1,0 +1,34 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+
+async function workspace(page: Page, request: APIRequestContext) {
+  const state = await (await request.get('/api/state')).json();
+  const base = state.config.assets[0];
+  state.config.assets = [
+    base,
+    { ...base, name: 'fixture-10', enabled: false },
+    { ...base, name: 'fixture-2' },
+  ];
+  state.sessions = [
+    { asset: base.name, status: 'ready', connected: true },
+    { asset: base.name + '~scratch', status: 'ready', connected: true },
+    { asset: 'fixture-10', status: 'disconnected' },
+    { asset: 'fixture-2', status: 'disconnected' },
+  ];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  return state;
+}
+
+test('a viewed sibling survives reload without taking over', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(page).toHaveURL(/asset=demo%7Escratch/);
+  await page.reload();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
+});
