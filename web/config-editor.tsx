@@ -67,53 +67,65 @@ export function ConfigEditor({
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">
           <legend>堡垒机</legend>
-          {config.bastions.map((bastion, index) => (
-            <fieldset key={index}>
-              <legend>堡垒机 {index + 1}</legend>
-              <div className="config-grid">
-                {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
-                  <label key={field}>
-                    {
+          {config.bastions.map((bastion, index) => {
+            const linked = config.assets.filter(
+              (asset) => bastion.id && asset.bastion === bastion.id,
+            );
+            return (
+              <fieldset key={index}>
+                <legend>堡垒机 {index + 1}</legend>
+                <div className="config-grid">
+                  {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
+                    <label key={field}>
                       {
-                        id: '标识',
-                        name: '显示名称',
-                        host: '主机地址',
-                        fingerprint: 'SSH 指纹（可选）',
-                        portalUrl: '门户地址（可选，默认 https://主机/shterm）',
-                      }[field]
-                    }
-                    <input
-                      required={field !== 'fingerprint' && field !== 'portalUrl'}
-                      placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
-                      value={bastion[field] ?? ''}
-                      onChange={(event) =>
-                        setConfig({
-                          ...config,
-                          bastions: config.bastions.map((b, i) =>
-                            i === index
-                              ? {
-                                  ...b,
-                                  [field]: event.target.value || undefined,
-                                }
-                              : b,
-                          ),
-                        })
+                        {
+                          id: '标识',
+                          name: '显示名称',
+                          host: '主机地址',
+                          fingerprint: 'SSH 指纹（可选）',
+                          portalUrl: '门户地址（可选，默认 https://主机/shterm）',
+                        }[field]
                       }
-                    />
-                  </label>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="danger"
-                onClick={() =>
-                  setConfig({ ...config, bastions: config.bastions.filter((_, i) => i !== index) })
-                }
-              >
-                删除堡垒机 {index + 1}
-              </button>
-            </fieldset>
-          ))}
+                      <input
+                        required={field !== 'fingerprint' && field !== 'portalUrl'}
+                        placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
+                        value={bastion[field] ?? ''}
+                        onChange={(event) =>
+                          setConfig({
+                            ...config,
+                            bastions: config.bastions.map((b, i) =>
+                              i === index
+                                ? {
+                                    ...b,
+                                    [field]: event.target.value || undefined,
+                                  }
+                                : b,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                {linked.length > 0 && (
+                  <p>请先调整关联资产：{linked.map((asset) => asset.name).join('、')}</p>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={linked.length > 0}
+                  onClick={() =>
+                    setConfig({
+                      ...config,
+                      bastions: config.bastions.filter((_, i) => i !== index),
+                    })
+                  }
+                >
+                  删除堡垒机 {index + 1}
+                </button>
+              </fieldset>
+            );
+          })}
           <button
             type="button"
             onClick={() =>

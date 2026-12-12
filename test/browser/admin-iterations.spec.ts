@@ -31,3 +31,14 @@ test('new asset defaults to disabled but can explicitly opt into connections', a
   await enabled.check();
   await expect(enabled).toBeChecked();
 });
+
+test('a bastion with configured assets cannot be deleted accidentally', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
+  await expect(page.getByRole('button', { name: '删除堡垒机 1' })).toBeDisabled();
+  await expect(page.getByText('请先调整关联资产：demo、staging')).toBeVisible();
+});
