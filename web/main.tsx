@@ -51,6 +51,15 @@ function App() {
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
   const searchInput = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modal) return;
+    const launcher = document.activeElement;
+    dialog.current?.focus();
+    return () => {
+      if (launcher instanceof HTMLElement && launcher.isConnected) launcher.focus();
+    };
+  }, [modal]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
@@ -745,6 +754,8 @@ function App() {
           }}
         >
           <div
+            ref={dialog}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="配置与连接"
