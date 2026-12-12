@@ -109,3 +109,25 @@ test('canceling close keeps the current SSH session', async ({ page, request }) 
   await expect(page.locator('h1')).toHaveText('demo~scratch');
   expect(closes).toBe(0);
 });
+
+test('a late close response never changes the asset the user switched to', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/rpc', async (route) => {
+    if (route.request().postDataJSON().action === 'close') await wait;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/?asset=demo~scratch');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '关闭连接' }).click();
+  await page.locator('.asset-body').filter({ hasText: 'fixture-2' }).click();
+  release();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+  await expect(page.locator('h1')).toHaveText('fixture-2');
+});

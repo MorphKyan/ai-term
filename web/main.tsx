@@ -831,7 +831,9 @@ function App() {
                     return;
                   void perform(async () => {
                     await call('close', { asset });
-                    setAsset(assetOf(asset));
+                    setAsset((selectedAsset) =>
+                      selectedAsset === asset ? assetOf(asset) : selectedAsset,
+                    );
                   });
                 }}
               >
