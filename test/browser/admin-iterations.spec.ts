@@ -85,6 +85,7 @@ test('the visible cancel button still protects unsaved configuration', async ({
   await page.getByLabel('IP 地址').fill('192.0.2.9');
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByText('配置已修改，是否保存？')).toBeVisible();
+  await expect(page.getByRole('button', { name: '继续编辑' })).toBeFocused();
   await page.getByRole('button', { name: '继续编辑' }).click();
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.9');
 });

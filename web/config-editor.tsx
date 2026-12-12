@@ -21,6 +21,10 @@ export function ConfigEditor({
   const [confirmClose, setConfirmClose] = useState(false);
   const [removedAsset, setRemovedAsset] = useState<Asset>();
   const form = useRef<HTMLFormElement>(null);
+  const continueEditing = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirmClose) continueEditing.current?.focus();
+  }, [confirmClose]);
   const dirty = JSON.stringify(config) !== JSON.stringify(initial);
   const asset =
     assetIndex !== undefined && config.assets.length === initial.assets.length
@@ -290,7 +294,7 @@ export function ConfigEditor({
           <button type="button" disabled={busy} onClick={close}>
             不保存
           </button>
-          <button type="button" onClick={() => setConfirmClose(false)}>
+          <button ref={continueEditing} type="button" onClick={() => setConfirmClose(false)}>
             继续编辑
           </button>
         </div>
