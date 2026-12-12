@@ -150,12 +150,15 @@ function operations(count: number) {
 test('history status and text filters work together', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.operations = operations(3);
+  state.operations[2].exitCode = 2;
   await page.goto('/');
   await page.getByText('最近操作 (3)', { exact: true }).click();
   await page.getByLabel('操作状态').selectOption('unknown');
   await expect(page.locator('.history > button')).toHaveCount(1);
   await page.getByLabel('筛选最近操作').fill('command 2');
   await expect(page.getByText('没有匹配的操作。')).toBeVisible();
+  await page.getByLabel('操作状态').selectOption('nonzero');
+  await expect(page.locator('.history > button')).toContainText('fixture command 2');
 });
 
 test('history searches all rows while initially rendering only twenty', async ({

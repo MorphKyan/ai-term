@@ -70,7 +70,12 @@ export function CommandPanel({
   const historyTerm = historyQuery.trim().toLowerCase();
   const history = operations.filter(
     (operation) =>
-      (historyStatus === 'all' || operation.status === historyStatus) &&
+      (historyStatus === 'all' ||
+        operation.status === historyStatus ||
+        (historyStatus === 'nonzero' &&
+          operation.status === 'completed' &&
+          operation.exitCode !== null &&
+          operation.exitCode !== 0)) &&
       (operation.command.toLowerCase().includes(historyTerm) ||
         operation.id.toLowerCase().includes(historyTerm)),
   );
@@ -316,6 +321,7 @@ export function CommandPanel({
             <option value="all">全部结果</option>
             <option value="running">执行中</option>
             <option value="completed">已完成</option>
+            <option value="nonzero">非零退出码</option>
             <option value="interrupted">已中断</option>
             <option value="unknown">结果未知</option>
           </select>
