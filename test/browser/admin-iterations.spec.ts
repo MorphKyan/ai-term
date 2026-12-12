@@ -43,6 +43,29 @@ test('a bastion with configured assets cannot be deleted accidentally', async ({
   await expect(page.getByText('请先调整关联资产：demo、staging')).toBeVisible();
 });
 
+test('linked IDs stay read-only without locking a new ID with the same prefix', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const id = state.config.bastions[0].id;
+  await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
+  const linked = page.getByRole('group', { name: '堡垒机 1', exact: true });
+  const identifier = linked.getByLabel('标识');
+  await expect(identifier).not.toBeEditable();
+  await expect(identifier).toHaveAccessibleDescription(/标识只读.*显示名称.*demo、staging/);
+  await linked.getByLabel('显示名称').fill('新名称');
+  await expect(identifier).toHaveValue(id);
+  await expect(linked.getByRole('button', { name: '删除堡垒机 1' })).toBeDisabled();
+
+  await page.getByRole('button', { name: '添加堡垒机' }).click();
+  const draft = page.getByRole('group', { name: '堡垒机 2', exact: true });
+  await draft.getByLabel('标识').fill(id);
+  await draft.getByLabel('标识').fill(id + '-backup');
+  await expect(draft.getByRole('button', { name: '删除堡垒机 2' })).toBeEnabled();
+});
+
 test('undo restores the edited asset draft rather than its older values', async ({
   page,
   request,

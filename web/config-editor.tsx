@@ -20,6 +20,10 @@ export function ConfigEditor({
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [removedAsset, setRemovedAsset] = useState<Asset>();
+  // Track saved IDs through deletions so typing a linked ID as a prefix cannot lock a draft.
+  const [savedIds, setSavedIds] = useState<(string | null)[]>(() =>
+    initial.bastions.map((b) => b.id),
+  );
   const form = useRef<HTMLFormElement>(null);
   const continueEditing = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -77,9 +81,11 @@ export function ConfigEditor({
         <fieldset disabled={busy} className="config-fields">
           <legend>堡垒机</legend>
           {config.bastions.map((bastion, index) => {
-            const linked = config.assets.filter(
-              (asset) => bastion.id && asset.bastion === bastion.id,
-            );
+            const savedId = savedIds[index];
+            const linked = savedId
+              ? config.assets.filter((asset) => asset.bastion === savedId)
+              : [];
+            const hint = linked.length ? `linked-bastion-${index}` : undefined;
             return (
               <fieldset key={index}>
                 <legend>堡垒机 {index + 1}</legend>
@@ -96,6 +102,8 @@ export function ConfigEditor({
                         }[field]
                       }
                       <input
+                        readOnly={field === 'id' && linked.length > 0}
+                        aria-describedby={field === 'id' ? hint : undefined}
                         required={field !== 'fingerprint' && field !== 'portalUrl'}
                         placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
                         value={bastion[field] ?? ''}
@@ -117,18 +125,23 @@ export function ConfigEditor({
                   ))}
                 </div>
                 {linked.length > 0 && (
-                  <p>请先调整关联资产：{linked.map((asset) => asset.name).join('、')}</p>
+                  <p id={hint}>
+                    标识只读，改名请修改显示名称。如需修改标识或删除堡垒机，请先调整关联资产：
+                    {linked.map((asset) => asset.name).join('、')}
+                  </p>
                 )}
                 <button
                   type="button"
                   className="danger"
                   disabled={linked.length > 0}
-                  onClick={() =>
+                  aria-describedby={hint}
+                  onClick={() => {
+                    setSavedIds(savedIds.filter((_, i) => i !== index));
                     setConfig({
                       ...config,
                       bastions: config.bastions.filter((_, i) => i !== index),
-                    })
-                  }
+                    });
+                  }}
                 >
                   删除堡垒机 {index + 1}
                 </button>
@@ -137,12 +150,13 @@ export function ConfigEditor({
           })}
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              setSavedIds([...savedIds, null]);
               setConfig({
                 ...config,
                 bastions: [...config.bastions, { id: '', name: '', host: '' }],
-              })
-            }
+              });
+            }}
           >
             添加堡垒机
           </button>
@@ -305,6 +319,7 @@ export function ConfigEditor({
           disabled={busy || !dirty}
           onClick={() => {
             setConfig(initial);
+            setSavedIds(initial.bastions.map((b) => b.id));
             setRemovedAsset(undefined);
             setError('');
             setConfirmClose(false);
