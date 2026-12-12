@@ -95,3 +95,17 @@ test('the running filter selects the precise busy sibling', async ({ page, reque
   await page.locator('.asset-body').click();
   await expect(page.locator('h1')).toHaveText('demo~scratch');
 });
+
+test('canceling close keeps the current SSH session', async ({ page, request }) => {
+  await workspace(page, request);
+  let closes = 0;
+  await page.route('**/api/rpc', (route) => {
+    if (route.request().postDataJSON().action === 'close') closes++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/?asset=demo~scratch');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('button', { name: '关闭连接' }).click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  expect(closes).toBe(0);
+});

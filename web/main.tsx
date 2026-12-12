@@ -826,12 +826,14 @@ function App() {
               <button
                 className="danger"
                 disabled={busy || Boolean(current?.lease) || current?.status === 'disconnected'}
-                onClick={() =>
-                  perform(async () => {
+                onClick={() => {
+                  if (!window.confirm(`关闭 ${asset} 的 SSH 连接？此操作会结束当前 Shell。`))
+                    return;
+                  void perform(async () => {
                     await call('close', { asset });
                     setAsset(assetOf(asset));
-                  })
-                }
+                  });
+                }}
               >
                 关闭连接
               </button>

@@ -550,6 +550,7 @@ test('system limit and switching between two real terminals preserve read-only a
     expect((await rpc('release', { asset: key, leaseToken })).ok).toBe(true);
     leaseToken = undefined;
     await panel.locator('[title="demo~logs"]').click();
+    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '关闭连接' }).click();
     await expect(panel).toContainText('1/2');
     await expect(page.locator('h1')).toHaveText('demo');
