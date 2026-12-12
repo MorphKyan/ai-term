@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Bastion, PortalState } from '../src/shared';
+import { ToolError, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
 
 export function PortalDialog({
@@ -41,9 +41,15 @@ export function PortalDialog({
   }
 
   async function submitCode() {
-    const result: PortalState | undefined = await perform(() =>
-      call('portal_code', { bastion: bastion.id, code }),
-    );
+    const result: PortalState | undefined = await perform(async () => {
+      try {
+        return await call('portal_code', { bastion: bastion.id, code });
+      } catch (error) {
+        if (error instanceof ToolError && error.code === 'PORTAL_CODE_FAILED')
+          setCode((current) => (current === code ? '' : current));
+        throw error;
+      }
+    });
     if (result?.status === 'logged_in') {
       close();
       notice('门户已登录。');
