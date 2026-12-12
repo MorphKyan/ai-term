@@ -190,4 +190,8 @@ test('output wrap keeps the original text intact', async ({ page, request }) => 
   await page.getByRole('button', { name: '输出自动换行' }).click();
   await expect(page.locator('.result pre')).toHaveCSS('white-space', 'pre-wrap');
   await expect(page.locator('.result pre')).toHaveText(result.output);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制已加载输出' }).click();
+  await expect(page.getByText('已复制当前已加载的输出。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(result.output);
 });

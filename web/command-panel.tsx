@@ -164,6 +164,20 @@ export function CommandPanel({
             >
               输出自动换行
             </button>
+            <button
+              type="button"
+              disabled={!result.output}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(result.output);
+                  notice('已复制当前已加载的输出。');
+                } catch {
+                  notice('无法访问剪贴板，请手动选择并复制输出。');
+                }
+              }}
+            >
+              复制已加载输出
+            </button>
             <pre className={wrapOutput ? 'wrap-output' : undefined}>
               {result.output || '（暂无输出）'}
             </pre>
