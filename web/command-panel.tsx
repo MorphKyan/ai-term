@@ -9,12 +9,17 @@ function elapsed(operation: Operation) {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
 }
 
+export type CommandDraft = { command: string; cwd: string; subshell: boolean };
+const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
+
 export function CommandPanel({
   asset,
   ready,
   token,
   busy,
   operations,
+  drafts,
+  draftKey,
   perform,
   notice,
 }: {
@@ -23,11 +28,20 @@ export function CommandPanel({
   token?: string;
   busy: boolean;
   operations: Operation[];
+  drafts: Map<string, CommandDraft>;
+  draftKey: string;
   perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
   notice: (message: string) => void;
 }) {
-  const [command, setCommand] = useState('');
-  const [cwd, setCwd] = useState('');
+  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
+  const { command, cwd, subshell } = draft;
+  function updateDraft(update: Partial<CommandDraft>) {
+    const next = { ...draft, ...update };
+    drafts.delete(draftKey);
+    drafts.set(draftKey, next);
+    if (drafts.size > 30) drafts.delete(drafts.keys().next().value!);
+    setDraft(next);
+  }
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
   const [historyLimit, setHistoryLimit] = useState(20);
@@ -38,7 +52,6 @@ export function CommandPanel({
       (operation.command.toLowerCase().includes(historyTerm) ||
         operation.id.toLowerCase().includes(historyTerm)),
   );
-  const [subshell, setSubshell] = useState(false);
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
@@ -101,7 +114,7 @@ export function CommandPanel({
         <textarea
           aria-label="命令"
           value={command}
-          onChange={(e) => setCommand(e.target.value)}
+          onChange={(e) => updateDraft({ command: e.target.value })}
           placeholder="输入前台命令，例如 hostname 或 tail -n 30 /path/to/log"
           rows={3}
         />
@@ -109,7 +122,7 @@ export function CommandPanel({
           <input
             aria-label="工作目录"
             value={cwd}
-            onChange={(e) => setCwd(e.target.value)}
+            onChange={(e) => updateDraft({ cwd: e.target.value })}
             placeholder={subshell ? '工作目录（仅本次有效）' : '工作目录（修改后持续保留）'}
           />
           <button
@@ -126,7 +139,7 @@ export function CommandPanel({
             <input
               type="checkbox"
               checked={subshell}
-              onChange={(e) => setSubshell(e.target.checked)}
+              onChange={(e) => updateDraft({ subshell: e.target.checked })}
             />
             独立子 Shell
           </label>

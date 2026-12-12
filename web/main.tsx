@@ -7,7 +7,7 @@ import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from
 import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
-import { CommandPanel } from './command-panel';
+import { CommandPanel, type CommandDraft } from './command-panel';
 import { labels } from './status-labels';
 import type { Config, SessionView, Batch, Operation, Binding, PortalState } from '../src/shared';
 
@@ -71,6 +71,7 @@ function App() {
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
+  const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -207,6 +208,14 @@ function App() {
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
   );
+  const draftKey = JSON.stringify([
+    asset,
+    configAsset?.ip,
+    configAsset?.username,
+    portalBastion?.id,
+    portalBastion?.host,
+    portalBastion?.portalUrl,
+  ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
   const token = tokens[asset];
   async function perform<T>(fn: () => Promise<T>) {
@@ -863,12 +872,14 @@ function App() {
             </details>
           )}
           <CommandPanel
-            key={asset}
+            key={draftKey}
             asset={asset}
             ready={!occupiedByOther && current?.status === 'ready'}
             token={token}
             busy={busy}
             operations={recent}
+            drafts={commandDrafts.current}
+            draftKey={draftKey}
             perform={perform}
             notice={setNotice}
           />

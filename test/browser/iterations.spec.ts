@@ -195,3 +195,17 @@ test('output wrap keeps the original text intact', async ({ page, request }) => 
   await expect(page.getByText('已复制当前已加载的输出。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(result.output);
 });
+
+test('drafts follow their connection and disappear on reload', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.goto('/');
+  const command = page.getByLabel('命令', { exact: true });
+  await command.fill('first draft');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(command).toHaveValue('');
+  await command.fill('second draft');
+  await page.getByRole('button', { name: '返回默认连接' }).click();
+  await expect(command).toHaveValue('first draft');
+  await page.reload();
+  await expect(command).toHaveValue('');
+});
