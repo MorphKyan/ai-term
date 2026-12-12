@@ -468,6 +468,7 @@ test('asset filters and script monitor follow the selected terminal', async ({ p
   await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
   await search.fill('no-such-asset');
   await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
+  await expect(page.getByText('另有 1 个已选资产被筛选隐藏，不会加入本批。')).toBeVisible();
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
   await page.getByRole('button', { name: '占用中', exact: true }).click();

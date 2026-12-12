@@ -281,6 +281,7 @@ function App() {
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
   const filtering = Boolean(query.trim() || occupiedOnly);
+  const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
@@ -394,6 +395,11 @@ function App() {
               串行登录 ({visibleSelection.length})
             </button>
           </div>
+          {filtering && hiddenSelectionCount > 0 && (
+            <small role="status">
+              另有 {hiddenSelectionCount} 个已选资产被筛选隐藏，不会加入本批。
+            </small>
+          )}
           {!state.config.assets.length && (
             <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
           )}
