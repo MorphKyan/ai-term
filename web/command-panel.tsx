@@ -203,6 +203,9 @@ export function CommandPanel({
               {result.output || '（暂无输出）'}
             </pre>
             {result.message && <p>{result.message}</p>}
+            <button type="button" disabled={busy} onClick={() => setResult(undefined)}>
+              收起当前结果
+            </button>
             {pollIssue === result.id && (
               <p role="status">
                 暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。

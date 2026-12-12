@@ -238,6 +238,11 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await page.getByRole('button', { name: '刷新操作结果' }).click();
   await expect(page.locator('.result pre')).toHaveText('read 2');
   expect(requests).toEqual(['operation_read', 'operation_read']);
+  await page.getByLabel('命令', { exact: true }).fill('unsubmitted draft');
+  await page.getByRole('button', { name: '收起当前结果' }).click();
+  await expect(page.locator('.result')).toHaveCount(0);
+  await expect(page.getByLabel('命令', { exact: true })).toHaveValue('unsubmitted draft');
+  await expect(page.locator('.history > button')).toHaveCount(1);
 });
 
 test('a failed poll preserves the last known status and offers a read-only recovery', async ({
