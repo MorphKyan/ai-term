@@ -457,3 +457,22 @@ test('a rapidly dropping terminal connection backs off its next automatic retry'
   await page.clock.fastForward(1200);
   await expect.poll(() => connections).toBe(3);
 });
+
+test('changing text size preserves the same terminal socket and displayed text', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let opened = 0;
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    opened++;
+    socket.send(JSON.stringify({ type: 'snapshot', text: 'kept on screen' }));
+  });
+  await page.goto('/');
+  const terminal = page.getByTestId('terminal');
+  await expect(terminal).toContainText('kept on screen');
+  await page.getByLabel('终端字号').selectOption('17');
+  await expect(terminal).toHaveAttribute('data-font-size', '17');
+  await expect(terminal).toContainText('kept on screen');
+  expect(opened).toBe(1);
+});

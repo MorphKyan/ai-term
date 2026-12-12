@@ -76,6 +76,7 @@ function App() {
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
+  const [terminalFont, setTerminalFont] = useState(13);
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
@@ -812,6 +813,20 @@ function App() {
             <div className="terminal-shell">
               <div className="terminal-title">
                 <span>● ● ●</span>
+                <label>
+                  字号{' '}
+                  <select
+                    aria-label="终端字号"
+                    value={terminalFont}
+                    onChange={(event) => setTerminalFont(Number(event.target.value))}
+                  >
+                    {[11, 13, 15, 17, 19].map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <span>
                   {asset && !terminalOnline
                     ? '终端重连中…'
@@ -827,6 +842,7 @@ function App() {
                   key={asset}
                   asset={asset}
                   token={token}
+                  fontSize={terminalFont}
                   report={setNotice}
                   onConnection={setTerminalOnline}
                 />

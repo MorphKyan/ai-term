@@ -6,11 +6,13 @@ import '@xterm/xterm/css/xterm.css';
 export function WebTerminal({
   asset,
   token,
+  fontSize,
   report,
   onConnection,
 }: {
   asset: string;
   token?: string;
+  fontSize: number;
   report: (message: string) => void;
   onConnection: (online: boolean) => void;
 }) {
@@ -18,12 +20,18 @@ export function WebTerminal({
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const syncInputRef = useRef<() => void>(undefined);
+  const setFont = useRef<(size: number) => void>(undefined);
+  const fontRef = useRef(fontSize);
+  fontRef.current = fontSize;
+  useEffect(() => {
+    setFont.current?.(fontSize);
+  }, [fontSize]);
   useEffect(() => {
     syncInputRef.current?.();
   }, [token]);
   useEffect(() => {
     const terminal = new Terminal({
-      fontSize: 13,
+      fontSize: fontRef.current,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
       cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
       scrollback: 5000,
@@ -53,6 +61,10 @@ export function WebTerminal({
             rows: terminal.rows,
           }),
         );
+    };
+    setFont.current = (size) => {
+      terminal.options.fontSize = size;
+      resize();
     };
     const syncInput = () => {
       terminal.options.disableStdin = socket?.readyState !== WebSocket.OPEN || !tokenRef.current;
@@ -132,6 +144,7 @@ export function WebTerminal({
       window.removeEventListener('online', resume);
       clearTimeout(retry);
       syncInputRef.current = undefined;
+      setFont.current = undefined;
       observer.disconnect();
       subscription.dispose();
       const connection = socket;
@@ -140,5 +153,12 @@ export function WebTerminal({
       terminal.dispose();
     };
   }, [asset]);
-  return <div className="terminal-container" ref={mount} data-testid="terminal" />;
+  return (
+    <div
+      className="terminal-container"
+      ref={mount}
+      data-testid="terminal"
+      data-font-size={fontSize}
+    />
+  );
 }
