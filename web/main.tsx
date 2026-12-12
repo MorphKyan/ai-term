@@ -690,6 +690,11 @@ function App() {
               </div>
             </div>
           )}
+          {configAsset && !assetEnabled && (
+            <p className="session-message">
+              此资产已停用。要建立新连接，请先在侧栏打开它的连接开关。
+            </p>
+          )}
           {current?.message && <p className="session-message">{current.message}</p>}
           {current?.status === 'needs_host_verification' && (
             <div className="challenge host-key">

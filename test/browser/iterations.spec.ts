@@ -42,6 +42,8 @@ test('disabled assets can be isolated and are never batch-selectable', async ({
   await page.getByLabel('资产启用状态').selectOption('disabled');
   await expect(page.locator('.asset-body strong')).toHaveText(['fixture-10']);
   await expect(page.getByRole('checkbox', { name: '选择 fixture-10' })).toBeDisabled();
+  await page.locator('.asset-body').click();
+  await expect(page.getByText('此资产已停用。', { exact: false })).toBeVisible();
 });
 
 test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
