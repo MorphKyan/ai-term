@@ -600,3 +600,19 @@ test('takeover shows remote directories and file counts beside the terminal', as
   }
   await expect(panel).toBeHidden();
 });
+
+test('the unconfigured workspace explains the next step', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  state.config.assets = [];
+  state.sessions = [];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByText('还没有资产。', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '添加资产' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
+});

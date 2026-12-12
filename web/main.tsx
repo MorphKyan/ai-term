@@ -362,7 +362,10 @@ function App() {
               串行登录 ({visibleSelection.length})
             </button>
           </div>
-          {filtering && !visibleAssets.length && (
+          {!state.config.assets.length && (
+            <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
+          )}
+          {state.config.assets.length > 0 && filtering && !visibleAssets.length && (
             <p className="asset-empty">
               没有匹配的资产。
               <button
