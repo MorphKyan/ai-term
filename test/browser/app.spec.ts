@@ -473,8 +473,11 @@ test('takeover shows remote directories and file counts beside the terminal', as
       decodeURIComponent(route.request().headers()['x-file-request']),
     );
     const folder = { type: 'directory', name: 'logs', path: '/logs' };
-    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 10 };
-    return route.fulfill({ json: action === 'list' ? [remotePath === '/' ? folder : file] : [] });
+    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536 };
+    const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
+    return route.fulfill({
+      json: action === 'list' ? (remotePath === '/' ? [folder] : [part(10), file, part(2)]) : [],
+    });
   });
   await page.goto('/');
   const panel = page.getByLabel('SFTP 文件');
@@ -483,7 +486,13 @@ test('takeover shows remote directories and file counts beside the terminal', as
   try {
     await expect(panel).toContainText('1 个目录');
     await panel.getByText('logs').click();
-    await expect(panel).toContainText('1 个文件');
+    await expect(panel).toContainText('3 个文件');
+    await expect(panel.locator('.file-list > div > button:first-child')).toHaveText([
+      /demo\.txt/,
+      /part2/,
+      /part10/,
+    ]);
+    await expect(panel.locator('.file-list > div').first()).toContainText('1.5 KiB');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
     const filter = panel.getByLabel('筛选当前目录文件');
     await filter.fill('not-found.txt');

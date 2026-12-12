@@ -11,12 +11,23 @@ interface Edit {
   file: string;
   status: string;
 }
+const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function compareEntries(a: Entry, b: Entry) {
+  return (
+    Number(b.type === 'directory') - Number(a.type === 'directory') ||
+    fileNameOrder.compare(a.name, b.name) ||
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  );
+}
 function size(bytes: number) {
-  return bytes < 1024
-    ? bytes + ' B'
-    : bytes < 1048576
-      ? (bytes / 1024).toFixed(1) + ' KB'
-      : (bytes / 1048576).toFixed(1) + ' MB';
+  if (!Number.isFinite(bytes) || bytes < 0) return '大小未知';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
+  let index = 0;
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024;
+    index++;
+  }
+  return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
 export function FilePanel({
   asset,
@@ -88,7 +99,7 @@ export function FilePanel({
           }, [])
           .join('/');
       const items = await request('list', normalized);
-      setEntries(items);
+      setEntries([...(items as Entry[])].sort(compareEntries));
       setDir(normalized);
       setPath(normalized);
     },
