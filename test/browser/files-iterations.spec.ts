@@ -62,3 +62,20 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await nav.getByRole('button', { name: '根目录' }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
 });
+
+test('size and modified sorting keep folders first and do not fetch again', async ({
+  page,
+  request,
+}) => {
+  let lists = 0;
+  const panel = await files(page, request, (_, action) => {
+    if (action === 'list') lists++;
+    return undefined;
+  });
+  const rows = panel.locator('.file-list > div > :first-child');
+  await panel.getByLabel('文件排序').selectOption('size');
+  await expect(rows).toHaveText([/nested/, /omega/, /alpha/]);
+  await panel.getByLabel('文件排序').selectOption('mtime');
+  await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
+  expect(lists).toBe(1);
+});

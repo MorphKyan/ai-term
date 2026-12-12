@@ -12,9 +12,10 @@ interface Edit {
   status: string;
 }
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-function compareEntries(a: Entry, b: Entry) {
+function compareEntries(a: Entry, b: Entry, order: string) {
   return (
     Number(b.type === 'directory') - Number(a.type === 'directory') ||
+    (order === 'size' ? b.size - a.size : order === 'mtime' ? b.mtime - a.mtime : 0) ||
     fileNameOrder.compare(a.name, b.name) ||
     (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
@@ -45,6 +46,7 @@ export function FilePanel({
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
+  const [sortOrder, setSortOrder] = useState('name');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [statusUnavailable, setStatusUnavailable] = useState(false);
@@ -115,7 +117,7 @@ export function FilePanel({
           }, [])
           .join('/');
       const items = await request('list', normalized);
-      setEntries([...(items as Entry[])].sort(compareEntries));
+      setEntries(items as Entry[]);
       if (listedDir.current !== normalized) setFilter('');
       listedDir.current = normalized;
       setDir(normalized);
@@ -154,9 +156,9 @@ export function FilePanel({
     };
   }, [request, online]);
   const term = filter.trim().toLowerCase();
-  const visible = term
-    ? entries.filter((entry) => entry.name.toLowerCase().includes(term))
-    : entries;
+  const visible = entries
+    .filter((entry) => !term || entry.name.toLowerCase().includes(term))
+    .sort((a, b) => compareEntries(a, b, sortOrder));
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
@@ -258,6 +260,17 @@ export function FilePanel({
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             />
+          )}
+          {entries.length > 0 && (
+            <select
+              aria-label="文件排序"
+              value={sortOrder}
+              onChange={(event) => setSortOrder(event.target.value)}
+            >
+              <option value="name">名称</option>
+              <option value="size">大小（降序）</option>
+              <option value="mtime">修改时间（最新优先）</option>
+            </select>
           )}
           <div className="file-list">
             {visible.map((e) => (
