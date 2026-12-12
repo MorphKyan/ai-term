@@ -81,6 +81,7 @@ export function FilePanel({
 }) {
   const [dir, setDir] = useState('/');
   const listedDir = useRef('/');
+  const [previousDir, setPreviousDir] = useState<string>();
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
@@ -166,7 +167,10 @@ export function FilePanel({
           .join('/');
       const items = readEntries(await request('list', normalized));
       setEntries(items);
-      if (listedDir.current !== normalized) setFilter('');
+      if (listedDir.current !== normalized) {
+        setFilter('');
+        setPreviousDir(listedDir.current);
+      }
       listedDir.current = normalized;
       setDir(normalized);
       setCopyMessage('');
@@ -327,6 +331,16 @@ export function FilePanel({
             </div>
           )}
           <nav className="file-path" aria-label="目录导航">
+            {previousDir && (
+              <button
+                type="button"
+                disabled={!!busy}
+                title={previousDir}
+                onClick={() => visit(previousDir)}
+              >
+                返回上一目录
+              </button>
+            )}
             <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
               根目录
             </button>

@@ -59,6 +59,8 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await panel.getByLabel('远程目录').fill('./other');
   await panel.getByLabel('远程目录').press('Enter');
   await expect(panel.getByLabel('远程目录')).toHaveValue('/nested/other');
+  await nav.getByRole('button', { name: '返回上一目录' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
   await nav.getByRole('button', { name: '根目录' }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
 });
@@ -200,15 +202,13 @@ test('a batch stops on an unconfirmed upload and reports what was completed', as
     uploads.push(path);
     return route.fulfill(path === '/second.txt' ? { status: 502 } : { json: { ok: true } });
   });
-  await panel
-    .locator('input[type=file]')
-    .setInputFiles(
-      ['first', 'second', 'third'].map((name) => ({
-        name: name + '.txt',
-        mimeType: 'text/plain',
-        buffer: Buffer.from(name),
-      })),
-    );
+  await panel.locator('input[type=file]').setInputFiles(
+    ['first', 'second', 'third'].map((name) => ({
+      name: name + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(name),
+    })),
+  );
   await panel.getByRole('button', { name: '确认上传' }).click();
   await expect(panel.getByText('已确认上传 1/3 个。', { exact: false })).toBeVisible();
   expect(uploads).toEqual(['/first.txt', '/second.txt']);
