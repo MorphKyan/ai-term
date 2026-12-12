@@ -133,6 +133,13 @@ export function CommandPanel({
             {busy ? '等待结果…' : '执行并获取结果'}
           </button>
         </div>
+        <button
+          type="button"
+          disabled={busy || (!command && !cwd && !subshell)}
+          onClick={() => updateDraft(blankDraft)}
+        >
+          清空当前草稿
+        </button>
         <details>
           <summary>高级选项</summary>
           <label>

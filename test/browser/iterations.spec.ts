@@ -206,6 +206,10 @@ test('drafts follow their connection and disappear on reload', async ({ page, re
   await command.fill('second draft');
   await page.getByRole('button', { name: '返回默认连接' }).click();
   await expect(command).toHaveValue('first draft');
+  await page.getByRole('button', { name: '清空当前草稿' }).click();
+  await expect(command).toHaveValue('');
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(command).toHaveValue('second draft');
   await page.reload();
   await expect(command).toHaveValue('');
 });
