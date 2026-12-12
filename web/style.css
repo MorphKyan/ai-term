@@ -965,3 +965,8 @@ select:focus-visible {
   overflow: hidden;
   white-space: nowrap;
 }
+
+.history > button[aria-pressed='true'] {
+  background: #eaf3ef;
+  border-color: #509787;
+}

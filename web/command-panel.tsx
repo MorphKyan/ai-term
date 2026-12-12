@@ -326,6 +326,8 @@ export function CommandPanel({
         {history.slice(0, historyLimit).map((o) => (
           <button
             key={o.id}
+            aria-pressed={result?.id === o.id}
+            disabled={busy}
             onClick={() =>
               perform(async () =>
                 setResult(readResult(await call('operation_read', { operationId: o.id }), o.id)),

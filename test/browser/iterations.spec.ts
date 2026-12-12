@@ -237,6 +237,7 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await page.locator('.history > button').click();
   await page.getByRole('button', { name: '刷新操作结果' }).click();
   await expect(page.locator('.result pre')).toHaveText('read 2');
+  await expect(page.locator('.history > button')).toHaveAttribute('aria-pressed', 'true');
   expect(requests).toEqual(['operation_read', 'operation_read']);
   await page.getByLabel('命令', { exact: true }).fill('unsubmitted draft');
   await page.getByRole('button', { name: '收起当前结果' }).click();
