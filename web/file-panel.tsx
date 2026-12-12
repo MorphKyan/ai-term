@@ -93,6 +93,7 @@ export function FilePanel({
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadDraft, setUploadDraft] = useState<{ files: File[]; destination: string }>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
+  const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -207,7 +208,7 @@ export function FilePanel({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [request, online, collapsed]);
+  }, [request, online, collapsed, statusRevision]);
   const term = filter.trim().toLowerCase();
   const visible = entries
     .filter(
@@ -446,7 +447,7 @@ export function FilePanel({
                       onClick={() =>
                         perform('正在打开…', async () => {
                           await request('edit', e.path);
-                          setEdits(readEdits(await request('status')));
+                          setStatusRevision((n) => n + 1);
                         })
                       }
                     >
@@ -482,7 +483,7 @@ export function FilePanel({
               onClick={() =>
                 perform('停止中…', async () => {
                   await request('stop', e.remotePath);
-                  setEdits(readEdits(await request('status')));
+                  setStatusRevision((n) => n + 1);
                 })
               }
             >

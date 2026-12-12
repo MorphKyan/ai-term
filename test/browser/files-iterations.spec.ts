@@ -144,7 +144,9 @@ test('an upload is not reported as failed just because the directory refresh fai
 
 test('opening a remote editor requires the explicit Edit button', async ({ page, request }) => {
   let editRequests = 0;
+  let statusAfterEdit = 0;
   const panel = await files(page, request, (route, action) => {
+    if (action === 'status' && editRequests) statusAfterEdit++;
     if (action === 'edit') {
       editRequests++;
       return route.fulfill({ json: { file: 'mock' } });
@@ -155,6 +157,7 @@ test('opening a remote editor requires the explicit Edit button', async ({ page,
   expect(editRequests).toBe(0);
   await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
   await expect.poll(() => editRequests).toBe(1);
+  await expect.poll(() => statusAfterEdit).toBe(1);
 });
 
 test('collapsing SFTP pauses status requests and expanding refreshes once', async ({
