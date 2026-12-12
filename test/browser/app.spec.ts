@@ -361,6 +361,25 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
   }
 });
 
+test('Escape during IME composition leaves the asset draft and focus intact', async ({ page }) => {
+  await page.goto('/');
+  const launcher = page.getByRole('button', { name: '配置 demo', exact: true });
+  await launcher.click();
+  const modal = page.getByRole('dialog');
+  const name = modal.getByLabel('服务器名称');
+  await name.fill('草稿');
+  await name.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  await expect(modal.getByRole('alert')).toHaveCount(0);
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('草稿');
+
+  await name.press('Escape');
+  await expect(modal.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await modal.getByRole('button', { name: '不保存', exact: true }).click();
+  await expect(modal).toBeHidden();
+  await expect(launcher).toBeFocused();
+});
+
 test('asset configuration opens beside the asset and prompts before discarding changes', async ({
   page,
 }) => {

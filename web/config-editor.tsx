@@ -55,12 +55,6 @@ export function ConfigEditor({
   return (
     <form
       ref={form}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          dismiss();
-        }
-      }}
       onSubmit={async (event) => {
         event.preventDefault();
         setError('');
