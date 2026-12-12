@@ -1,6 +1,15 @@
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
+test('initial service outage exposes a retry that resumes the event stream', async ({ page }) => {
+  await page.route('**/api/events', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('status')).toHaveText('无法连接本机会话后台。');
+  await page.unroute('**/api/events');
+  await page.getByRole('button', { name: '重新连接' }).click();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+});
+
 test('existing terminal works without portal login and has no SSH password form', async ({
   page,
   request,

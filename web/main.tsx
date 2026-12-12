@@ -34,6 +34,7 @@ function App() {
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [online, setOnline] = useState(true);
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
@@ -53,7 +54,7 @@ function App() {
     };
     events.onerror = () => setOnline(false);
     return () => events.close();
-  }, []);
+  }, [connectionAttempt]);
   useEffect(() => {
     if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
       setAsset(state.config.assets[0]?.name ?? '');
@@ -160,7 +161,22 @@ function App() {
       });
     });
   }
-  if (!state) return <main className="loading">正在连接本机会话后台…</main>;
+  if (!state)
+    return (
+      <main className="loading">
+        <p role="status">{online ? '正在连接本机会话后台…' : '无法连接本机会话后台。'}</p>
+        {!online && (
+          <button
+            onClick={() => {
+              setOnline(true);
+              setConnectionAttempt((attempt) => attempt + 1);
+            }}
+          >
+            重新连接
+          </button>
+        )}
+      </main>
+    );
   const groups = groupSessions(state.sessions);
   const connections = groups.get(assetOf(asset)) ?? [];
   const { usedSlots, runningCount } = connectionStats(connections);
