@@ -3,6 +3,23 @@ import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
 
+function readResult(value: unknown, expectedId?: string): OperationResult {
+  if (value && typeof value === 'object') {
+    const result = value as Partial<OperationResult>;
+    if (
+      typeof result.id === 'string' &&
+      (!expectedId || result.id === expectedId) &&
+      typeof result.output === 'string' &&
+      Number.isSafeInteger(result.cursor) &&
+      result.cursor! >= 0 &&
+      typeof result.truncated === 'boolean' &&
+      ['running', 'completed', 'interrupted', 'unknown'].includes(result.status ?? '')
+    ) {
+      return result as OperationResult;
+    }
+  }
+  throw new Error('收到无效的操作结果，已保留之前的内容。');
+}
 function elapsed(operation: Operation) {
   const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
   if (!Number.isFinite(ms) || ms < 0) return '';
@@ -68,7 +85,8 @@ export function CommandPanel({
         waitMs: 0,
         leaseToken: result.leaseToken,
       })
-        .then((next) => {
+        .then((value) => {
+          const next = readResult(value, result.id);
           if (active)
             setResult((r) => {
               if (r?.id !== result.id || r.status !== 'running') return r;
@@ -100,8 +118,13 @@ export function CommandPanel({
         waitMs: 30000,
       }),
     );
-    if (response?.id) setResult(response);
-    else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
+    if (response?.id) {
+      try {
+        setResult(readResult(response));
+      } catch {
+        notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
+      }
+    } else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
   }
   return (
     <>
@@ -216,7 +239,10 @@ export function CommandPanel({
               disabled={busy}
               onClick={() =>
                 perform(async () => {
-                  const next = await call('operation_read', { operationId: result.id });
+                  const next = readResult(
+                    await call('operation_read', { operationId: result.id }),
+                    result.id,
+                  );
                   setResult(next);
                   setPollIssue(undefined);
                 })
@@ -229,10 +255,13 @@ export function CommandPanel({
                 disabled={busy}
                 onClick={() =>
                   perform(async () => {
-                    const next = await call('operation_read', {
-                      operationId: result.id,
-                      cursor: result.cursor,
-                    });
+                    const next = readResult(
+                      await call('operation_read', {
+                        operationId: result.id,
+                        cursor: result.cursor,
+                      }),
+                      result.id,
+                    );
                     setResult((current) =>
                       current?.id === result.id && current.cursor === result.cursor
                         ? { ...next, output: current.output + next.output }
@@ -287,7 +316,9 @@ export function CommandPanel({
           <button
             key={o.id}
             onClick={() =>
-              perform(async () => setResult(await call('operation_read', { operationId: o.id })))
+              perform(async () =>
+                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id)),
+              )
             }
           >
             <span>{o.asset}</span>

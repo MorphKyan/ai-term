@@ -345,3 +345,30 @@ test('two activation events before rerender submit only one takeover request', a
   await expect(page.getByRole('button', { name: '释放', exact: true })).toBeEnabled();
   expect(submitted).toBe(1);
 });
+
+test('a malformed operation response cannot erase the currently displayed output', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let valid = true;
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        result: valid
+          ? { ...state.operations[0], output: 'retained', cursor: 8, truncated: false }
+          : { id: 'wrong-operation' },
+      },
+    }),
+  );
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result pre')).toHaveText('retained');
+  valid = false;
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.getByText('收到无效的操作结果，已保留之前的内容。')).toBeVisible();
+  await expect(page.locator('.result pre')).toHaveText('retained');
+});
