@@ -6,6 +6,45 @@ export default [
   js.configs.recommended,
   ...ts.configs.recommended,
   {
+    files: ['web/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../src/**', '!../src/shared', '!../src/shared.js'],
+              message: 'Browser code may import only the shared contract from src/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/core/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '../cli.*',
+                '../client.*',
+                '../mcp.*',
+                '../server.*',
+                '../web-files.*',
+                '../web-terminal.*',
+              ],
+              message: 'Core code must not depend on entry points or transport adapters.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.ts', '**/*.tsx'],
     rules: {
       'no-control-regex': 'off',
