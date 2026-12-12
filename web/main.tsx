@@ -91,8 +91,22 @@ function App() {
   useEffect(() => {
     const events = new EventSource('/api/events');
     events.onmessage = (event) => {
-      setState(JSON.parse(event.data));
-      setStateStream('online');
+      try {
+        const next = JSON.parse(event.data);
+        if (
+          !Array.isArray(next?.config?.assets) ||
+          !Array.isArray(next.config.bastions) ||
+          !Array.isArray(next.sessions) ||
+          !Array.isArray(next.batches) ||
+          !Array.isArray(next.operations) ||
+          !next.portalCredentials
+        )
+          throw new Error('invalid snapshot');
+        setState(next);
+        setStateStream('online');
+      } catch {
+        setStateStream('reconnecting');
+      }
     };
     events.onerror = () =>
       setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');

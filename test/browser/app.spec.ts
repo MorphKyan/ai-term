@@ -620,3 +620,19 @@ test('the unconfigured workspace explains the next step', async ({ page, request
   await expect(page.getByRole('button', { name: '添加资产' })).toBeEnabled();
   await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
 });
+
+test('a malformed snapshot does not erase the last usable workspace', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\ndata: {invalid\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
