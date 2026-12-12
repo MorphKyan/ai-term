@@ -90,7 +90,7 @@ export function FilePanel({
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
   const [uploadMessage, setUploadMessage] = useState('');
-  const [uploadDraft, setUploadDraft] = useState<{ file: File; destination: string }>();
+  const [uploadDraft, setUploadDraft] = useState<{ files: File[]; destination: string }>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -259,11 +259,12 @@ export function FilePanel({
             <input
               hidden
               type="file"
+              multiple
               ref={input}
               onChange={(e) => {
-                const file = e.target.files?.[0];
+                const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (file) setUploadDraft({ file, destination: dir });
+                if (files.length) setUploadDraft({ files, destination: dir });
               }}
             />
             <button
@@ -278,7 +279,8 @@ export function FilePanel({
           {uploadDraft && (
             <div className="upload-preview">
               <p>
-                待上传：{uploadDraft.file.name} → {uploadDraft.destination}
+                待上传：{uploadDraft.files.map((file) => file.name).join('、')} →{' '}
+                {uploadDraft.destination}
               </p>
               <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
                 取消上传
@@ -287,24 +289,35 @@ export function FilePanel({
                 type="button"
                 disabled={!!busy}
                 onClick={() => {
-                  const { file, destination } = uploadDraft;
+                  const { files, destination } = uploadDraft;
                   setUploadDraft(undefined);
-                  void perform('正在上传 ' + file.name, async () => {
+                  void perform('正在上传…', async () => {
                     setUploadMessage('');
-                    const uploaded = await request(
-                      'upload',
-                      (destination === '/' ? '' : destination) + '/' + file.name,
-                      file,
-                    );
-                    if (uploaded?.ok !== true)
-                      throw new Error('无法确认上传结果，请先刷新目录再决定是否重试。');
-                    setUploadMessage(`${file.name} 已上传。`);
+                    let completed = 0;
+                    for (const file of files) {
+                      try {
+                        const uploaded = await request(
+                          'upload',
+                          (destination === '/' ? '' : destination) + '/' + file.name,
+                          file,
+                        );
+                        if (uploaded?.ok !== true)
+                          throw new Error('无法确认上传结果，请先刷新目录。');
+                        completed++;
+                      } catch (error) {
+                        setUploadMessage(
+                          `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请刷新目录核对。`,
+                        );
+                        throw error;
+                      }
+                    }
+                    const success =
+                      files.length === 1 ? `${files[0].name} 已上传` : `${completed} 个文件已上传`;
+                    setUploadMessage(success + '。');
                     try {
                       if (listedDir.current === destination) await list(destination);
                     } catch {
-                      setUploadMessage(
-                        `${file.name} 已上传，但目录未刷新。请使用刷新按钮，不必再上传。`,
-                      );
+                      setUploadMessage(`${success}，但目录未刷新。请使用刷新按钮，不必再上传。`);
                     }
                   });
                 }}

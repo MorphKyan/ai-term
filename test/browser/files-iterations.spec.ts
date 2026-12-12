@@ -189,3 +189,27 @@ test('malformed SFTP data keeps the last valid list and updates status separatel
   await expect(panel.getByRole('alert')).toHaveText('目录数据无效，已保留上次读取的内容。');
   await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
 });
+
+test('a batch stops on an unconfirmed upload and reports what was completed', async ({
+  page,
+  request,
+}) => {
+  const uploads: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'upload') return undefined;
+    uploads.push(path);
+    return route.fulfill(path === '/second.txt' ? { status: 502 } : { json: { ok: true } });
+  });
+  await panel
+    .locator('input[type=file]')
+    .setInputFiles(
+      ['first', 'second', 'third'].map((name) => ({
+        name: name + '.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(name),
+      })),
+    );
+  await panel.getByRole('button', { name: '确认上传' }).click();
+  await expect(panel.getByText('已确认上传 1/3 个。', { exact: false })).toBeVisible();
+  expect(uploads).toEqual(['/first.txt', '/second.txt']);
+});
