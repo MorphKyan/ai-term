@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
 import type { SftpProgress } from './core/sftp.js';
 import { Store } from './core/store.js';
 import { ToolError } from './shared.js';
@@ -44,6 +45,30 @@ export function rpc(
     req.end(JSON.stringify({ action, args, owner }));
   });
 }
+const byteCount = z.int().nonnegative();
+const streamFrame = z.union([
+  z.strictObject({
+    progress: z.object({
+      phase: z.enum(['upload', 'download']),
+      transferredBytes: byteCount,
+      totalBytes: byteCount.nullable(),
+    }),
+  }),
+  z.strictObject({ ok: z.literal(true), result: z.unknown().nonoptional() }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
+  }),
+]);
+
+function parseFrame(line: string) {
+  try {
+    return streamFrame.parse(JSON.parse(line));
+  } catch {
+    throw new ToolError('INVALID_STREAM_RESPONSE', '后台操作回执格式无效。');
+  }
+}
+
 interface StreamOptions {
   signal?: AbortSignal;
   progress?: (value: SftpProgress) => void;
@@ -56,6 +81,15 @@ export function streamRpc(
   store = new Store(),
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    function fail(error: unknown) {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    }
+    function disconnected() {
+      fail(new ToolError('STREAM_CONNECTION_LOST', '操作回执连接中断。'));
+    }
     const req = http.request(
       {
         socketPath: store.socketPath,
@@ -68,30 +102,39 @@ export function streamRpc(
         let pending = '';
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => {
+          if (settled) return;
           try {
             pending += chunk;
             let newline: number;
-            while ((newline = pending.indexOf('\n')) !== -1) {
-              const message = JSON.parse(pending.slice(0, newline));
+            while (!settled && (newline = pending.indexOf('\n')) !== -1) {
+              const message = parseFrame(pending.slice(0, newline));
               pending = pending.slice(newline + 1);
-              if (message.progress) options.progress?.(message.progress);
-              else if (message.ok) resolve(message.result);
-              else
-                reject(
-                  new ToolError(message.error.code, message.error.message, message.error.details),
-                );
+              if ('progress' in message) {
+                options.progress?.(message.progress);
+                continue;
+              }
+              if (!message.ok) {
+                const { code, message: text, details } = message.error;
+                return fail(new ToolError(code, text, details));
+              }
+              settled = true;
+              return resolve(message.result);
             }
           } catch (error) {
-            reject(error);
+            fail(error);
             req.destroy();
           }
         });
-        res.on('error', reject);
-        res.on('end', () => reject(new ToolError('STREAM_CONNECTION_LOST', '操作回执连接中断。')));
+        res.on('error', disconnected);
+        res.on('end', disconnected);
       },
     );
-    req.on('error', reject);
-    req.setTimeout(600_000, () => req.destroy());
+    req.on('error', fail);
+    req.setTimeout(600_000, () => {
+      if (settled) return;
+      disconnected();
+      req.destroy();
+    });
     req.end(JSON.stringify({ action, args, owner }));
   });
 }
