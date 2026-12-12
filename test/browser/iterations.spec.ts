@@ -274,3 +274,35 @@ test('a failed poll preserves the last known status and offers a read-only recov
   await page.getByRole('button', { name: '刷新操作结果' }).click();
   await expect(page.locator('.result strong')).toContainText('已完成');
 });
+
+test('late compact status snapshots do not erase a loaded output page', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const base = { ...state.operations[0], status: 'running' };
+  await page.route('**/api/rpc', (route) => {
+    const { args, action } = route.request().postDataJSON();
+    const result =
+      args?.cursor === 5
+        ? { ...base, output: ' world', cursor: 11, truncated: false }
+        : {
+            ...base,
+            status: action === 'operation_wait' ? 'completed' : 'running',
+            output: 'hello',
+            cursor: 5,
+            truncated: true,
+          };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '读取后续输出' }).click();
+  await expect(page.locator('.result pre')).toHaveText('hello world');
+  await page.clock.fastForward(2200);
+  await expect(page.locator('.result strong')).toContainText('已完成');
+  await expect(page.locator('.result pre')).toHaveText('hello world');
+});

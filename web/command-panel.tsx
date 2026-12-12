@@ -69,7 +69,13 @@ export function CommandPanel({
         leaseToken: result.leaseToken,
       })
         .then((next) => {
-          if (active) setResult((r) => (r?.id === result.id && r.status === 'running' ? next : r));
+          if (active)
+            setResult((r) => {
+              if (r?.id !== result.id || r.status !== 'running') return r;
+              return next.cursor < r.cursor
+                ? { ...next, output: r.output, cursor: r.cursor, truncated: r.truncated }
+                : next;
+            });
         })
         .catch(() => {
           if (active) setPollIssue(result.id);
@@ -217,13 +223,18 @@ export function CommandPanel({
             </button>
             {result.truncated && (
               <button
+                disabled={busy}
                 onClick={() =>
                   perform(async () => {
                     const next = await call('operation_read', {
                       operationId: result.id,
                       cursor: result.cursor,
                     });
-                    setResult({ ...next, output: result.output + next.output });
+                    setResult((current) =>
+                      current?.id === result.id && current.cursor === result.cursor
+                        ? { ...next, output: current.output + next.output }
+                        : current,
+                    );
                   })
                 }
               >
