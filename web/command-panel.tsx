@@ -202,6 +202,18 @@ export function CommandPanel({
               {result.output || '（暂无输出）'}
             </pre>
             {result.message && <p>{result.message}</p>}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                perform(async () => {
+                  const next = await call('operation_read', { operationId: result.id });
+                  setResult(next);
+                })
+              }
+            >
+              刷新操作结果
+            </button>
             {result.truncated && (
               <button
                 onClick={() =>

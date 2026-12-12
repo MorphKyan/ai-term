@@ -213,3 +213,29 @@ test('drafts follow their connection and disappear on reload', async ({ page, re
   await page.reload();
   await expect(command).toHaveValue('');
 });
+
+test('refresh reads operation history and does not submit a command', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const requests: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    requests.push(route.request().postDataJSON().action);
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: {
+          ...state.operations[0],
+          output: 'read ' + requests.length,
+          cursor: 6,
+          truncated: false,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result pre')).toHaveText('read 2');
+  expect(requests).toEqual(['operation_read', 'operation_read']);
+});
