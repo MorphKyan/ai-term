@@ -942,3 +942,18 @@ select:focus-visible {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.file-path {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-height: 65px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.file-path button {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

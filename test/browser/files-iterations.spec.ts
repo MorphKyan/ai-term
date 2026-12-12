@@ -1,0 +1,61 @@
+import { test, expect, type Page, type APIRequestContext, type Route } from '@playwright/test';
+
+const entries = [
+  { name: 'nested', path: '/nested', type: 'directory', size: 0, mtime: 0 },
+  { name: 'alpha.txt', path: '/alpha.txt', type: 'file', size: 1, mtime: 2000 },
+  { name: 'omega.txt', path: '/omega.txt', type: 'file', size: 2048, mtime: 1000 },
+];
+
+async function files(
+  page: Page,
+  request: APIRequestContext,
+  intercept?: (route: Route, action: string, path: string) => Promise<unknown> | undefined,
+) {
+  const state = await (await request.get('/api/state')).json();
+  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
+  );
+  await page.route('**/api/files', (route) => {
+    const { action, remotePath } = JSON.parse(
+      decodeURIComponent(route.request().headers()['x-file-request']),
+    );
+    return (
+      intercept?.(route, action, remotePath) ??
+      route.fulfill({
+        json:
+          action === 'list' && remotePath === '/'
+            ? entries
+            : action === 'status' || action === 'list'
+              ? []
+              : { ok: true },
+      })
+    );
+  });
+  await page.goto('/?asset=demo');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  const panel = page.getByLabel('SFTP 文件');
+  await expect(panel.getByText('共 3 项', { exact: false })).toBeVisible();
+  return panel;
+}
+
+test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
+  const panel = await files(page, request);
+  await panel.getByLabel('远程目录').fill('/nested/deep');
+  await panel.getByRole('button', { name: '打开', exact: true }).click();
+  const nav = panel.getByRole('navigation', { name: '目录导航' });
+  await expect(nav.getByRole('button', { name: 'deep' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  await nav.getByRole('button', { name: 'nested' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
+  await nav.getByRole('button', { name: '根目录' }).click();
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/');
+});

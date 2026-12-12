@@ -222,6 +222,28 @@ export function FilePanel({
               上传
             </button>
           </form>
+          <nav className="file-path" aria-label="目录导航">
+            <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
+              根目录
+            </button>
+            {dir
+              .split('/')
+              .filter(Boolean)
+              .map((segment, index, segments) => {
+                const destination = '/' + segments.slice(0, index + 1).join('/');
+                return (
+                  <button
+                    key={destination}
+                    type="button"
+                    aria-current={destination === dir ? 'location' : undefined}
+                    disabled={!!busy || destination === dir}
+                    onClick={() => visit(destination)}
+                  >
+                    {segment}
+                  </button>
+                );
+              })}
+          </nav>
           <small>
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
             {term && ` · 匹配 ${visible.length} 项`}
