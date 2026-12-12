@@ -223,7 +223,7 @@ export function FilePanel({
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
-        SFTP ‹
+        SFTP ‹{edits.length > 0 && ` · 上次检查：${edits.length} 项编辑`}
       </button>
     );
   return (

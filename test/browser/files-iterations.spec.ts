@@ -216,3 +216,16 @@ test('a batch stops on an unconfirmed upload and reports what was completed', as
   await expect(panel.getByText('已确认上传 1/3 个。', { exact: false })).toBeVisible();
   expect(uploads).toEqual(['/first.txt', '/second.txt']);
 });
+
+test('a collapsed file panel shows last-known edit activity', async ({ page, request }) => {
+  const panel = await files(page, request, (route, action) =>
+    action === 'status'
+      ? route.fulfill({
+          json: [{ remotePath: '/alpha.txt', file: 'fixture local file', status: '监听中' }],
+        })
+      : undefined,
+  );
+  await expect(panel.getByText('监听中', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await expect(page.getByRole('button', { name: 'SFTP ‹ · 上次检查：1 项编辑' })).toBeVisible();
+});
