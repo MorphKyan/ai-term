@@ -196,6 +196,7 @@ export function FilePanel({
       setEntries(items);
       if (listedDir.current !== normalized) {
         setFilter('');
+        setEntryType('all');
         setRowLimit(100);
         setPreviousDir(listedDir.current);
       }

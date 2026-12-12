@@ -130,6 +130,44 @@ test('type and name filters compose without hiding original totals', async ({ pa
   await expect(panel.getByText('共 3 项 · 匹配 1 项', { exact: false })).toBeVisible();
 });
 
+test('only a confirmed directory change resets both SFTP filters but not sorting', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    if (path === '/missing')
+      return route.fulfill({ status: 404, json: { error: { message: '目录不存在' } } });
+    if (path === '/nested')
+      return route.fulfill({ json: [{ ...entries[0], name: 'child', path: '/nested/child' }] });
+  });
+  const type = panel.getByLabel('文件类型');
+  const filter = panel.getByLabel('筛选当前目录文件');
+  const sort = panel.getByLabel('文件排序');
+  const path = panel.getByLabel('远程目录');
+  await sort.selectOption('size');
+  await type.selectOption('file');
+  await filter.fill('omega');
+  await path.fill('/missing');
+  await path.press('Enter');
+  await expect(panel.getByRole('alert')).toHaveText('目录不存在');
+  await expect(type).toHaveValue('file');
+  await expect(filter).toHaveValue('omega');
+
+  await path.fill('/nested/..');
+  await path.press('Enter');
+  await expect(path).toHaveValue('/');
+  await expect(type).toHaveValue('file');
+  await expect(filter).toHaveValue('omega');
+
+  await path.fill('/nested');
+  await path.press('Enter');
+  await expect(filter).toHaveValue('');
+  await expect(type).toHaveValue('all');
+  await expect(sort).toHaveValue('size');
+  await expect(panel.getByTitle('child')).toBeVisible();
+});
+
 test('copy directory copies the confirmed path, not a typed unsaved path', async ({
   page,
   request,
@@ -429,6 +467,7 @@ for (const pending of ['list', 'edit'] as const) {
         'location',
       );
 
+      await panel.getByLabel('文件类型').selectOption('file');
       await panel.getByLabel('筛选当前目录文件').fill('.txt');
       try {
         if (pending === 'list') {
@@ -456,6 +495,7 @@ for (const pending of ['list', 'edit'] as const) {
           pending === 'edit' ? '/draft' : '/restored',
         );
         await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('.txt');
+        await expect(panel.getByLabel('文件类型')).toHaveValue('file');
         expect(actions).toEqual([
           'list:/',
           'list:/restored',
