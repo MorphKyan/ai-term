@@ -582,8 +582,8 @@ test('takeover shows remote directories and file counts beside the terminal', as
     await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
     await filter.fill('DEMO');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
-    await filter.clear();
     await panel.getByTitle('上级目录').click();
+    await expect(filter).toHaveValue('');
     await expect(panel).toContainText('1 个目录');
   } finally {
     await page.getByRole('button', { name: '释放', exact: true }).click();

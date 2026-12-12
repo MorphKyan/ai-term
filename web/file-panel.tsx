@@ -41,6 +41,7 @@ export function FilePanel({
   login: () => void;
 }) {
   const [dir, setDir] = useState('/');
+  const listedDir = useRef('/');
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
@@ -100,6 +101,8 @@ export function FilePanel({
           .join('/');
       const items = await request('list', normalized);
       setEntries([...(items as Entry[])].sort(compareEntries));
+      if (listedDir.current !== normalized) setFilter('');
+      listedDir.current = normalized;
       setDir(normalized);
       setPath(normalized);
     },
