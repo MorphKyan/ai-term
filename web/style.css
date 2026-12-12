@@ -957,3 +957,11 @@ select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}

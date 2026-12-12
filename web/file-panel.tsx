@@ -330,24 +330,42 @@ export function FilePanel({
           <div className="file-list">
             {visible.map((e) => (
               <div key={e.path}>
-                <button
-                  title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
-                  disabled={!!busy || !['directory', 'file'].includes(e.type)}
-                  onClick={() =>
-                    e.type === 'directory'
-                      ? visit(e.path)
-                      : perform('正在打开…', async () => {
-                          await request('edit', e.path);
-                          setEdits(await request('status'));
-                        })
-                  }
-                >
-                  <span>{e.type === 'directory' ? '📁' : e.type === 'file' ? '📄' : '↗'}</span>
-                  {e.name}
-                </button>
+                {e.type === 'directory' ? (
+                  <button
+                    type="button"
+                    title={e.name}
+                    disabled={!!busy}
+                    onClick={() => visit(e.path)}
+                  >
+                    <span aria-hidden="true">📁</span>
+                    {e.name}
+                  </button>
+                ) : (
+                  <div
+                    className="file-name"
+                    title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
+                  >
+                    <span aria-hidden="true">{e.type === 'file' ? '📄' : '↗'}</span>
+                    {e.name}
+                  </div>
+                )}
                 {e.type === 'file' && (
                   <>
                     <small>{size(e.size)}</small>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      aria-label={'编辑 ' + e.name}
+                      title="打开本机编辑器，保存会同步到远端"
+                      onClick={() =>
+                        perform('正在打开…', async () => {
+                          await request('edit', e.path);
+                          setEdits(await request('status'));
+                        })
+                      }
+                    >
+                      编辑
+                    </button>
                     <button
                       disabled={!!busy}
                       aria-label={'下载 ' + e.name}
@@ -387,7 +405,7 @@ export function FilePanel({
             <div>{e.file}</div>
           </div>
         ))}
-        点击文件名在本机编辑，保存自动覆盖远端。释放前请等待同步完成。
+        点击「编辑」在本机打开，保存会同步到远端。释放前请等待同步完成。
       </footer>
     </aside>
   );

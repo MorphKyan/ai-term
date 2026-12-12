@@ -136,3 +136,18 @@ test('an upload is not reported as failed just because the directory refresh fai
   await expect(panel.getByText('new.txt 已上传，但目录未刷新。', { exact: false })).toBeVisible();
   expect(sent).toBe(1);
 });
+
+test('opening a remote editor requires the explicit Edit button', async ({ page, request }) => {
+  let editRequests = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'edit') {
+      editRequests++;
+      return route.fulfill({ json: { file: 'mock' } });
+    }
+    return undefined;
+  });
+  await panel.locator('.file-name').getByText('alpha.txt', { exact: false }).click();
+  expect(editRequests).toBe(0);
+  await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
+  await expect.poll(() => editRequests).toBe(1);
+});
