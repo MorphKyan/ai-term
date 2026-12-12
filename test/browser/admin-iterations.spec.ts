@@ -74,3 +74,17 @@ test('duplicate name feedback appears before save and clears after editing', asy
   await name.fill('staging-2');
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 });
+
+test('the visible cancel button still protects unsaved configuration', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  await page.getByLabel('IP 地址').fill('192.0.2.9');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByText('配置已修改，是否保存？')).toBeVisible();
+  await page.getByRole('button', { name: '继续编辑' }).click();
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.9');
+});

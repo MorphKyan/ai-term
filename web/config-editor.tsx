@@ -308,6 +308,9 @@ export function ConfigEditor({
         >
           还原表单
         </button>
+        <button type="button" disabled={busy} onClick={dismiss}>
+          取消
+        </button>
         <button className="primary" disabled={busy}>
           保存配置
         </button>
