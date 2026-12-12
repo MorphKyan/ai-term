@@ -22,6 +22,13 @@ export function CommandPanel({
 }) {
   const [command, setCommand] = useState('');
   const [cwd, setCwd] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const historyTerm = historyQuery.trim().toLowerCase();
+  const history = operations.filter(
+    (operation) =>
+      operation.command.toLowerCase().includes(historyTerm) ||
+      operation.id.toLowerCase().includes(historyTerm),
+  );
   const [subshell, setSubshell] = useState(false);
   const [result, setResult] = useState<OperationResult>();
   useEffect(() => {
@@ -150,7 +157,19 @@ export function CommandPanel({
       </section>
       <details className="history">
         <summary>最近操作 ({operations.length})</summary>
-        {operations.map((o) => (
+        {operations.length > 0 && (
+          <input
+            type="search"
+            aria-label="筛选最近操作"
+            placeholder="按命令或操作编号筛选"
+            value={historyQuery}
+            onChange={(event) => setHistoryQuery(event.target.value)}
+          />
+        )}
+        {!history.length && (
+          <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
+        )}
+        {history.map((o) => (
           <button
             key={o.id}
             onClick={() =>

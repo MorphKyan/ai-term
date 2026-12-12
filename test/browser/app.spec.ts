@@ -487,6 +487,13 @@ test('asset filters and script monitor follow the selected terminal', async ({ p
   await expect(preview.locator('summary')).toContainText('独立子 Shell · 2 行 · 已完成 · 退出码 0');
   await preview.locator('summary').click();
   await expect(preview.locator('pre')).toHaveText(command);
+  const history = page.locator('details.history').filter({ hasText: '最近操作' }).first();
+  await history.locator('summary').click();
+  const historySearch = history.getByRole('searchbox', { name: '筛选最近操作' });
+  await historySearch.fill('not-present-999');
+  await expect(history.getByText('没有匹配的操作。')).toBeVisible();
+  await historySearch.fill('NAME=');
+  await expect(history.getByRole('button').filter({ hasText: 'name=' })).toBeVisible();
 });
 
 test('system limit and switching between two real terminals preserve read-only access', async ({
