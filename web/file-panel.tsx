@@ -181,7 +181,8 @@ export function FilePanel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (path.trim() && path !== dir) void visit(path);
+              if (path.trim() && path !== dir)
+                void visit(path.startsWith('/') ? path : dir + '/' + path);
             }}
           >
             <button

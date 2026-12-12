@@ -56,6 +56,9 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   );
   await nav.getByRole('button', { name: 'nested' }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
+  await panel.getByLabel('远程目录').fill('./other');
+  await panel.getByLabel('远程目录').press('Enter');
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/nested/other');
   await nav.getByRole('button', { name: '根目录' }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
 });
