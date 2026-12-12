@@ -436,3 +436,24 @@ test('terminal accepts valid output after malformed frames', async ({ page, requ
   await expect(page.getByTestId('terminal')).toContainText('terminal is still usable');
   expect(errors).toEqual([]);
 });
+
+test('a rapidly dropping terminal connection backs off its next automatic retry', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.clock.install();
+  let connections = 0;
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    connections++;
+    void socket.close();
+  });
+  await page.goto('/');
+  await expect.poll(() => connections).toBe(1);
+  await page.clock.fastForward(1100);
+  await expect.poll(() => connections).toBe(2);
+  await page.clock.fastForward(1100);
+  expect(connections).toBe(2);
+  await page.clock.fastForward(1200);
+  await expect.poll(() => connections).toBe(3);
+});

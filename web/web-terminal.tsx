@@ -41,6 +41,7 @@ export function WebTerminal({
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/terminal/${encodeURIComponent(asset)}`;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
+    let reconnectDelay = 1000;
     const resize = () => {
       fit.fit();
       if (socket?.readyState === WebSocket.OPEN && tokenRef.current)
@@ -69,6 +70,11 @@ export function WebTerminal({
       syncInput();
       connection.onopen = () => {
         if (socket !== connection) return;
+        const healthySocket = connection;
+        window.setTimeout(() => {
+          if (socket === healthySocket && healthySocket.readyState === WebSocket.OPEN)
+            reconnectDelay = 1000;
+        }, 5000);
         syncInput();
         onConnection(true);
       };
@@ -103,7 +109,8 @@ export function WebTerminal({
         if (socket !== connection) return;
         syncInput();
         onConnection(false);
-        retry = window.setTimeout(connect, 1000);
+        retry = window.setTimeout(connect, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, 8000);
       };
     };
     const resume = () => {
