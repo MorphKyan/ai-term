@@ -437,7 +437,8 @@ test('system limit and switching between two real terminals preserve read-only a
     await expect(page.locator('h1')).toHaveText(key);
     await expect(page.getByTestId('terminal')).toContainText('logs_visible');
     await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
-    await panel.locator('[title="demo"]').click();
+    await panel.getByRole('button', { name: '返回默认连接' }).click();
+    await expect(page.locator('h1')).toHaveText('demo');
     await expect(page.getByRole('button', { name: '接管终端', exact: true })).toBeEnabled();
     await expect(page.getByTestId('terminal')).not.toContainText('logs_visible');
     await rpc('operation_wait', { operationId: job.result.id, leaseToken, waitMs: 4000 });

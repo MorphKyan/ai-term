@@ -460,6 +460,12 @@ function App() {
                   ＋ 新建 SSH
                 </button>
               </div>
+              {asset !== configAsset.name &&
+                connections.some((row) => row.asset === configAsset.name) && (
+                  <button type="button" onClick={() => setAsset(configAsset.name)}>
+                    返回默认连接
+                  </button>
+                )}
               <div className="connection-list">
                 {connections.map((row) => (
                   <button
