@@ -264,7 +264,9 @@ function App() {
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
-    const rows = groups.get(a.name)!;
+    const rows: SessionView[] = groups.get(a.name) ?? [
+      { asset: a.name, ip: a.ip, status: 'disconnected' },
+    ];
     const stats = connectionStats(rows);
     const matching = rows.filter(
       (row) => (!occupiedOnly || row.lease) && matchesAsset(a, row, query),

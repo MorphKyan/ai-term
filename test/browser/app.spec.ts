@@ -648,3 +648,20 @@ test('a silent initial state stream offers recovery', async ({ page }) => {
   await page.clock.fastForward(8100);
   await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
 });
+
+test('assets remain selectable when the snapshot has no session rows', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  state.sessions = [];
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.goto('/');
+  await expect(page.locator('.asset-body').getByText('demo', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+});
