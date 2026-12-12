@@ -9,30 +9,8 @@ import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { labels } from './status-labels';
-import type { Config, SessionView, Batch, Operation, Binding, PortalState } from '../src/shared';
-
-type State = {
-  config: Config;
-  configRevision: string;
-  sessions: SessionView[];
-  batches: Batch[];
-  operations: Operation[];
-  portal: Record<string, PortalState>;
-  portalCredentials: Record<string, boolean>;
-};
-function isSnapshot(value: unknown): value is State {
-  if (!value || typeof value !== 'object') return false;
-  const state = value as Partial<State>;
-  return (
-    Array.isArray(state.config?.assets) &&
-    Array.isArray(state.config.bastions) &&
-    Array.isArray(state.sessions) &&
-    Array.isArray(state.batches) &&
-    Array.isArray(state.operations) &&
-    !!state.portalCredentials &&
-    typeof state.portalCredentials === 'object'
-  );
-}
+import type { Config, SessionView, Binding, PortalState } from '../src/shared';
+import { parseSnapshot, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -46,7 +24,7 @@ const stateStreamLabels = {
   disconnected: '已断开',
 };
 function App() {
-  const [state, setState] = useState<State>();
+  const [state, setState] = useState<Snapshot>();
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
@@ -132,8 +110,8 @@ function App() {
     const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
     events.onmessage = (event) => {
       try {
-        const next: unknown = JSON.parse(event.data);
-        if (!isSnapshot(next)) throw new Error('invalid snapshot');
+        const next = parseSnapshot(JSON.parse(event.data));
+        if (!next) throw new Error('invalid snapshot');
         clearTimeout(initialTimeout);
         setState(next);
         setStateStream('online');
@@ -257,8 +235,8 @@ function App() {
     await call('config_save', { config, expectedRevision });
     try {
       const response = await fetch('/api/state');
-      const refreshed: unknown = await response.json();
-      if (!response.ok || !isSnapshot(refreshed)) throw new Error('invalid snapshot');
+      const refreshed = response.ok ? parseSnapshot(await response.json()) : undefined;
+      if (!refreshed) throw new Error('invalid snapshot');
       setState(refreshed);
       return true;
     } catch {

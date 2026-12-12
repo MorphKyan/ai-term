@@ -13,7 +13,10 @@ async function files(
   expectedCount = 3,
 ) {
   const state = await (await request.get('/api/state')).json();
-  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
@@ -289,7 +292,7 @@ test('releasing the owning session stops a queued batch before its next upload',
 test('relogin resumes the last confirmed directory', async ({ page, request }) => {
   const state = await (await request.get('/api/state')).json();
   const id = state.config.assets[0].bastion;
-  state.portal[id] = { status: 'logged_in' };
+  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
@@ -309,9 +312,9 @@ test('relogin resumes the last confirmed directory', async ({ page, request }) =
     'aria-current',
     'location',
   );
-  state.portal[id] = { status: 'logged_out' };
+  state.portal[id] = { status: 'logged_out', url: 'https://portal.example.test' };
   await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
-  state.portal[id] = { status: 'logged_in' };
+  state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
   await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
   await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
     'aria-current',

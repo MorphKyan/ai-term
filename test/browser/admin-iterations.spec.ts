@@ -7,8 +7,8 @@ async function fixture(page: Page, request: APIRequestContext) {
     { ...state.config.assets[0], name: 'staging', ip: '192.0.2.10', enabled: false },
   ];
   state.sessions = [
-    { asset: 'demo', status: 'ready', connected: true },
-    { asset: 'staging', status: 'disconnected' },
+    { asset: 'demo', ip: '127.0.0.1', status: 'ready', connected: true },
+    { asset: 'staging', ip: '192.0.2.10', status: 'disconnected' },
   ];
   await page.route('**/api/events', (route) =>
     route.fulfill({

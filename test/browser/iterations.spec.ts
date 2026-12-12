@@ -9,10 +9,10 @@ async function workspace(page: Page, request: APIRequestContext) {
     { ...base, name: 'fixture-2' },
   ];
   state.sessions = [
-    { asset: base.name, status: 'ready', connected: true },
-    { asset: base.name + '~scratch', status: 'ready', connected: true },
-    { asset: 'fixture-10', status: 'disconnected' },
-    { asset: 'fixture-2', status: 'disconnected' },
+    { asset: base.name, ip: base.ip, status: 'ready', connected: true },
+    { asset: base.name + '~scratch', ip: base.ip, status: 'ready', connected: true },
+    { asset: 'fixture-10', ip: base.ip, status: 'disconnected' },
+    { asset: 'fixture-2', ip: base.ip, status: 'disconnected' },
   ];
   await page.route('**/api/events', (route) =>
     route.fulfill({
