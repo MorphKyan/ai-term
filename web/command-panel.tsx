@@ -335,9 +335,10 @@ export function CommandPanel({
             aria-pressed={result?.id === o.id}
             disabled={busy}
             onClick={() =>
-              perform(async () =>
-                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id)),
-              )
+              perform(async () => {
+                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id));
+                setPollIssue(undefined);
+              })
             }
           >
             <span>{o.asset}</span>

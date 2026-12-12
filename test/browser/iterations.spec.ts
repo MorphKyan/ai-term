@@ -284,6 +284,44 @@ test('a failed poll preserves the last known status and offers a read-only recov
   await expect(page.locator('.result strong')).toContainText('已完成');
 });
 
+test('reopening history after a failed poll resumes observation without rerunning', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action } = route.request().postDataJSON();
+    actions.push(action);
+    if (action === 'operation_wait' && actions.length === 2) return route.abort();
+    const result = {
+      ...state.operations[0],
+      status: action === 'operation_wait' ? 'completed' : 'running',
+      output: 'observed',
+      cursor: 8,
+      truncated: false,
+    };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  const entry = page.locator('.history > button');
+  const warning = page.getByText('暂时无法获取最新状态。', { exact: false });
+  await entry.click();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await page.clock.fastForward(2200);
+  await expect(warning).toBeVisible();
+  await page.getByRole('button', { name: '收起当前结果' }).click();
+  await entry.click();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await expect(warning).toBeHidden();
+  await page.clock.fastForward(2200);
+  await expect(page.locator('.result strong')).toContainText('已完成');
+  expect(actions).toEqual(['operation_read', 'operation_wait', 'operation_read', 'operation_wait']);
+});
+
 test('late compact status snapshots do not erase a loaded output page', async ({
   page,
   request,
