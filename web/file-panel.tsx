@@ -83,6 +83,7 @@ export function FilePanel({
   const listedDir = useRef('/');
   const [previousDir, setPreviousDir] = useState<string>();
   const [path, setPath] = useState('/');
+  const hasPathDraft = useRef(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
   const [sortOrder, setSortOrder] = useState('name');
@@ -199,12 +200,17 @@ export function FilePanel({
       listedDir.current = normalized;
       setDir(normalized);
       setCopyMessage('');
-      setPath(normalized);
+      if (!hasPathDraft.current) setPath(normalized);
     },
     [request],
   );
   const visit = useCallback(
-    (target: string) => perform('正在读取目录…', () => list(target)),
+    (target: string) =>
+      perform('正在读取目录…', () => {
+        // Only explicit navigation consumes a draft. Later typing belongs to the next visit.
+        hasPathDraft.current = false;
+        return list(target);
+      }),
     [perform, list],
   );
   useEffect(() => {
@@ -212,13 +218,14 @@ export function FilePanel({
     const controller = new AbortController();
     listing.current = controller;
     // A reconnect may precede completion of another action. Queue only the read.
-    if (actionPending.current) pendingRefresh.current = () => list(listedDir.current);
-    else void visit(listedDir.current);
+    const refresh = () => list(listedDir.current);
+    if (actionPending.current) pendingRefresh.current = refresh;
+    else void perform('正在读取目录…', refresh);
     return () => {
       controller.abort();
       pendingRefresh.current = undefined;
     };
-  }, [online, visit, list]);
+  }, [online, perform, list]);
   useEffect(() => {
     if (!online || collapsed) return;
     const controller = new AbortController();
@@ -287,7 +294,14 @@ export function FilePanel({
             >
               ↑
             </button>
-            <input aria-label="远程目录" value={path} onChange={(e) => setPath(e.target.value)} />
+            <input
+              aria-label="远程目录"
+              value={path}
+              onChange={(e) => {
+                hasPathDraft.current = true;
+                setPath(e.target.value);
+              }}
+            />
             <button type="submit" disabled={!!busy || !path.trim() || path === dir}>
               打开
             </button>

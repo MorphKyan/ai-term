@@ -69,6 +69,42 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
 });
 
+test('a delayed listing updates the confirmed directory without replacing newer typing', async ({
+  page,
+  request,
+}) => {
+  const paths: string[] = [];
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    paths.push(path);
+    if (path === '/nested') return held.then(() => route.fulfill({ json: [] }));
+  });
+  const path = panel.getByLabel('远程目录');
+  try {
+    await path.fill('./nested');
+    await path.press('Enter');
+    await expect.poll(() => paths).toEqual(['/', '/nested']);
+    await path.fill('other');
+    await path.fill('./nested');
+  } finally {
+    finish();
+  }
+  await expect(panel.getByText('空目录')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'nested' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  await expect(path).toHaveValue('./nested');
+  expect(paths).toEqual(['/', '/nested']);
+  await path.press('Enter');
+  await expect(path).toHaveValue('/nested/nested');
+  expect(paths).toEqual(['/', '/nested', '/nested/nested']);
+});
+
 test('size and modified sorting keep folders first and do not fetch again', async ({
   page,
   request,
@@ -346,6 +382,7 @@ for (const pending of ['list', 'edit'] as const) {
           await panel.getByLabel('远程目录').fill('/unconfirmed');
           await panel.getByRole('button', { name: '打开', exact: true }).click();
         } else {
+          await panel.getByLabel('远程目录').fill('/draft');
           await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
         }
         await expect.poll(() => actions.length).toBe(3);
@@ -362,7 +399,9 @@ for (const pending of ['list', 'edit'] as const) {
         await expect(panel.getByRole('button', { name: '编辑 fresh.txt' })).toBeEnabled();
         if (pending === 'edit') await expect(panel.getByRole('alert')).toHaveText('编辑未完成');
         else await expect(panel.getByRole('alert')).toHaveCount(0);
-        await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
+        await expect(panel.getByLabel('远程目录')).toHaveValue(
+          pending === 'edit' ? '/draft' : '/restored',
+        );
         await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('.txt');
         expect(actions).toEqual([
           'list:/',
