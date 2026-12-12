@@ -19,6 +19,7 @@ export function ConfigEditor({
   const [config, setConfig] = useState(initial);
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [removedAsset, setRemovedAsset] = useState<Asset>();
   const form = useRef<HTMLFormElement>(null);
   const dirty = JSON.stringify(config) !== JSON.stringify(initial);
   const asset =
@@ -189,14 +190,32 @@ export function ConfigEditor({
             <button
               type="button"
               className="danger"
-              onClick={() =>
-                setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) })
-              }
+              onClick={() => {
+                setRemovedAsset(asset);
+                setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) });
+              }}
             >
               删除服务器 {assetIndex + 1}
             </button>
           </fieldset>
         </fieldset>
+      )}
+      {removedAsset && assetIndex !== undefined && (
+        <p role="status">
+          待删除：{removedAsset.name}，保存后生效。{' '}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const assets = [...config.assets];
+              assets.splice(assetIndex, 0, removedAsset);
+              setConfig({ ...config, assets });
+              setRemovedAsset(undefined);
+            }}
+          >
+            撤销删除
+          </button>
+        </p>
       )}
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">

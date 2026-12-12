@@ -42,3 +42,17 @@ test('a bastion with configured assets cannot be deleted accidentally', async ({
   await expect(page.getByRole('button', { name: '删除堡垒机 1' })).toBeDisabled();
   await expect(page.getByText('请先调整关联资产：demo、staging')).toBeVisible();
 });
+
+test('undo restores the edited asset draft rather than its older values', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  await page.getByLabel('IP 地址').fill('192.0.2.99');
+  await page.getByRole('button', { name: '删除服务器 2' }).click();
+  await expect(page.getByText('待删除：staging', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: '撤销删除' }).click();
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
+});
