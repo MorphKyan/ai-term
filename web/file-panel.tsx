@@ -455,6 +455,21 @@ export function FilePanel({
                     <small>{size(e.size)}</small>
                     <button
                       type="button"
+                      aria-label={'复制路径 ' + e.name}
+                      title="复制完整远程路径"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(e.path);
+                          setCopyMessage('已复制文件路径。');
+                        } catch {
+                          setCopyMessage('无法访问剪贴板。');
+                        }
+                      }}
+                    >
+                      路径
+                    </button>
+                    <button
+                      type="button"
                       disabled={!!busy}
                       aria-label={'编辑 ' + e.name}
                       title="打开本机编辑器，保存会同步到远端"

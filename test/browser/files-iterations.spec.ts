@@ -317,3 +317,16 @@ test('relogin resumes the last confirmed directory', async ({ page, request }) =
     'location',
   );
 });
+
+test('copying a file path sends no edit or download request', async ({ page, request }) => {
+  const actions: string[] = [];
+  const panel = await files(page, request, (_, action) => {
+    actions.push(action);
+    return undefined;
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await panel.getByRole('button', { name: '复制路径 alpha.txt' }).click();
+  await expect(panel.getByText('已复制文件路径。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/alpha.txt');
+  expect(actions.every((action) => ['list', 'status'].includes(action))).toBe(true);
+});
