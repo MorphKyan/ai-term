@@ -133,3 +133,27 @@ test('a late close response never changes the asset the user switched to', async
   await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
   await expect(page.locator('h1')).toHaveText('fixture-2');
 });
+
+function operations(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: 'fixture-op-' + i,
+    asset: 'demo',
+    command: 'fixture command ' + i,
+    status: i === 0 ? 'unknown' : 'completed',
+    exitCode: i === 0 ? null : 0,
+    createdAt: 1700000000000,
+    finishedAt: 1700000001250,
+    outputDropped: false,
+  }));
+}
+
+test('history status and text filters work together', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(3);
+  await page.goto('/');
+  await page.getByText('最近操作 (3)', { exact: true }).click();
+  await page.getByLabel('操作状态').selectOption('unknown');
+  await expect(page.locator('.history > button')).toHaveCount(1);
+  await page.getByLabel('筛选最近操作').fill('command 2');
+  await expect(page.getByText('没有匹配的操作。')).toBeVisible();
+});

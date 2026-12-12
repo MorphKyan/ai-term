@@ -23,11 +23,13 @@ export function CommandPanel({
   const [command, setCommand] = useState('');
   const [cwd, setCwd] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [historyStatus, setHistoryStatus] = useState('all');
   const historyTerm = historyQuery.trim().toLowerCase();
   const history = operations.filter(
     (operation) =>
-      operation.command.toLowerCase().includes(historyTerm) ||
-      operation.id.toLowerCase().includes(historyTerm),
+      (historyStatus === 'all' || operation.status === historyStatus) &&
+      (operation.command.toLowerCase().includes(historyTerm) ||
+        operation.id.toLowerCase().includes(historyTerm)),
   );
   const [subshell, setSubshell] = useState(false);
   const [result, setResult] = useState<OperationResult>();
@@ -180,6 +182,19 @@ export function CommandPanel({
             value={historyQuery}
             onChange={(event) => setHistoryQuery(event.target.value)}
           />
+        )}
+        {operations.length > 0 && (
+          <select
+            aria-label="操作状态"
+            value={historyStatus}
+            onChange={(e) => setHistoryStatus(e.target.value)}
+          >
+            <option value="all">全部结果</option>
+            <option value="running">执行中</option>
+            <option value="completed">已完成</option>
+            <option value="interrupted">已中断</option>
+            <option value="unknown">结果未知</option>
+          </select>
         )}
         {!history.length && (
           <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
