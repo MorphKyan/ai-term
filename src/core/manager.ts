@@ -1358,7 +1358,19 @@ export class Manager extends EventEmitter {
     this.change();
     return b;
   }
-  saveConfig(value: unknown): Config {
+  private configRevision(config: Config) {
+    return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  }
+  saveConfig(value: unknown, expectedRevision?: string): Config {
+    // Compare and write synchronously in the single config-owning daemon.
+    if (
+      expectedRevision !== undefined &&
+      expectedRevision !== this.configRevision(this.store.config())
+    )
+      throw new ToolError(
+        'CONFIG_CONFLICT',
+        '配置在编辑期间发生变化，未保存。请重新打开配置后重试。',
+      );
     const parsed = configSchema.safeParse(value);
     if (!parsed.success)
       throw new ToolError(
@@ -1404,6 +1416,7 @@ export class Manager extends EventEmitter {
     const credentials = this.store.credentials();
     return {
       config,
+      configRevision: this.configRevision(config),
       sessions: this.list(config.assets),
       batches: [...this.batches.values()],
       portalCredentials: Object.fromEntries(
@@ -1422,7 +1435,7 @@ export class Manager extends EventEmitter {
       case 'state':
         return this.state();
       case 'config_save':
-        return this.saveConfig(args.config);
+        return this.saveConfig(args.config, args.expectedRevision);
       case 'portal_login':
       case 'portal_code':
       case 'portal_logout':

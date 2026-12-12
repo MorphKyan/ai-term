@@ -22,7 +22,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
   bastion-bridge result OPERATION [--cursor N]
   bastion-bridge import ASSET --socket TMUX_SOCKET --name TMUX_SESSION
-  bastion-bridge config [--config-file FILE]
+  bastion-bridge config [--config-file FILE [--config-revision REV]]
   bastion-bridge call ACTION [--args-file FILE]
 
 输出均为 JSON。密码/验证码只能由私有文件读取，不提供命令行明文参数。
@@ -42,6 +42,7 @@ async function main() {
       socket: { type: 'string' },
       name: { type: 'string' },
       'config-file': { type: 'string' },
+      'config-revision': { type: 'string' },
       'args-file': { type: 'string' },
       'commands-file': { type: 'string' },
       submit: { type: 'boolean' },
@@ -130,6 +131,10 @@ async function main() {
     args = v['args-file'] ? JSON.parse(fs.readFileSync(v['args-file'], 'utf8')) : {};
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
   await ensureDaemon();
+  if (command === 'config' && v['config-file']) {
+    // Without a revision, this command explicitly imports a full replacement, not a patch.
+    args.expectedRevision = v['config-revision'] ?? (await rpc('state', {})).configRevision;
+  }
   const result = isStreamAction(action)
     ? await streamRpc(action, args, 'CLI')
     : await rpc(action, args);

@@ -169,7 +169,7 @@ export async function startServer(store = new Store()) {
   app.post('/api/rpc', async (req, reply) => {
     // Browser control does not expose the backend shutdown action.
     const result = await rpc(req.body);
-    if (!result.ok) reply.code(400);
+    if (!result.ok) reply.code(result.error?.code === 'CONFIG_CONFLICT' ? 409 : 400);
     return result;
   });
   app.get('/api/state', () => manager.state());

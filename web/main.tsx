@@ -13,6 +13,7 @@ import type { Config, SessionView, Batch, Operation, Binding, PortalState } from
 
 type State = {
   config: Config;
+  configRevision: string;
   sessions: SessionView[];
   batches: Batch[];
   operations: Operation[];
@@ -80,7 +81,7 @@ function App() {
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
-  const configAtOpen = useRef<Config>(undefined);
+  const configRevisionAtOpen = useRef<string>(undefined);
   const [closeRequest, setCloseRequest] = useState(0);
   const [busy, setBusy] = useState(false);
   const requestPending = useRef(false);
@@ -241,7 +242,7 @@ function App() {
     }
   }
   function openConfig(index?: number, add = false) {
-    configAtOpen.current = state!.config;
+    configRevisionAtOpen.current = state!.configRevision;
     const draft = structuredClone(state!.config);
     if (add) {
       index = draft.assets.length;
@@ -252,8 +253,8 @@ function App() {
     setCloseRequest(0);
     setModal('config');
   }
-  async function saveAndRefresh(config: Config) {
-    await call('config_save', { config });
+  async function saveAndRefresh(config: Config, expectedRevision: string) {
+    await call('config_save', { config, expectedRevision });
     try {
       const response = await fetch('/api/state');
       const refreshed: unknown = await response.json();
@@ -269,7 +270,7 @@ function App() {
     const config = structuredClone(state!.config);
     for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
     return perform(async () => {
-      await saveAndRefresh(config);
+      await saveAndRefresh(config, state!.configRevision);
     });
   }
   function sessionAction(action: string, extra = {}) {
@@ -1025,7 +1026,8 @@ function App() {
                 close={() => setModal(undefined)}
                 busy={busy}
                 save={async (config) => {
-                  if (JSON.stringify(configAtOpen.current) !== JSON.stringify(state.config))
+                  const expectedRevision = configRevisionAtOpen.current;
+                  if (!expectedRevision || expectedRevision !== state.configRevision)
                     throw new Error(
                       '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
                     );
@@ -1033,7 +1035,7 @@ function App() {
                   requestPending.current = true;
                   setBusy(true);
                   try {
-                    const refreshed = await saveAndRefresh(config);
+                    const refreshed = await saveAndRefresh(config, expectedRevision);
                     setModal(undefined);
                     if (refreshed && config.port !== state.config.port)
                       setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
