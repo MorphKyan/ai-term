@@ -410,6 +410,10 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
   await expect(modal).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  expect(await modal.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await modal.getByLabel('门户密码').press('Escape');
   await expect(modal).toBeHidden();
   await expect(chip).toBeFocused();

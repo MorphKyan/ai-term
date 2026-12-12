@@ -790,6 +790,29 @@ function App() {
             aria-modal="true"
             aria-label="配置与连接"
             onKeyDown={(event) => {
+              if (event.key === 'Tab') {
+                const stops = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>(
+                    'button, input, textarea, select, summary, a[href], [tabindex]',
+                  ),
+                ).filter(
+                  (element) =>
+                    element.tabIndex >= 0 &&
+                    !element.matches(':disabled') &&
+                    element.getClientRects().length,
+                );
+                const active = document.activeElement;
+                const index = stops.findIndex((element) => element === active);
+                if (
+                  !stops.length ||
+                  index === -1 ||
+                  (event.shiftKey ? index === 0 : index === stops.length - 1)
+                ) {
+                  event.preventDefault();
+                  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
+                }
+                return;
+              }
               if (event.key !== 'Escape' || event.nativeEvent.isComposing || busy) return;
               event.preventDefault();
               if (modal === 'config') setCloseRequest((n) => n + 1);
