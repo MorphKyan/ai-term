@@ -116,6 +116,7 @@ export function FilePanel({
     if (online) void visit('/');
   }, [online, visit]);
   useEffect(() => {
+    if (!online) return;
     let active = true;
     async function poll() {
       try {
@@ -131,7 +132,7 @@ export function FilePanel({
       active = false;
       clearInterval(timer);
     };
-  }, [request]);
+  }, [request, online]);
   const term = filter.trim().toLowerCase();
   const visible = term
     ? entries.filter((entry) => entry.name.toLowerCase().includes(term))
