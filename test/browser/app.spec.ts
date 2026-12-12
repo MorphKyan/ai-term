@@ -349,8 +349,14 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
     await expect(page.locator('.assets')).not.toContainText('edited-server');
     expect(errors).toEqual([]);
   } finally {
+    const current = await (await request.get('/api/state')).json();
     await request
-      .post('/api/rpc', { data: { action: 'config_save', args: { config: original } } })
+      .post('/api/rpc', {
+        data: {
+          action: 'config_save',
+          args: { config: original, expectedRevision: current.configRevision },
+        },
+      })
       .catch(() => {});
   }
 });
@@ -557,7 +563,10 @@ test('system limit and switching between two real terminals preserve read-only a
   } finally {
     if (leaseToken) await rpc('release', { asset: key, leaseToken });
     await rpc('close', { asset: key });
-    await rpc('config_save', { config });
+    const current = await (await request.get('/api/state')).json();
+    expect(
+      (await rpc('config_save', { config, expectedRevision: current.configRevision })).ok,
+    ).toBe(true);
     await extra.cleanup();
   }
 });
@@ -567,7 +576,10 @@ test('takeover shows remote directories and file counts beside the terminal', as
   request,
 }) => {
   const state = await (await request.get('/api/state')).json();
-  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
@@ -711,7 +723,10 @@ test('SFTP does not overlap slow polls or repeat a directory submission', async 
   request,
 }) => {
   const state = await (await request.get('/api/state')).json();
-  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://portal.example.test',
+  };
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',

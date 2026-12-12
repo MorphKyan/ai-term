@@ -153,6 +153,7 @@ test('an externally changed config cannot be overwritten from a stale editor', a
     }),
   );
   state.config.assets[0].ip = '192.0.2.81';
+  state.configRevision = 'f'.repeat(64);
   await page
     .getByRole('button', { name: '重新连接' })
     .evaluate((button: HTMLButtonElement) => button.click());
@@ -162,3 +163,91 @@ test('an externally changed config cannot be overwritten from a stale editor', a
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
   expect(saves).toBe(0);
 });
+
+test('the daemon rejects the second window even when its state stream is stale', async ({
+  page,
+  request,
+  context,
+}) => {
+  const before = await (await request.get('/api/state')).json();
+  const second = await context.newPage();
+  // The second tab never receives the first tab's update.
+  await second.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(before) + '\n\n',
+    }),
+  );
+  const save = (window: Page) => window.getByRole('button', { name: '保存配置' });
+  try {
+    await page.goto('/');
+    await second.goto('/');
+    for (const window of [page, second])
+      await window.getByRole('button', { name: '系统配置' }).click();
+    const seconds = before.config.leaseSeconds + 50;
+    const count = before.config.maxSshConnections + 1;
+    await page.getByLabel('占用时长（秒）').fill(String(seconds));
+    await second.getByLabel('每个资产的 SSH 并行上限').fill(String(count));
+    await save(page).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    const rejection = second.waitForResponse(
+      (r) => r.url().endsWith('/api/rpc') && r.request().postDataJSON().action === 'config_save',
+    );
+    await save(second).click();
+    expect((await rejection).status()).toBe(409);
+    await expect(second.getByRole('dialog').getByRole('alert')).toContainText('未保存');
+    await expect(second.getByLabel('每个资产的 SSH 并行上限')).toHaveValue(String(count));
+    const after = await (await request.get('/api/state')).json();
+    expect(after.config.leaseSeconds).toBe(seconds);
+    expect(after.config.maxSshConnections).toBe(before.config.maxSshConnections);
+    expect(after.configRevision).not.toBe(before.configRevision);
+    const unconditional = await request.post('/api/rpc', {
+      data: { action: 'config_save', args: { config: before.config } },
+    });
+    expect(unconditional.status()).toBe(400);
+    expect((await (await request.get('/api/state')).json()).config.leaseSeconds).toBe(seconds);
+  } finally {
+    await second.close();
+    const current = await (await request.get('/api/state')).json();
+    expect(
+      (
+        await request.post('/api/rpc', {
+          data: {
+            action: 'config_save',
+            args: { config: before.config, expectedRevision: current.configRevision },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+});
+
+for (const field of ['sessions', 'operations', 'batches', 'assets', 'portal'] as const) {
+  test(
+    'valid JSON with a malformed ' + field + ' entry preserves the current workspace',
+    async ({ page, request }) => {
+      const state = await (await request.get('/api/state')).json();
+      const bad = structuredClone(state);
+      if (field === 'assets') bad.config.assets = [null];
+      else if (field === 'portal') bad.portal[state.config.assets[0].bastion] = null;
+      else bad[field] = [null];
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.route('**/api/events', (route) =>
+        route.fulfill({
+          contentType: 'text/event-stream',
+          body: 'data: ' + JSON.stringify(state) + '\n\ndata: ' + JSON.stringify(bad) + '\n\n',
+        }),
+      );
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
+      await page.getByLabel('搜索资产').fill('demo');
+      await expect(page.locator('.asset-body')).toContainText('demo');
+      await page.unroute('**/api/events');
+      await page.getByRole('button', { name: '重新连接' }).click();
+      await expect(page.locator('.connection-status')).toHaveText('在线');
+      expect(errors).toEqual([]);
+    },
+  );
+}

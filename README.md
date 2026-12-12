@@ -24,6 +24,8 @@ node dist/cli.js start
 | 保存的凭据、SSH 主机记录 | 同目录的 `credentials.json`、`known_hosts` |
 | 会话状态、操作结果、日志 | `~/.local/state/bastion-bridge/`           |
 
+网页保存会校验打开编辑器时的配置版本；如果另一窗口先保存，过期提交会被拒绝，重新打开配置后再应用改动。CLI 的 `config --config-file FILE` 仍是完整配置导入；若文件是从某个历史快照编辑而来，用 `bastion-bridge call state` 取得并保留该快照的 `configRevision`，导入时附 `--config-revision REV`。直接调用 `config_save` 时必须携带 `expectedRevision`。
+
 支持 `XDG_CONFIG_HOME`、`XDG_STATE_HOME`；`BASTION_BRIDGE_HOME` 可指定独立目录，其下使用 `config/` 和 `state/`。
 
 真实配置、凭据和运行状态应放在仓库外。私有目录权限为 `700`，配置、凭据、操作文件和 Unix socket 为 `600`。密码和验证码通过网页或私有文件输入，不要放进命令行参数；网页不使用 localStorage 保存凭据。
