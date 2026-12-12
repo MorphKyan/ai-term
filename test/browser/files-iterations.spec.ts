@@ -262,15 +262,13 @@ test('releasing the owning session stops a queued batch before its next upload',
     return held.then(() => route.fulfill({ json: { ok: true } })).catch(() => undefined);
   });
   try {
-    await panel
-      .locator('input[type=file]')
-      .setInputFiles(
-        ['first', 'second'].map((name) => ({
-          name: name + '.txt',
-          mimeType: 'text/plain',
-          buffer: Buffer.from(name),
-        })),
-      );
+    await panel.locator('input[type=file]').setInputFiles(
+      ['first', 'second'].map((name) => ({
+        name: name + '.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(name),
+      })),
+    );
     await panel.getByRole('button', { name: '确认上传' }).click();
     await expect.poll(() => uploads.length).toBe(1);
     const failed = page.waitForEvent('requestfailed', {
@@ -285,4 +283,37 @@ test('releasing the owning session stops a queued batch before its next upload',
   } finally {
     finish();
   }
+});
+
+test('relogin resumes the last confirmed directory', async ({ page, request }) => {
+  const state = await (await request.get('/api/state')).json();
+  const id = state.config.assets[0].bastion;
+  state.portal[id] = { status: 'logged_in' };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'retry: 150\ndata: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
+  );
+  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
+  await page.goto('/?asset=demo');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  const panel = page.getByLabel('SFTP 文件');
+  await panel.getByLabel('远程目录').fill('/restored');
+  await panel.getByRole('button', { name: '打开', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
+  state.portal[id] = { status: 'logged_out' };
+  await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
+  state.portal[id] = { status: 'logged_in' };
+  await expect(panel.getByLabel('远程目录')).toHaveValue('/restored');
+  await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
+    'aria-current',
+    'location',
+  );
 });

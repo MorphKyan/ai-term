@@ -186,7 +186,7 @@ export function FilePanel({
     [perform, list],
   );
   useEffect(() => {
-    if (online) void visit('/');
+    if (online) void visit(listedDir.current);
   }, [online, visit]);
   useEffect(() => {
     if (!online || collapsed) return;
