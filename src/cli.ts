@@ -99,10 +99,14 @@ async function main() {
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
     args = { asset, command: p[2], cwd: v.cwd, leaseToken, requestId: v['request-id'], waitMs };
   } else if (command === 'subshell-batch') {
+    if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
+    const commandsFile = v['commands-file'];
+    if (!commandsFile?.trim())
+      throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
     action = 'subshell_batch';
     args = {
       asset,
-      commands: JSON.parse(fs.readFileSync(v['commands-file']!, 'utf8')),
+      commands: JSON.parse(fs.readFileSync(commandsFile, 'utf8')),
       cwd: v.cwd,
       leaseToken,
       requestId: v['request-id'],
@@ -168,6 +172,7 @@ async function main() {
       } else args = { config: source, expectedRevision: revision };
     }
   } else if (command === 'call') {
+    if (!p[1]?.trim()) throw new ToolError('INVALID_REQUEST', 'call 需要指定 ACTION。');
     action = p[1];
     args = v['args-file'] ? JSON.parse(fs.readFileSync(v['args-file'], 'utf8')) : {};
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
