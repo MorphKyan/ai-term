@@ -287,6 +287,18 @@ export function ConfigEditor({
         </div>
       )}
       <div className="modal-actions">
+        <button
+          type="button"
+          disabled={busy || !dirty}
+          onClick={() => {
+            setConfig(initial);
+            setRemovedAsset(undefined);
+            setError('');
+            setConfirmClose(false);
+          }}
+        >
+          还原表单
+        </button>
         <button className="primary" disabled={busy}>
           保存配置
         </button>

@@ -55,4 +55,7 @@ test('undo restores the edited asset draft rather than its older values', async 
   await expect(page.getByText('待删除：staging', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: '撤销删除' }).click();
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
+  await page.getByRole('button', { name: '还原表单' }).click();
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.10');
+  await expect(page.getByRole('dialog')).toBeVisible();
 });
