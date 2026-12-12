@@ -24,6 +24,7 @@ export function CommandPanel({
   const [cwd, setCwd] = useState('');
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
+  const [historyLimit, setHistoryLimit] = useState(20);
   const historyTerm = historyQuery.trim().toLowerCase();
   const history = operations.filter(
     (operation) =>
@@ -180,14 +181,20 @@ export function CommandPanel({
             aria-label="筛选最近操作"
             placeholder="按命令或操作编号筛选"
             value={historyQuery}
-            onChange={(event) => setHistoryQuery(event.target.value)}
+            onChange={(event) => {
+              setHistoryLimit(20);
+              setHistoryQuery(event.target.value);
+            }}
           />
         )}
         {operations.length > 0 && (
           <select
             aria-label="操作状态"
             value={historyStatus}
-            onChange={(e) => setHistoryStatus(e.target.value)}
+            onChange={(e) => {
+              setHistoryLimit(20);
+              setHistoryStatus(e.target.value);
+            }}
           >
             <option value="all">全部结果</option>
             <option value="running">执行中</option>
@@ -199,7 +206,7 @@ export function CommandPanel({
         {!history.length && (
           <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
         )}
-        {history.map((o) => (
+        {history.slice(0, historyLimit).map((o) => (
           <button
             key={o.id}
             onClick={() =>
@@ -214,6 +221,14 @@ export function CommandPanel({
             </span>
           </button>
         ))}
+        {history.length > historyLimit && (
+          <p>
+            <button type="button" onClick={() => setHistoryLimit((limit) => limit + 20)}>
+              显示更多操作
+            </button>{' '}
+            · 已显示 {historyLimit} / {history.length}
+          </p>
+        )}
       </details>
     </>
   );

@@ -157,3 +157,18 @@ test('history status and text filters work together', async ({ page, request }) 
   await page.getByLabel('筛选最近操作').fill('command 2');
   await expect(page.getByText('没有匹配的操作。')).toBeVisible();
 });
+
+test('history searches all rows while initially rendering only twenty', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(25);
+  await page.goto('/');
+  await page.getByText('最近操作 (25)', { exact: true }).click();
+  await expect(page.locator('.history > button')).toHaveCount(20);
+  await page.getByRole('button', { name: '显示更多操作' }).click();
+  await expect(page.locator('.history > button')).toHaveCount(25);
+  await page.getByLabel('筛选最近操作').fill('fixture-op-24');
+  await expect(page.locator('.history > button')).toContainText('fixture command 24');
+});
