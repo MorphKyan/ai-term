@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import fs from 'node:fs';
-import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startServer } from '../src/server.js';
 import { Store } from '../src/core/store.js';
-import { eventually, localFixture } from './helpers.js';
+import { localFixture } from './helpers.js';
 import { rpc, stopDaemon } from '../src/client.js';
 
 const exec = promisify(execFile);
@@ -103,6 +101,7 @@ test(
         'list',
         'acquire',
         'renew',
+        'watch',
         'release',
         'send',
         'key',
@@ -115,6 +114,15 @@ test(
         'operation_read',
       ].sort(),
     );
+    assert.match(client.getInstructions()!, /多行脚本/);
+    const search = await client.callTool({
+      name: 'list',
+      arguments: { query: 'LOCAL-', enabled: true, occupied: false },
+    });
+    const matches = (search.structuredContent as any).result;
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].portalStatus, 'logged_out');
+    assert.equal(matches[0].enabled, true);
     for (const action of [
       'session_acquire',
       'exec_batch',
@@ -134,6 +142,7 @@ test(
       arguments: { asset: '127.0.0.1', action: 'list', remotePath: '/' },
     });
     assert.equal(sftp.isError, true);
+    assert.equal((sftp.structuredContent as any).error.code, 'PORTAL_LOGIN_REQUIRED');
     assert.match((sftp.content as { text: string }[])[0].text, /PORTAL_LOGIN_REQUIRED/);
     const browserSftp = await fetch(url + '/api/rpc', {
       method: 'POST',
@@ -147,7 +156,7 @@ test(
     const result = await client.callTool({
       name: 'subshell_exec',
       arguments: {
-        asset: 'local-test',
+        asset: '127.0.0.1',
         command: "printf 'mcp-result'",
         requestId: 'mcp-one',
         waitMs: 3000,
@@ -179,10 +188,20 @@ test(
     });
     const { session, lease } = (occupied.structuredContent as any).result;
     assert.equal(session.asset, 'local-test');
+    const watched = await client.callTool({ name: 'watch', arguments: { asset: session.asset } });
+    assert.equal(watched.isError, undefined);
+    assert.equal((watched.structuredContent as any).result.session.lease.purpose, '查看服务日志');
+    assert.ok(!JSON.stringify(watched).includes(lease.token));
     const leaseToken = lease.token;
     await assert.rejects(() => rpc('acquire', { asset: session.asset }, 'CLI-test', f.store), {
       code: 'SESSION_BUSY',
     });
+    const occupiedList = await client.callTool({
+      name: 'list',
+      arguments: { query: '日志', occupied: true },
+    });
+    assert.equal((occupiedList.structuredContent as any).result[0].asset, session.asset);
+    assert.ok(!JSON.stringify(occupiedList).includes(leaseToken));
     const occupiedState = await (await fetch(url + '/api/state')).json();
     assert.equal(occupiedState.sessions[0].lease.purpose, '查看服务日志');
     assert.equal(occupiedState.sessions[0].lease.token, undefined);
@@ -250,6 +269,15 @@ test(
       username: 'other-tester',
     });
     f.store.saveConfig(config);
+    const ambiguous = await client.callTool({
+      name: 'subshell_batch',
+      arguments: { asset: '127.0.0.1', commands: ['true'] },
+    });
+    assert.equal(ambiguous.isError, true);
+    assert.deepEqual((ambiguous.structuredContent as any).error.details.assets, [
+      'local-test',
+      'second-local-test',
+    ]);
     await assert.rejects(() => rpc('acquire', { asset: '127.0.0.1' }, 'CLI-test', f.store), {
       code: 'AMBIGUOUS_ASSET',
     });

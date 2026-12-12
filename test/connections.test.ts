@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assetOf, groupSessions, connectionStats } from '../src/shared.js';
+import { actions } from '../src/actions.js';
+import { configSchema } from '../src/core/store.js';
+
+test('legacy configuration defaults to three slots and rejects invalid limits', () => {
+  const config = { assets: [], bastions: [], port: 8765, leaseSeconds: 300 };
+  assert.equal(configSchema.parse(config).maxSshConnections, 3);
+  for (const maxSshConnections of [0, -1, 1.5, '3', null])
+    assert.equal(configSchema.safeParse({ ...config, maxSshConnections }).success, false);
+  assert.equal(configSchema.parse({ ...config, maxSshConnections: 1 }).maxSshConnections, 1);
+});
+
+test('SSH keys stay distinct from asset, SFTP and filesystem identifiers', () => {
+  assert.equal(assetOf('web~logs'), 'web');
+  for (const asset of ['web', 'web~logs', 'web~1', 'web-worker~test_run'])
+    assert.ok(actions.acquire.safeParse({ asset }).success);
+  for (const asset of ['web~', 'web~../bad', 'web~~1', 'web~a~b', 'web~' + 'x'.repeat(33)])
+    assert.ok(!actions.acquire.safeParse({ asset }).success);
+  assert.ok(
+    !actions.sftp.safeParse({ asset: 'web~logs', action: 'list', remotePath: '/' }).success,
+  );
+});
+
+test('grouping separates running jobs, leased terminals and pending slots', () => {
+  const row = { asset: 'db', ip: '192.0.2.1', status: 'ready' as const, connected: true };
+  const groups = groupSessions([
+    row,
+    {
+      ...row,
+      asset: 'db~logs',
+      activeOperation: 'job',
+      lease: { kind: 'agent', owner: 'agent', expiresAt: 1 },
+    },
+    { ...row, asset: 'db~new', status: 'connecting', connected: false },
+    { ...row, asset: 'db~failed', status: 'error', connected: false },
+    { ...row, asset: 'db2' },
+  ]);
+  assert.equal(groups.size, 2);
+  assert.deepEqual(connectionStats(groups.get('db')!), {
+    connectionCount: 2,
+    occupiedCount: 1,
+    runningCount: 1,
+    usedSlots: 3,
+  });
+});

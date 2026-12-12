@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+interface Entry {
+  name: string;
+  path: string;
+  type: string;
+  size: number;
+  mtime: number;
+}
+interface Edit {
+  remotePath: string;
+  file: string;
+  status: string;
+}
+function size(bytes: number) {
+  return bytes < 1024
+    ? bytes + ' B'
+    : bytes < 1048576
+      ? (bytes / 1024).toFixed(1) + ' KB'
+      : (bytes / 1048576).toFixed(1) + ' MB';
+}
+export function FilePanel({
+  asset,
+  token,
+  online,
+  login,
+}: {
+  asset: string;
+  token: string;
+  online: boolean;
+  login: () => void;
+}) {
+  const [dir, setDir] = useState('/');
+  const [path, setPath] = useState('/');
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [edits, setEdits] = useState<Edit[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [collapsed, collapse] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const request = useCallback(
+    async (action: string, remotePath = '/', file?: File) => {
+      const res = await fetch('/api/files', {
+        method: 'POST',
+        headers: {
+          'x-file-request': encodeURIComponent(
+            JSON.stringify({ asset, leaseToken: token, action, remotePath }),
+          ),
+          ...(file ? { 'Content-Type': 'application/octet-stream' } : {}),
+        },
+        body: file,
+      });
+      if (!res.ok) throw new Error((await res.json()).error?.message || '文件操作失败');
+      if (action === 'download') {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = remotePath.split('/').pop()!;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        return;
+      }
+      return res.json();
+    },
+    [asset, token],
+  );
+  const perform = useCallback(async (message: string, task: () => Promise<void>) => {
+    setBusy(message);
+    setError('');
+    try {
+      await task();
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy('');
+    }
+  }, []);
+  const list = useCallback(
+    async (target: string) => {
+      const normalized =
+        '/' +
+        target
+          .split('/')
+          .filter(Boolean)
+          .reduce<string[]>((out, part) => {
+            if (part === '..') out.pop();
+            else if (part !== '.') out.push(part);
+            return out;
+          }, [])
+          .join('/');
+      const items = await request('list', normalized);
+      setEntries(items);
+      setDir(normalized);
+      setPath(normalized);
+    },
+    [request],
+  );
+  const visit = useCallback(
+    (target: string) => perform('正在读取目录…', () => list(target)),
+    [perform, list],
+  );
+  useEffect(() => {
+    if (online) void visit('/');
+  }, [online, visit]);
+  useEffect(() => {
+    let active = true;
+    async function poll() {
+      try {
+        const state = await request('status');
+        if (active) setEdits(state);
+      } catch (e) {
+        if (active) setError(String(e));
+      }
+    }
+    void poll();
+    const timer = setInterval(poll, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [request]);
+  const files = entries.filter((e) => e.type === 'file').length;
+  const folders = entries.filter((e) => e.type === 'directory').length;
+  if (collapsed)
+    return (
+      <button className="file-toggle" onClick={() => collapse(false)}>
+        SFTP ‹
+      </button>
+    );
+  return (
+    <aside className="files" aria-label="SFTP 文件">
+      <header>
+        <strong>SFTP</strong>
+        <span>{online ? '远程文件' : '等待登录'}</span>
+        <button onClick={() => collapse(true)} aria-label="收起文件面板">
+          ›
+        </button>
+      </header>
+      {!online ? (
+        <button onClick={login}>登录门户以连接 SFTP</button>
+      ) : (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy) void visit(path);
+            }}
+          >
+            <button
+              type="button"
+              title="上级目录"
+              disabled={!!busy || dir === '/'}
+              onClick={() => visit(dir + '/..')}
+            >
+              ↑
+            </button>
+            <input
+              aria-label="远程目录"
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              onBlur={() => setPath(dir)}
+            />
+            <button type="button" disabled={!!busy} onClick={() => visit(dir)}>
+              刷新
+            </button>
+            <input
+              hidden
+              type="file"
+              ref={input}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file)
+                  void perform('正在上传 ' + file.name, async () => {
+                    await request('upload', (dir === '/' ? '' : dir) + '/' + file.name, file);
+                    await list(dir);
+                  });
+              }}
+            />
+            <button
+              type="button"
+              className="primary"
+              disabled={!!busy}
+              onClick={() => input.current?.click()}
+            >
+              上传
+            </button>
+          </form>
+          <small>
+            {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
+          </small>
+          {busy && <small role="status">{busy}</small>}
+          <div className="file-list">
+            {entries.map((e) => (
+              <div key={e.path}>
+                <button
+                  title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
+                  disabled={!!busy || !['directory', 'file'].includes(e.type)}
+                  onClick={() =>
+                    e.type === 'directory'
+                      ? visit(e.path)
+                      : perform('正在打开…', async () => {
+                          await request('edit', e.path);
+                          setEdits(await request('status'));
+                        })
+                  }
+                >
+                  <span>{e.type === 'directory' ? '📁' : e.type === 'file' ? '📄' : '↗'}</span>
+                  {e.name}
+                </button>
+                {e.type === 'file' && (
+                  <>
+                    <small>{size(e.size)}</small>
+                    <button
+                      disabled={!!busy}
+                      aria-label={'下载 ' + e.name}
+                      title="下载"
+                      onClick={() => perform('正在下载…', () => request('download', e.path))}
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+            {!busy && !error && !entries.length && <p>空目录</p>}
+          </div>
+        </>
+      )}
+      {error && <small role="alert">{error}</small>}
+      <footer>
+        {edits.map((e) => (
+          <div key={e.remotePath}>
+            <b>{e.remotePath}</b> · {e.status}{' '}
+            <button
+              disabled={!!busy}
+              onClick={() =>
+                perform('停止中…', async () => {
+                  await request('stop', e.remotePath);
+                  setEdits(await request('status'));
+                })
+              }
+            >
+              停止同步
+            </button>
+            <div>{e.file}</div>
+          </div>
+        ))}
+        点击文件名在本机编辑，保存自动覆盖远端。释放前请等待同步完成。
+      </footer>
+    </aside>
+  );
+}

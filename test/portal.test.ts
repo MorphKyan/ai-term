@@ -100,7 +100,7 @@ test('portal URL defaults to the bastion host and is normalised', () => {
   );
 });
 
-async function mockPortal() {
+async function mockPortal(accounts = ['app']) {
   const state = {
     password: '',
     code: '123456',
@@ -186,21 +186,27 @@ async function mockPortal() {
             id: 42,
             name: '10.0.0.5',
             ip: '10.0.0.5',
-            accounts: { accounts: [{ name: 'app' }] },
+            accounts: { accounts: accounts.map((name) => ({ name })) },
           },
         ],
       });
     }
     if (url.pathname === '/shterm/api/deviceAccess/accessUrl' && req.method === 'POST') {
       if (!cookie.includes('SESSION=ok')) return redirect('/shterm/login');
-      let requested: { proto?: string } = {};
+      let requested: { proto?: string; account?: string } = {};
       try {
         requested = JSON.parse(body);
       } catch {}
       const payload =
         requested.proto === 'ssh'
           ? { hn: '127.0.0.1', pn: '22', un: 'tester', pw: 'OTP:test', st: 'app@10.0.0.5' }
-          : { Host: '127.0.0.1', Port: '22', User: 'tester', PWD: 'OTP:test', st: 'app@10.0.0.5' };
+          : {
+              Host: '127.0.0.1',
+              Port: '22',
+              User: 'tester',
+              PWD: 'OTP:test',
+              st: `${requested.account}@10.0.0.5`,
+            };
       return json({
         url: `accessclient://${deflateSync(Buffer.from(JSON.stringify(payload))).toString('base64')}`,
       });
@@ -375,8 +381,8 @@ test('changing the portal URL invalidates the session without sending cookies to
   assert.equal(new PortalSession(store, changed).state().status, 'logged_out');
 });
 
-test('managed SFTP reuses its process and closes it on portal logout', async (t) => {
-  const mock = await mockPortal();
+test('managed SFTP reuses one process across aliases, replaces accounts and closes on logout', async (t) => {
+  const mock = await mockPortal(['app', 'other']);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-portal-'));
   const store = new Store(root);
   const fake = fakeSftpProcess(root);
@@ -416,8 +422,17 @@ test('managed SFTP reuses its process and closes it on portal logout', async (t)
       ['asset', 'app'],
     ],
   );
+  config.assets.push({ name: 'alias', ip: '10.0.0.5', bastion: 'qizhi' });
+  manager.saveConfig(config);
+  await Promise.all(
+    ['asset', 'alias', 'asset'].map((asset) => manager.sftp({ ...args, asset, account: 'app' })),
+  );
   assert.equal(fake.starts().length, 1);
-  const [pid] = fake.starts();
+  const [first] = fake.starts();
+  await manager.sftp({ ...args, asset: 'alias', account: 'other' });
+  assert.equal(fake.starts().length, 2);
+  assert.throws(() => process.kill(first, 0), { code: 'ESRCH' });
+  const pid = fake.starts()[1];
   await manager.call('portal_logout', { bastion: 'qizhi' });
   await eventually(() => {
     try {
@@ -428,7 +443,9 @@ test('managed SFTP reuses its process and closes it on portal logout', async (t)
       return true;
     }
   }, Boolean);
-  await assert.rejects(() => manager.sftp(args), { code: 'PORTAL_LOGIN_REQUIRED' });
+  await assert.rejects(() => manager.sftp({ ...args, asset: 'asset' }), {
+    code: 'PORTAL_LOGIN_REQUIRED',
+  });
 });
 
 test('encrypted access URL is decoded and malformed payloads are refused', () => {
@@ -537,6 +554,13 @@ test('portal SSH replaces the interactive login and keeps the OTP out of the com
   const wrapper = path.join(root, 'state', 'portal-ssh-one.sh');
   assert.equal(fs.statSync(wrapper).mode & 0o777, 0o700);
   assert.match(fs.readFileSync(wrapper, 'utf8'), /BASTION_BRIDGE_SSH_PASSWORD/);
+  await manager.ensure('one~logs');
+  assert.equal(terminal.commands.length, 2);
+  const other = path.join(root, 'state', 'portal-ssh-one~logs.sh');
+  assert.ok(fs.existsSync(other));
   await manager.close('one');
   assert.equal(fs.existsSync(wrapper), false);
+  assert.ok(fs.existsSync(other));
+  await manager.close('one~logs');
+  assert.equal(fs.existsSync(other), false);
 });

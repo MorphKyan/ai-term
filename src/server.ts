@@ -1,3 +1,4 @@
+import { registerFiles } from './web-files.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import http from 'node:http';
@@ -203,6 +204,7 @@ export async function startServer(store = new Store()) {
   }, 15000);
   keepalive.unref();
   registerWebTerminal(app, manager);
+  const stopFiles = registerFiles(app, manager, errorResult);
   const webDir = fileURLToPath(
     new URL(import.meta.url.endsWith('.ts') ? '../dist/web/' : './web/', import.meta.url),
   );
@@ -237,6 +239,7 @@ export async function startServer(store = new Store()) {
     closing = true;
     clearInterval(keepalive);
     if (broadcastTimer) clearTimeout(broadcastTimer);
+    stopFiles();
     manager.dispose();
     for (const res of clients) res.end();
     clients.clear();

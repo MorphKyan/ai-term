@@ -187,6 +187,12 @@ export class SftpClient {
   private stderrBuffer = '';
   private idleTimer?: NodeJS.Timeout;
   private closed = false;
+  private stopped = Promise.resolve();
+
+  async shutdown() {
+    this.close();
+    await this.stopped;
+  }
   private readonly idleMs: number;
 
   constructor(
@@ -405,6 +411,7 @@ export class SftpClient {
       },
     });
     this.child = child;
+    this.stopped = new Promise<void>((resolve) => child.once('close', () => resolve()));
     this.stdoutBuffer = '';
     this.stderrBuffer = '';
     child.stdin.on('error', () => {

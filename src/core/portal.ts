@@ -502,7 +502,7 @@ export class PortalSession {
     throw new ToolError('PORTAL_LOGIN_FAILED', message);
   }
 
-  private async verify(username: string) {
+  private async verify(username?: string) {
     const probes = [
       '/api/servSys/getLoginUserAccessDevsForTransfer/2?page=0&size=1',
       '/api/asset/getAccessViewDevs?page=0&size=1',
@@ -523,7 +523,7 @@ export class PortalSession {
     this.expire('门户登录未完成或会话已过期。');
   }
 
-  private requireLogin() {
+  requireLogin() {
     if (this.current.status === 'logged_in' && !this.hasCookies()) this.expire();
     if (this.current.status !== 'logged_in')
       throw new ToolError('PORTAL_LOGIN_REQUIRED', '请先在网页顶部登录门户。');

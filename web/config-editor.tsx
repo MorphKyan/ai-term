@@ -60,7 +60,7 @@ export function ConfigEditor({
     >
       {assetIndex !== undefined && (
         <p>
-          连接参数修改后在下次连接生效；删除或重命名已连接资产前需关闭连接。连接开关在左侧资产栏，密码通过“用户名与密码”单独设置。
+          连接参数在下次连接时生效。删除或重命名已连接资产前，请先关闭连接。门户中有多个可用账号时，请填写服务器用户名。
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -71,26 +71,19 @@ export function ConfigEditor({
             <fieldset key={index}>
               <legend>堡垒机 {index + 1}</legend>
               <div className="config-grid">
-                {(
-                  ['id', 'name', 'host', 'port', 'username', 'fingerprint', 'portalUrl'] as const
-                ).map((field) => (
+                {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
                   <label key={field}>
                     {
                       {
                         id: '标识',
                         name: '显示名称',
                         host: '主机地址',
-                        port: 'SSH 端口',
-                        username: '登录用户名',
                         fingerprint: 'SSH 指纹（可选）',
                         portalUrl: '门户地址（可选，默认 https://主机/shterm）',
                       }[field]
                     }
                     <input
                       required={field !== 'fingerprint' && field !== 'portalUrl'}
-                      type={field === 'port' ? 'number' : 'text'}
-                      min={field === 'port' ? 1 : undefined}
-                      max={field === 'port' ? 65535 : undefined}
                       placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
                       value={bastion[field] ?? ''}
                       onChange={(event) =>
@@ -100,10 +93,7 @@ export function ConfigEditor({
                             i === index
                               ? {
                                   ...b,
-                                  [field]:
-                                    field === 'port'
-                                      ? Number(event.target.value)
-                                      : event.target.value || undefined,
+                                  [field]: event.target.value || undefined,
                                 }
                               : b,
                           ),
@@ -129,10 +119,7 @@ export function ConfigEditor({
             onClick={() =>
               setConfig({
                 ...config,
-                bastions: [
-                  ...config.bastions,
-                  { id: '', name: '', host: '', port: 22, username: '' },
-                ],
+                bastions: [...config.bastions, { id: '', name: '', host: '' }],
               })
             }
           >
@@ -209,6 +196,19 @@ export function ConfigEditor({
               />
             </label>
             <label>
+              每个资产的 SSH 并行上限
+              <input
+                type="number"
+                required
+                min={1}
+                step={1}
+                value={config.maxSshConnections}
+                onChange={(event) =>
+                  setConfig({ ...config, maxSshConnections: Number(event.target.value) })
+                }
+              />
+            </label>
+            <label>
               网页端口
               <input
                 required
@@ -220,7 +220,10 @@ export function ConfigEditor({
               />
             </label>
           </div>
-          <p>网页端口修改后需重启后台生效。</p>
+          <p>
+            SSH 默认最多并行 3 条。调低上限不会断开已有连接。SFTP 始终只用 1
+            条连接。网页端口修改后需重启后台生效。
+          </p>
         </fieldset>
       )}
       {confirmClose && (

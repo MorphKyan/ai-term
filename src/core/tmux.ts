@@ -73,33 +73,46 @@ export class Tmux implements Terminal {
     return this.run(b.socket, ['capture-pane', '-p', '-t', b.pane, '-S', '-1000']);
   }
   async send(b: Binding, text: string, { submit, bracketedPaste }: SendOptions = {}) {
+    if (!text) {
+      if (submit) await this.key(b, 'Enter');
+      return;
+    }
+    // One tmux command queue per input. Keep the payload out of argv and paste
+    // into the exact pane before submitting, even for a multiline script.
     const buffer = `bastion-bridge-${randomUUID()}`;
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn('tmux', ['-L', b.socket, 'load-buffer', '-b', buffer, '-'], {
-        stdio: ['pipe', 'ignore', 'ignore'],
-      });
-      child.on('error', () =>
-        reject(new ToolError('TERMINAL_ERROR', 'Cannot send terminal input.')),
-      );
-      child.on('exit', (code) =>
-        code === 0
-          ? resolve()
-          : reject(new ToolError('TERMINAL_ERROR', 'Cannot send terminal input.')),
-      );
-      child.stdin.on('error', () => {});
-      child.stdin.end(text);
-    });
-    // A literal paste terminator could end bracketed input early.
     const flags = bracketedPaste && !text.includes('\x1b[201~') ? '-dp' : '-d';
+    const args = [
+      '-L',
+      b.socket,
+      'load-buffer',
+      '-b',
+      buffer,
+      '-',
+      ';',
+      'paste-buffer',
+      flags,
+      '-b',
+      buffer,
+      '-t',
+      b.pane,
+    ];
+    if (submit) args.push(';', 'send-keys', '-t', b.pane, 'Enter');
     try {
-      await this.run(b.socket, ['paste-buffer', flags, '-b', buffer, '-t', b.pane]);
-    } catch (error) {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn('tmux', args, { stdio: ['pipe', 'ignore', 'ignore'] });
+        child.once('error', reject);
+        child.once('close', (code) =>
+          code === 0 ? resolve() : reject(new Error('tmux input failed')),
+        );
+        child.stdin.once('error', reject);
+        child.stdin.end(text);
+      });
+    } catch {
       try {
         await this.run(b.socket, ['delete-buffer', '-b', buffer]);
       } catch {}
-      throw error;
+      throw new ToolError('TERMINAL_ERROR', 'Cannot confirm terminal input.');
     }
-    if (submit) await this.key(b, 'Enter');
   }
   async key(b: Binding, key: string) {
     const keys: Record<string, string> = {
@@ -131,10 +144,10 @@ export class Tmux implements Terminal {
     ]);
   }
   async close(b: Binding) {
-    await this.run(b.socket, ['kill-session', '-t', `${b.name}:`]);
+    await this.run(b.socket, ['kill-session', '-t', `=${b.name}:`]);
   }
   async rename(b: Binding, name: string) {
-    await this.run(b.socket, ['rename-session', '-t', `${b.name}:`, name]);
+    await this.run(b.socket, ['rename-session', '-t', `=${b.name}:`, name]);
     return { ...b, name };
   }
   async list(socket: string): Promise<Binding[]> {
@@ -164,7 +177,7 @@ class ControlBridge extends EventEmitter implements TerminalBridge {
   constructor(b: Binding) {
     super();
     // Native control mode supplies original pane bytes without renderer wrapping.
-    this.child = spawn('tmux', ['-L', b.socket, '-C', 'attach-session', '-t', `${b.name}:`], {
+    this.child = spawn('tmux', ['-L', b.socket, '-C', 'attach-session', '-t', `=${b.name}:`], {
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     let readyResolve!: () => void;
@@ -173,17 +186,17 @@ class ControlBridge extends EventEmitter implements TerminalBridge {
     const outputPrefix = Buffer.from(`%output ${b.pane} `);
     this.child.stdout.on('data', (data: Buffer) => {
       this.pending = Buffer.concat([this.pending, data]);
+      // Coalesce records already delivered together without delaying live output.
+      let output = '';
       let end: number;
       while ((end = this.pending.indexOf(10)) !== -1) {
         const line = this.pending.subarray(0, end);
         this.pending = this.pending.subarray(end + 1);
         if (line.subarray(0, readyPrefix.length).equals(readyPrefix)) readyResolve();
         if (line.subarray(0, outputPrefix.length).equals(outputPrefix))
-          this.emit(
-            'data',
-            this.decoder.write(decodeTmuxBytes(line.subarray(outputPrefix.length))),
-          );
+          output += this.decoder.write(decodeTmuxBytes(line.subarray(outputPrefix.length)));
       }
+      if (output) this.emit('data', output);
       if (this.pending.length > 16 * 1024 * 1024) {
         this.emit('lost');
         this.close();

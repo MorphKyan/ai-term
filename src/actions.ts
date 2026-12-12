@@ -1,11 +1,26 @@
 import { z } from 'zod';
-import { accountNamePattern, identifierPattern } from './shared.js';
+import { accountNamePattern, identifierPattern, connectionPattern } from './shared.js';
 
-const asset = z.string().regex(identifierPattern);
-const assetNameOrIpv4 = z.union([asset, z.ipv4()]);
-const token = z.string().uuid();
-const waitMs = z.number().int().min(0).max(60000).optional();
-const requestId = z.string().min(1).max(200).optional();
+const identifier = z.string().regex(identifierPattern);
+const asset = z.string().regex(connectionPattern).describe('连接键，如 web 或 web~logs');
+const assetNameOrIpv4 = z
+  .union([asset, z.ipv4()])
+  .describe('资产名、唯一 IPv4 或 资产名~标签（独立 SSH）');
+const token = z.string().uuid().describe('acquire 返回的 lease.token 或运行中的 leaseToken');
+const operationId = z.string().uuid().describe('执行结果的 id');
+const waitMs = z
+  .number()
+  .int()
+  .min(0)
+  .max(60000)
+  .optional()
+  .describe('等待毫秒数，默认 30000，0 立即返回');
+const requestId = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe('每次新命令用新 ID，同一请求重试时复用');
 const lease = { asset, leaseToken: token };
 const filePath = z
   .string()
@@ -17,33 +32,45 @@ const remoteFilePath = z
   .max(4096)
   .regex(/^\/[^\x00]*$/)
   .refine((value) => value === '/' || !value.endsWith('/'));
-const command = z.string().min(1).max(65536);
+const command = z
+  .string()
+  .min(1)
+  .max(65536)
+  .regex(/^[^\x00]*$/)
+  .describe('完整 Bash 脚本，保留换行和 heredoc，一次提交');
 const execution = {
   asset,
-  cwd: z.string().max(4096).optional(),
+  cwd: z
+    .string()
+    .max(4096)
+    .regex(/^[^\x00]*$/)
+    .optional(),
   requestId,
   waitMs,
 };
-const subshell = { ...execution, leaseToken: token.optional() };
+const subshell = { ...execution, asset: assetNameOrIpv4, leaseToken: token.optional() };
 export const actions = {
   state: z.object({}),
   config_save: z.object({ config: z.unknown() }),
-  credentials_save: z.object({
-    bastion: asset,
-    username: z.string().optional(),
-    password: z.string().max(4096).optional(),
-    remember: z.boolean().optional(),
+  list: z.object({
+    query: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .describe('按名称、IP、账号、堡垒机 ID、占用者或用途搜索'),
+    enabled: z.boolean().optional(),
+    occupied: z.boolean().optional().describe('是否已有租约'),
   }),
-  credentials_forget: z.object({ bastion: asset }),
-  list: z.object({}),
   discover: z.object({}),
   connect: z.object({ asset }),
   reconnect: z.object({ asset }),
-  import: z.object({ asset, socket: asset, name: asset }),
+  import: z.object({ asset, socket: identifier, name: asset }),
   verify_host: z.object({ asset, fingerprint: z.string().max(100) }),
-  code: z.object({ asset, code: z.string().max(32) }),
-  username: z.object({ asset, username: z.string().max(100) }),
-  acquire: z.object({ asset: assetNameOrIpv4, purpose: z.string().trim().max(200).optional() }),
+  acquire: z.object({
+    asset: assetNameOrIpv4,
+    purpose: z.string().trim().max(200).optional().describe('网页展示的任务用途，请勿填写敏感信息'),
+  }),
   renew: z.object(lease),
   release: z.object(lease),
   takeover: z.object({ asset }),
@@ -59,7 +86,8 @@ export const actions = {
     cols: z.number().int().min(20).max(500),
     rows: z.number().int().min(5).max(200),
   }),
-  confirm: z.object({ asset }),
+  confirm: z.object({ asset, leaseToken: token.optional() }),
+  watch: z.object({ asset }),
   close: z.object({ asset }),
   exec: z.object({
     ...execution,
@@ -70,18 +98,18 @@ export const actions = {
   subshell_batch: z.object({
     ...subshell,
     commands: z.array(command).min(1).max(100),
-    stopOnError: z.boolean().optional(),
+    stopOnError: z.boolean().optional().describe('默认遇非零退出码停止'),
   }),
   portal_login: z.object({
-    bastion: asset,
+    bastion: identifier,
     username: z.string().trim().min(1).max(200),
     password: z.string().max(4096).optional(),
     remember: z.boolean().optional(),
   }),
-  portal_code: z.object({ bastion: asset, code: z.string().regex(/^[A-Za-z0-9-]{3,32}$/) }),
-  portal_logout: z.object({ bastion: asset }),
+  portal_code: z.object({ bastion: identifier, code: z.string().regex(/^[A-Za-z0-9-]{3,32}$/) }),
+  portal_logout: z.object({ bastion: identifier }),
   sftp: z.object({
-    asset: z.union([asset, z.ipv4()]),
+    asset: z.union([identifier, z.ipv4()]),
     action: z.enum(['upload', 'download', 'list', 'stat', 'mkdir', 'remove', 'rename']),
     localPath: filePath.optional(),
     remotePath: remoteFilePath,
@@ -89,9 +117,9 @@ export const actions = {
     account: z.string().regex(accountNamePattern).max(100).optional(),
     overwrite: z.boolean().optional(),
   }),
-  operation_wait: z.object({ operationId: token, waitMs, leaseToken: token.optional() }),
+  operation_wait: z.object({ operationId, waitMs, leaseToken: token.optional() }),
   operation_read: z.object({
-    operationId: token,
+    operationId,
     cursor: z.number().int().min(0).optional(),
     maxBytes: z
       .number()
@@ -100,7 +128,7 @@ export const actions = {
       .max(1024 * 1024)
       .optional(),
   }),
-  batch_start: z.object({ assets: z.array(asset).min(1) }),
+  batch_start: z.object({ assets: z.array(identifier).min(1) }),
   batch_action: z.object({ id: token, action: z.enum(['retry', 'skip', 'cancel']) }),
 } as const;
 export type Action = keyof typeof actions;
@@ -111,23 +139,19 @@ export function isStreamAction(action: unknown): action is 'sftp' {
 
 export type SftpArgs = ActionArgs<'sftp'>;
 export const agentActions = {
-  list: '列出配置资产名称、IP、登录状态和占用者。不会读取终端内容。',
+  list: '按资产查看 SSH 数量、上限、运行数和 connections 中每条连接的命令、用途与占用者。',
+  watch: '只读查看指定 SSH 连接的终端快照，无需租约，不会续期或抢占。',
+  subshell_exec: '一次执行整段多行脚本，独立 Bash 自动占用和释放。传已有 leaseToken 时保留租约。',
+  subshell_batch: '需要逐步结果时使用。每步独立 Shell，逐步等待。整段脚本用 subshell_exec。',
   acquire:
-    '按配置的资产名或 IPv4 复用或建立连接并申请独占输入。同一 IP 匹配多个资产时，请传资产名。可填 purpose（最多 200 字符），网页资产列表会显示用途和占用者。等待密码/验证码时返回网页地址；已占用时返回 SESSION_BUSY。后续交互使用返回的 session.asset 和 lease.token。',
-  renew: '续期占用；长时间思考或运行任务时在 5 分钟默认期限内续期。',
-  release:
-    '终端返回提示符后释放占用，保留 SSH 和当前 Shell 环境。运行中的任务须先中断；后续使用者会继承目录和环境。',
-  send: '凭占用令牌发送交互输入；submit=true 追加 Enter。此调用只表示输入已提交。',
-  key: '发送控制键，例如 Ctrl-C 中断、Enter、Tab。Ctrl-C 后确认命令停止；无法确认则标记待人工处理。',
-  read: '凭占用令牌读取终端增量输出。保存 cursor 用于下次读取；读取不会消耗其他调用者的输出。',
-  exec: '默认：先 acquire，再凭 leaseToken 在当前 Bash Shell 中执行前台命令。目录、变量、函数和 Shell 选项持续保留；cwd 会修改当前目录。每次返回独立的操作 ID、输出、退出码和状态，完成后仍保留占用，最后显式 release。使用稳定 requestId 去重。默认等待 30 秒；running 时用 operation_wait 续期并等待。交互程序使用 send/read/key。',
-  subshell_exec:
-    '高级：每条命令在独立 Bash 子 Shell 中执行，继承当前目录和已导出的环境；cwd 及环境修改只影响本条命令。自动申请/释放占用，也可传已有 leaseToken。使用稳定 requestId 去重；running 时保存操作 ID 和 leaseToken，用 operation_wait 等待。',
-  subshell_batch:
-    '高级：在同一个占用下顺序执行 commands，每条使用独立子 shell，默认遇非零退出码停止。一次返回各步骤结果；整批默认等待 30 秒。running 时返回批量操作 ID 和 leaseToken，使用 operation_wait 续期并等待整批完成。稳定 requestId 防止重试重新执行。',
-  sftp: '通过堡垒机门户的 SFTP 直连通道操作目标机文件，不占用终端。action=upload/download 需要 localPath 与 remotePath；list/stat 读取远端；mkdir/remove/rename 修改远端（rename 需 newPath）。默认拒绝覆盖，覆盖需 overwrite=true。路径必须是字面量，不支持通配符 * ? [ ]。同一资产复用常驻会话（空闲 120 秒关闭），失败不会自动重试。首次使用需在网页顶部登录门户并提交短信验证码；返回 PORTAL_LOGIN_REQUIRED 时先提示用户完成门户登录。',
-  operation_wait:
-    '等待某次命令完成，直接返回结果；最长等待 60 秒。运行中请传 leaseToken 续期。不会重新执行命令。',
-  operation_read:
-    '按 operationId 只读取该命令的结果，可用 cursor 分段读取长输出；不会读取整个终端历史。',
+    '用资产名复用默认 SSH，用 资产名~标签 新建或复用独立 SSH。成功后用 session.asset 和 lease.token 调用 exec 或交互工具。未就绪时查看 session.message 和 webUrl。',
+  exec: '在已占用的 Bash 中一次执行多行脚本，保留目录、变量和函数。cwd 改变当前目录。完成后仍需 release。',
+  operation_wait: '等待运行中任务，传 leaseToken 可续期。不会重新执行命令。',
+  operation_read: '按 id 分页读取命令结果。truncated 为真时传回 cursor 继续读取。',
+  renew: '延长租约，长时间暂停前调用。expiresAt 为 Unix 毫秒时间戳。',
+  release: '返回 Shell 提示符后释放租约。SSH、目录和环境保留给下一位使用者。',
+  send: '交互输入整段放在 text，submit=true 追加回车。脚本用 exec，勿逐行 send。',
+  read: '读取终端增量输出。下次传回 cursor，命令结果请用 operation_read。',
+  key: '向终端发送控制键，如 Enter、Tab、Ctrl-C。中断后请确认任务状态。',
+  sftp: '通过门户操作文件，无需租约。使用绝对路径，不支持通配符。传输需 localPath，重命名需 newPath，覆盖需 overwrite=true。',
 } satisfies Partial<Record<Action, string>>;

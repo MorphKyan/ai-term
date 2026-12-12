@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Manager } from '../src/core/manager.js';
-import { shellQuote } from '../src/core/framing.js';
 import type { OperationResult } from '../src/shared.js';
 import { localFixture, eventually } from './helpers.js';
 
@@ -224,7 +223,7 @@ test(
       },
       'next',
     )) as OperationResult;
-    const human = await f.manager.takeover('local-test', 'human');
+    const human = await f.manager.takeover('local-test', 'human', next.lease.token);
     assert.equal((await f.manager.wait(late.id, 3000)).status, 'completed');
     assert.equal(f.manager.renew('local-test', human.lease.token).token, human.lease.token);
     await f.manager.release('local-test', human.lease.token);
@@ -260,7 +259,7 @@ test(
       (s) => s.trimEnd().endsWith('[tester@local ~]$'),
     );
     assert.equal(f.manager.result(result.id).status, 'running');
-    await f.manager.confirm('local-test');
+    await f.manager.confirm('local-test', f.lease.token);
     assert.equal(f.manager.result(result.id).status, 'unknown');
     const { lease } = await f.manager.acquire('local-test', 'next');
     const replay = (await f.manager.execute(
@@ -346,3 +345,31 @@ test(
     assert.equal(f.store.operations().find((o) => o.id === pending.id)!.status, 'unknown');
   },
 );
+
+test('multiline scripts use one physical submission and preserve heredoc contents in both modes', async (t) => {
+  const f = await setup(t);
+  await f.run("builtin bind 'set enable-bracketed-paste off'");
+  const send = t.mock.method(f.terminal, 'send');
+  const literal = "中文\t'quote' \\n ! $HOME \\x41";
+  const command = [
+    "cat <<'END'",
+    literal,
+    'END',
+    ...Array(150).fill(': # keep this comment'),
+    'printf done',
+  ].join('\n');
+  for (const mode of ['session', 'subshell'] as const) {
+    const r = (await f.manager.execute(
+      { asset: 'local-test', command, leaseToken: f.lease.token, waitMs: 5000 },
+      'agent',
+      mode,
+    )) as OperationResult;
+    assert.equal(r.output, literal + '\ndone');
+    assert.equal(r.exitCode, 0);
+    assert.equal(send.mock.callCount(), 1);
+    const [, line, options] = send.mock.calls[0].arguments;
+    assert.doesNotMatch(line, /[\r\n\t]/);
+    assert.equal(options?.submit, true);
+    send.mock.resetCalls();
+  }
+});

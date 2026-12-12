@@ -1,13 +1,12 @@
 {
   "port": 8765,
   "leaseSeconds": 300,
+  "maxSshConnections": 3,
   "bastions": [
     {
       "id": "qizhi",
       "name": "Example Qizhi bastion",
-      "host": "192.0.2.10",
-      "port": 22,
-      "username": "bastion-user"
+      "host": "192.0.2.10"
     }
   ],
   "assets": [

@@ -104,7 +104,7 @@ test(
       'one',
       'subshell',
     )) as OperationResult;
-    const human = await f.manager.takeover('local-test', 'human');
+    const human = await f.manager.takeover('local-test', 'human', token);
     assert.throws(() => f.manager.renew('local-test', token), { code: 'LEASE_INVALID' });
     const done = await f.manager.wait(pending.id, 3000);
     assert.equal(done.status, 'completed');
@@ -322,4 +322,89 @@ test('config editing validates before saving and protects connected assets and b
   await f.manager.close('local-test');
   next.assets[0].ip = '192.0.2.3';
   assert.deepEqual(f.manager.saveConfig(next), next);
+});
+
+test('real tmux siblings have separate leases, output, request IDs and restart bindings', async (t) => {
+  const f = await localFixture();
+  const key = 'local-test~logs';
+  const sibling = await f.terminal.create(
+    f.socket,
+    'logs',
+    "exec env PS1='[tester@local ~]$ ' bash --noprofile --norc -i",
+  );
+  t.after(async () => {
+    await f.terminal.close({ ...sibling, name: key }).catch(() => {});
+    await f.cleanup();
+  });
+  await eventually(
+    () => f.terminal.capture(sibling),
+    (s) => s.includes('[tester@local ~]$'),
+  );
+  await f.manager.importSession(key, f.socket, 'logs');
+  const a = await f.manager.acquire('local-test', 'alpha');
+  const b = await f.manager.acquire(key, 'beta', 'log review');
+  const token = a.lease!.token;
+  const other = b.lease!.token;
+  for (const action of [
+    'send',
+    'key',
+    'renew',
+    'release',
+    'resize',
+    'confirm',
+    'exec',
+    'subshell_exec',
+    'subshell_batch',
+  ]) {
+    await assert.rejects(
+      f.manager.call(action, {
+        asset: key,
+        leaseToken: token,
+        key: 'Enter',
+        text: 'bad',
+        command: 'true',
+        commands: ['true'],
+      }),
+      { code: 'LEASE_INVALID' },
+    );
+  }
+  for (const action of ['takeover', 'close', 'confirm'])
+    await assert.rejects(f.manager.call(action, { asset: key }));
+  const task = async (asset: string, leaseToken: string, word: string) =>
+    f.manager.execute(
+      { asset, leaseToken, requestId: 'same-id', waitMs: 0, command: 'echo ' + word + '; sleep 1' },
+      'runner',
+    ) as Promise<OperationResult>;
+  const [left, right] = await Promise.all([
+    task('local-test', token, 'first_marker'),
+    task(key, other, 'second_marker'),
+  ]);
+  assert.notEqual(left.id, right.id);
+  const [summary] = (await f.manager.call('list', { query: 'review', occupied: true })) as any[];
+  assert.equal(summary.runningCount, 2);
+  assert.equal(summary.connectionCount, 2);
+  assert.equal(summary.occupiedCount, 2);
+  assert.equal(summary.connections[1].asset, key);
+  assert.match(summary.connections[1].command, /second_marker/);
+  assert.ok(!JSON.stringify(summary).includes(other));
+  const expiry = f.manager.sessions.get(key)!.lease!.expiresAt;
+  const watch = (await f.manager.call('watch', { asset: key })) as { output: string };
+  assert.match(watch.output, /second_marker/);
+  assert.doesNotMatch(watch.output, /first_marker/);
+  assert.equal(f.manager.sessions.get(key)!.lease!.expiresAt, expiry);
+  assert.equal((await f.manager.wait(left.id, 3000)).output, 'first_marker\n');
+  assert.equal((await f.manager.wait(right.id, 3000)).output, 'second_marker\n');
+  f.manager.dispose();
+  const restored = new Manager(f.store, f.terminal);
+  t.after(() => restored.dispose());
+  await restored.restore();
+  assert.deepEqual(
+    restored.list().map((s) => s.asset),
+    ['local-test', key],
+  );
+  assert.ok(restored.list().every((s) => s.status === 'ready' && !s.lease));
+  assert.throws(() => restored.renew(key, other), { code: 'LEASE_INVALID' });
+  await restored.close(key);
+  assert.equal(restored.list().length, 1);
+  assert.equal((await restored.ensure('local-test')).status, 'ready');
 });

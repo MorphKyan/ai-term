@@ -114,9 +114,7 @@ header {
 .status-dot.ready {
   background: #299880;
 }
-.status-dot.waiting_code,
-.status-dot.needs_attention,
-.status-dot.needs_username {
+.status-dot.needs_attention {
   background: #db9b35;
 }
 .status-dot.error {
@@ -150,6 +148,31 @@ h2 {
 .section-top > span {
   color: #84949f;
   font-size: 12px;
+}
+.asset-search {
+  display: flex;
+  gap: 7px;
+  margin-top: 16px;
+}
+.asset-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  font-size: 12px;
+}
+.asset-search button,
+.asset-empty button {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+.asset-search button[aria-pressed='true'] {
+  background: #eaf3ef;
+  color: #17665d;
+  border-color: #85b4a9;
+}
+.asset-empty {
+  font-size: 12px;
+  color: #627681;
 }
 .select-tools {
   display: flex;
@@ -310,7 +333,6 @@ h1 {
   background: #e2f1ea;
   color: #256753;
 }
-.badge.waiting_code,
 .badge.needs_attention {
   background: #fff0d3;
   color: #956926;
@@ -376,23 +398,16 @@ h1 {
   margin: 16px 0;
   flex-wrap: wrap;
 }
-.challenge > div {
-  flex: 1;
-}
 .challenge strong,
 .batch-box strong {
   display: block;
   font-size: 12px;
 }
-.challenge span,
 .batch-box span {
   display: block;
   color: #93866c;
   font-size: 11px;
   margin-top: 5px;
-}
-.challenge input {
-  width: 200px;
 }
 .host-key {
   align-items: flex-start;
@@ -457,6 +472,18 @@ h1 {
   color: #8a9aa5;
   font-size: 10px;
 }
+.last-script {
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid #dfe6eb;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #35585a;
+}
+.last-script summary {
+  cursor: pointer;
+}
+.last-script pre,
 .result pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -642,10 +669,6 @@ h1 {
   .section-top > span {
     font-size: 10px;
   }
-  .challenge input {
-    flex: 1;
-    min-width: 150px;
-  }
   .result > div {
     flex-direction: column;
   }
@@ -748,5 +771,151 @@ select:focus-visible {
   }
   .header-actions {
     gap: 8px;
+  }
+}
+.connections {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #dfe6eb;
+  border-radius: 10px;
+  background: #fafcfd;
+}
+.connections h2 span {
+  font-size: 12px;
+  font-weight: 400;
+  color: #586f7c;
+}
+.connection-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 235px;
+  overflow: auto;
+}
+.connection-list button {
+  min-width: 0;
+  text-align: left;
+  font-size: 12px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.connection-list button[aria-pressed='true'] {
+  background: #eaf3ef;
+  border-color: #509787;
+  color: #12574f;
+}
+.connection-list button > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.connection-list span {
+  color: #526671;
+  font-size: 11px;
+}
+.connection-list code {
+  font-size: 11px;
+}
+.terminal-split {
+  display: flex;
+  gap: 10px;
+}
+.terminal-shell {
+  min-width: 0;
+  flex: 1;
+}
+.files {
+  width: clamp(285px, 34%, 520px);
+  border: 1px solid #d8e1e7;
+  background: white;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  min-width: 0;
+  height: calc(clamp(340px, 55dvh, 800px) + 42px);
+  font-size: 13px;
+}
+.files header,
+.files form,
+.file-list > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files header strong {
+  color: #17665d;
+  letter-spacing: 1px;
+}
+.files header button {
+  margin-left: auto;
+}
+.files button,
+.file-toggle {
+  padding: 5px 8px;
+}
+.files form input {
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  padding: 5px;
+}
+.files small,
+.files footer {
+  color: #586e7e;
+  font-size: 12px;
+}
+.file-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.file-list > div {
+  border-bottom: 1px solid #edf1f4;
+}
+.file-list button {
+  border: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 8px 4px;
+}
+.file-list button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.file-list span {
+  margin-right: 5px;
+}
+.files footer,
+.files small {
+  overflow-wrap: anywhere;
+  max-height: 30%;
+  overflow: auto;
+}
+.files footer {
+  margin-top: auto;
+  line-height: 1.6;
+}
+.files footer > div {
+  border-top: 1px solid #dae4e9;
+  padding: 6px 0;
+}
+.files [role='alert'] {
+  color: #aa3421;
+}
+@media (max-width: 960px) {
+  .terminal-split {
+    flex-direction: column;
+  }
+  .files {
+    width: 100%;
+  }
+  .terminal-shell {
+    flex: auto;
   }
 }

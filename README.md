@@ -31,16 +31,37 @@ node dist/cli.js start
 ## 网页使用
 
 1. 在左侧资产栏打开该资产的连接开关，或用顶部「全部资产」一键切换。
-2. 门户已登录时，点击“连接 / 复用”会自动从门户取得一次性 SSH 凭据，不再要求单独的短信验证码；门户未登录时回退到堡垒机密码和短信验证码流程。首次连接须核实 SSH 指纹。
-3. 默认只读监控；点击“接管”撤销旧 Agent 令牌后输入命令，回到 Shell 提示符后“释放”。命令面板也需先接管。
+2. 在顶部登录门户后点击“连接 / 复用”。新建 SSH 连接自动获取一次性凭据。门户未登录或已过期时，请登录后重试。已有 SSH 连接仍可复用。首次连接须核实 SSH 指纹。
+3. 默认只读监控；空闲连接可点击“接管终端”后输入命令。其他人占用时只能旁观或新建 SSH，回到 Shell 提示符后“释放”。在当前 Shell 中执行命令需要先接管；独立子 Shell 可自动申请占用。
 4. 多资产可“串行登录”；失败可重试、跳过或取消，成功连接保留。
 5. 顶部状态栏单独维护门户会话。点击“门户未登录”填写门户用户名与密码（留空时使用已保存的门户密码），提交短信验证码后即可供 SSH 和 MCP 的 `sftp` 使用；状态栏每 60 秒探测一次，显示待验证码、已登录或已过期。
 
+左侧搜索框可按资产名、IP、账号、堡垒机 ID、占用者或用途查找资产。点“占用中”只看已持有租约的会话。筛选后的“全选”和“串行登录”仅作用于当前可见且已启用的资产。
+
+终端下方展开“最近执行”可查看当前资产最近的脚本、执行方式、行数和退出码。多行脚本通过一次 tmux 提交，终端回显中的换行可能显示为转义字符，展开后可查看保留换行的脚本。交互工具 `send` 和 `key` 不生成命令记录。
+
 “导入已有连接”发现默认 `bastion-bridge` socket 的终端；其他 socket 用 CLI `import`。导入前核实目标资产，导入保留 SSH。“确认终端可复用”仅在已回到配置的 Shell 提示符时恢复待确认终端。
+
+## 同一资产的并行 SSH
+
+在「系统配置」设置「每个资产的 SSH 并行上限」（`maxSshConnections`，正整数，默认 3）。每个已配置资产独立计数。建立中的 SSH、已连接的空闲终端和导入的终端都占名额。调低上限不会断开已有连接；超过上限时仍可复用，关闭到低于上限后才能新建。释放租约只归还输入权，关闭连接才释放名额。
+
+网页点击「新建 SSH」使用已登录的门户会话申请一次性凭据。点连接卡片可切换终端、查看持有者、用途、正在执行的命令和该连接的历史。不同连接有独立的 tmux 会话、Shell 环境、输入令牌和输出游标。终端输出对本机使用者可见，请勿在命令、用途或输出里暴露敏感数据。
+
+| MCP 调用                                               | 效果                               |
+| ------------------------------------------------------ | ---------------------------------- |
+| `list({"query":"web01"})`                              | 查看每项资产的连接明细和剩余容量   |
+| `acquire({"asset":"web01","purpose":"检查服务"})`      | 申请默认连接                       |
+| `acquire({"asset":"web01~logs","purpose":"查看日志"})` | 新建或复用名为 logs 的独立连接     |
+| `watch({"asset":"web01~logs"})`                        | 只读获取终端快照，不获取令牌或续租 |
+
+标签允许 1–32 个字母、数字、下划线或连字符。使用 `list` 返回的完整连接键（`connections[].asset`）选择连接。默认连接仍支持用唯一 IPv4 申请。新连接返回 `connecting` 时可先用 `list` 查看进度，再以相同连接键申请。连接已占用时返回 `SESSION_BUSY`，达到上限时返回 `SSH_LIMIT_REACHED`。命令、交互输入、续租和释放须使用这条连接的令牌。重启后台恢复终端，但旧令牌失效。
+
+`list` 中 `connectionCount` 为已登记终端数，`runningCount` 为正在执行托管命令的连接数，`occupiedCount` 为有租约的连接数。可用名额为 `maxSshConnections - usedSlots`，最少为 0。交互程序可能有占用但没有托管命令。顶层状态兼容默认连接，其他连接见 `connections`。
 
 ## Agent：CLI / MCP
 
-默认流程为 `acquire → exec → release`。CLI 和 MCP 的 `acquire` 均接受配置中的资产名或 IPv4。若同一个 IPv4 对应多个资产，请使用资产名。两种输入都按配置中的资产名复用会话。调用 `exec`、`release` 等租约相关操作时，传入 `acquire` 返回的 `session.asset` 和当前 `lease.token`。
+需要保留目录、变量或函数时用 `acquire → exec → release`。CLI 和 MCP 的 `acquire` 均接受配置中的资产名或 IPv4。若同一个 IPv4 对应多个资产，请使用资产名。两种输入都按配置中的资产名复用会话。调用 `exec`、`release` 等租约相关操作时，传入 `acquire` 返回的 `session.asset` 和当前 `lease.token`。
 
 ```bash
 node dist/cli.js acquire 192.0.2.20 # 假设该地址对应配置中的 example-asset
@@ -76,13 +97,44 @@ node dist/cli.js renew example-asset --lease LEASE_TOKEN
 }
 ```
 
-工具：`list`、`acquire`、`exec`、`renew`、`release`、`send`、`read`、`key`、`operation_wait`、`operation_read`、`subshell_exec`、`subshell_batch`、`sftp`。需要验证码时返回状态和网页地址。升级后重启后台及 MCP 客户端刷新接口；后台停止保留 SSH，未完成操作标为未知，旧令牌失效。网络断开或本机重启后需重新登录。
+工具：`list`、`watch`、`acquire`、`exec`、`renew`、`release`、`send`、`read`、`key`、`operation_wait`、`operation_read`、`subshell_exec`、`subshell_batch`、`sftp`。需要登录门户或核实指纹时返回状态和网页地址。升级后重启后台及 MCP 客户端刷新接口；后台停止保留 SSH，未完成操作标为未知，旧令牌失效。网络断开或本机重启后需重新登录。
 
-`list` 返回每个配置资产的名称（`asset`）、IP（`ip`）、登录状态和占用信息；尚未连接的资产也包含 IP。
+`list` 支持组合筛选。例如 `{"query":"app","enabled":true,"occupied":false}` 查找已启用且未被占用的匹配资产。可搜索名称、IP、账号、堡垒机 ID、占用者和用途。结果包含 SSH 状态、门户状态（`portalStatus`）及占用信息，不含租约令牌。工具错误同时提供 `structuredContent.error`，可根据 `code` 和 `details` 处理。
+
+### Agent 如何选择命令工具
+
+| 任务                         | 调用方式                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| 一次执行脚本                 | `subshell_exec` 自动占用并释放，支持资产名或唯一 IPv4                                |
+| 保持当前 Shell 状态          | `acquire` 后用 `exec`，结束时 `release`                                              |
+| 每一步都需要退出码和独立输出 | `subshell_batch` 支持资产名或唯一 IPv4。每步独立执行并等待，不共享上一步的目录和变量 |
+| 交互程序                     | `send` 发送整段输入，配合 `read` 和 `key`                                            |
+
+多行脚本、循环和 heredoc 请放进同一个 `command`，避免逐行调用 MCP。例如一次调用 `subshell_exec`：
+
+```json
+{
+  "asset": "example-asset",
+  "command": "dir=$PWD\nprintf '%s\\n' \"$dir\"\nls -1",
+  "requestId": "inspect-001"
+}
+```
+
+新任务使用新的 `requestId`。返回 `running` 时，将 `id` 作为 `operationId`，连同可用的 `leaseToken` 传给 `operation_wait`。返回 `unknown` 时先核实执行结果，避免重复执行。
+
+### 网页文件面板与自动保存
+
+接管终端后，右侧 SFTP 面板从根目录开始，显示目录数、普通文件数和总项数。窄屏下显示在终端下方。登录门户后，点击目录或输入绝对路径并回车即可切换目录。独立 SSH 连接使用基础资产的 SFTP，文件路径不随终端的 `cd` 改变。
+
+- **上传**将本机文件传到当前目录，遇到同名目标会报错。文件行右侧的 **↓** 通过浏览器下载独立副本，修改下载副本不会回传。
+- **点击文件名**会下载到后台所在电脑的私有临时目录并打开编辑器，适合 16 MiB 以内、不含 NUL 字节的文本文件。Linux 默认通过 `xdg-open` 打开带有 `.txt` 后缀的副本，WSL 默认调用 Windows 记事本。后台需要运行在有桌面访问权限的本机用户环境中。
+- 要用 VS Code，先停止旧后台，再执行 `BASTION_EDITOR=code node dist/cli.js start`。这个变量指定单个可执行文件名或路径，不带参数。自定义编辑器保留原扩展名。WSL 下使用 Windows 的 `.exe` 时会转换路径。
+- 在编辑器中保存原临时文件，内容稳定约一秒后自动覆盖远端，无需确认。请避免多人同时编辑同一文件，后一次保存会覆盖其他修改。面板列出临时路径和同步状态，看到「已同步」再释放。失败时先核对远端并排除故障，再重新保存。
+- 关闭编辑器不会停止监听。点击「停止同步」、释放或失去接管、修改目标配置、停止后台会终止监听。切换资产或收起面板会保留仍在接管的监听。编辑副本保留在系统临时目录，确认不再需要后可手动删除，敏感文件请及时清理。
 
 ### 门户 SSH 与 SFTP
 
-网页的 SSH 终端和 MCP 的 `sftp` 都通过门户会话取得一次性凭据。SSH 使用 `proto=ssh`，登录后不再要求单独的短信验证码；同一资产可以同时建立多条 SSH 连接。门户未登录时，SSH 暂时回退到“堡垒机密码 + 短信验证码”的旧流程。
+SSH 使用门户的 `proto=ssh` 接口取得连接地址、端口和一次性凭据。资产只有一个可用账号时可自动选择，多个账号时请在资产配置中指定服务器用户名。旧版 SSH 密码和验证码入口已移除。
 
 `sftp` 通过门户签发的 SFTP 直连通道操作目标机，不占用终端，也不需要 AccessClient。先在网页顶部登录门户（门户密码需单独输入或使用已保存的门户密码，另需短信验证码）；门户会话保存在本机私有目录，过期后状态栏会提示重新登录，工具返回 `PORTAL_LOGIN_REQUIRED`。后台每 60 秒探测一次门户会话，断开后会更新状态栏并关闭缓存的 SFTP 连接。
 
@@ -90,7 +142,7 @@ node dist/cli.js renew example-asset --lease LEASE_TOKEN
 
 参数：`asset`（配置 IP 或资产名）、`action`（`upload`、`download`、`list`、`stat`、`mkdir`、`remove`、`rename`）、`remotePath`、`localPath`、`newPath`、`account`、`overwrite`。`upload`/`download` 需要两端路径；`list`/`stat` 只读；`mkdir`/`remove`/`rename` 修改远端。默认拒绝覆盖，覆盖需传 `overwrite=true`。账号默认取资产配置的 `username`，门户列出多个账号时用 `account` 指定。
 
-SSH 终端和 SFTP 都通过门户会话取得一次性凭据：终端使用 `proto=ssh` 免去单独的短信验证码，同一资产可以同时建立多条 SSH 连接；SFTP 使用 `proto=sftp` 和本机 OpenSSH 的 `sftp` 子进程连接堡垒机的 SFTP 子系统，直接落在目标机。同一资产复用一条常驻 `sftp` 会话并串行执行操作，空闲 120 秒后关闭；会话断开或空闲关闭后，下一次操作重新取一次凭据并重连。单条命令失败只返回该次操作的错误，不自动重试。
+SSH 终端和 SFTP 都通过门户会话取得一次性凭据：终端使用 `proto=ssh` 免去单独的短信验证码，同一资产可以同时建立多条 SSH 连接；SFTP 使用 `proto=sftp` 和本机 OpenSSH 的 `sftp` 子进程连接堡垒机的 SFTP 子系统，直接落在目标机。同一堡垒机和目标 IP 复用一条常驻 `sftp` 会话并串行执行操作，切换账号先等待旧进程退出。`sftp` 参数使用资产名或唯一 IP，不接受 SSH 连接标签，空闲 120 秒后关闭；会话断开或空闲关闭后，下一次操作重新取一次凭据并重连。单条命令失败只返回该次操作的错误，不自动重试。
 
 SFTP 复用终端已确认的主机指纹：连接前用 `ssh-keyscan` 扫描门户返回的主机，与配置中的指纹比对后写入 `known_hosts`；未确认指纹返回 `SFTP_HOST_KEY_UNVERIFIED`，连接期指纹不符返回 `SFTP_HOST_KEY_MISMATCH`。密码只通过 `SSH_ASKPASS` 环境变量传给 OpenSSH，不出现在命令行和批量脚本里。需要本机安装 `openssh-client`。
 
@@ -108,10 +160,12 @@ SFTP 复用终端已确认的主机指纹：连接前用 `ssh-keyscan` 扫描门
 `npm run dev` 启动后台，另一个终端运行 `npm run web:dev`，访问 `http://127.0.0.1:5173`。
 
 ```bash
-npm run check
-npm test
+npm ci
 npx playwright install chromium
-npm run build && npm run test:web
+npm run test:unit
+npm run verify
 ```
+
+`npm run verify` 依次运行 ESLint、Prettier 格式检查、TypeScript 类型检查、单元及集成测试、构建与浏览器测试。可用 `npm run format` 统一格式。GitHub Actions 在 push 和 pull request 时执行相同检查。
 
 测试使用临时私有状态目录、模拟堡垒机及独立 tmux socket，不连接真实资产。

@@ -1,12 +1,18 @@
 export const identifierPattern = /^[A-Za-z0-9_-]{1,64}$/;
+// '~' cannot occur in an asset name, so the default connection remains backwards compatible.
+export const connectionPattern = /^[A-Za-z0-9_-]{1,64}(?:~[A-Za-z0-9_-]{1,32})?$/;
+export function assetOf(key: string) {
+  return key.split('~', 1)[0];
+}
+
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
 export interface Bastion {
   id: string;
   name: string;
   host: string;
-  port: number;
-  username: string;
+  port?: number;
+  username?: string;
   fingerprint?: string;
   portalUrl?: string;
 }
@@ -22,14 +28,12 @@ export interface Config {
   bastions: Bastion[];
   assets: Asset[];
   leaseSeconds: number;
+  maxSshConnections: number;
   port: number;
 }
 export type SessionStatus =
   | 'connecting'
   | 'needs_host_verification'
-  | 'needs_password'
-  | 'waiting_code'
-  | 'needs_username'
   | 'ready'
   | 'recovering'
   | 'needs_attention'
@@ -54,11 +58,48 @@ export interface SessionView {
   ip: string;
   status: SessionStatus;
   message?: string;
-  accounts: string[];
   connectedUsername?: string;
   lease?: Omit<Lease, 'token'>;
   activeOperation?: string;
+  command?: string;
+  connected?: boolean;
   fingerprint?: string;
+}
+export function matchesAsset(asset: Asset, session: SessionView, query: string) {
+  const term = query.trim().toLowerCase();
+  return (
+    !term ||
+    [
+      asset.name,
+      asset.ip,
+      asset.bastion,
+      asset.username,
+      session.asset,
+      session.command,
+      session.connectedUsername,
+      session.lease?.owner,
+      session.lease?.purpose,
+    ].some((value) => value?.toLowerCase().includes(term))
+  );
+}
+
+export function connectionStats(connections: SessionView[]) {
+  return {
+    connectionCount: connections.filter((c) => c.connected).length,
+    runningCount: connections.filter((c) => c.activeOperation).length,
+    occupiedCount: connections.filter((c) => c.lease).length,
+    usedSlots: connections.filter((c) => c.connected || c.status === 'connecting').length,
+  };
+}
+export function groupSessions(sessions: SessionView[]) {
+  const groups = new Map<string, SessionView[]>();
+  for (const session of sessions) {
+    const name = assetOf(session.asset);
+    const group = groups.get(name) ?? [];
+    group.push(session);
+    groups.set(name, group);
+  }
+  return groups;
 }
 export interface Binding {
   asset: string;

@@ -9,45 +9,7 @@ import { Manager } from '../src/core/manager.js';
 import type { Binding } from '../src/shared.js';
 import type { Terminal, TerminalBridge } from '../src/core/tmux.js';
 import { eventually } from './helpers.js';
-
-test('slow authentication does not treat an unchanged prompt as rejection', async (t) => {
-  const f = await fixture(t);
-  f.gateway.authDelay = 300;
-  await f.manager.ensure('one');
-  await new Promise((r) => setTimeout(r, 230));
-  assert.equal(f.manager.list()[0].status, 'connecting');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('one', '123456');
-  await new Promise((r) => setTimeout(r, 160));
-  assert.equal(f.manager.list()[0].status, 'connecting');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'ready',
-  );
-});
-
-test('account selection ignores an older menu retained in terminal scrollback', async (t) => {
-  const f = await fixture(t, true);
-  const c = f.store.config();
-  c.assets[0].username = 'olduser';
-  f.store.saveConfig(c);
-  await f.manager.ensure('one');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('one', '123456');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'needs_username',
-  );
-  assert.deepEqual(f.manager.list()[0].accounts, ['appuser', 'serviceuser']);
-  assert.ok(!f.gateway.inputs.some((i) => i.text === 'olduser'));
-});
-
+import { PortalFiles } from '../src/core/portal-files.js';
 class FakeBridge extends EventEmitter implements TerminalBridge {
   ready = Promise.resolve();
   close() {}
@@ -57,15 +19,14 @@ class Gateway implements Terminal {
   bridges = new Map<string, FakeBridge>();
   inputs: { name: string; text: string }[] = [];
   ignoreInterrupt = false;
-  authDelay = 0;
-  constructor(readonly usernameMenu = false) {}
+  initialScreen = '[tester@local ~]$';
   update(b: Binding, text: string) {
     this.screens.set(b.name, text);
     this.bridges.get(b.name)?.emit('data', text + '\r\n');
   }
   async create(socket: string, name: string) {
     const b = { asset: name, socket, name, pane: name };
-    this.screens.set(name, '(test@127.0.0.1) Password:');
+    this.screens.set(name, this.initialScreen);
     return b;
   }
   async exists(b: Binding) {
@@ -76,28 +37,7 @@ class Gateway implements Terminal {
   }
   async send(b: Binding, text: string) {
     this.inputs.push({ name: b.name, text });
-    const current = this.screens.get(b.name)!;
-    if (current.endsWith(') Password:')) {
-      if (this.authDelay) {
-        this.update(b, current + '\n');
-        setTimeout(() => this.update(b, '2nd Password:'), this.authDelay);
-      } else this.update(b, '2nd Password:');
-    } else if (current.endsWith('2nd Password:')) {
-      const next =
-        text === '000000' ? 'Invalid verification code\n2nd Password:' : '请选择目标资产：';
-      if (this.authDelay) {
-        this.update(b, current + '\n');
-        setTimeout(() => this.update(b, next), this.authDelay);
-      } else this.update(b, next);
-    } else if (current.endsWith('请选择目标资产：'))
-      this.update(
-        b,
-        this.usernameMenu
-          ? '登录账号列表\n 1: * olduser\n请选择登录账号：olduser\n旧会话结束\n登录账号列表\n 1: * appuser\n 2: * serviceuser\n请选择登录账号：'
-          : '[tester@local ~]$',
-      );
-    else if (current.endsWith('请选择登录账号：')) this.update(b, `[${text}@local ~]$`);
-    else this.update(b, '[tester@local ~]$ ' + text);
+    this.update(b, '[tester@local ~]$ ' + text);
   }
   async key(b: Binding) {
     if (!this.ignoreInterrupt) this.update(b, '[tester@local ~]$');
@@ -118,24 +58,22 @@ class Gateway implements Terminal {
     return bridge;
   }
 }
-async function fixture(t: any, menu = false) {
+async function fixture(t: any, loggedIn = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-login-'));
   const store = new Store(root);
-  const gateway = new Gateway(menu);
+  const gateway = new Gateway();
   const c = store.config();
   c.bastions = [
     {
       id: 'qizhi',
       name: 'Test bastion',
       host: '127.0.0.1',
-      port: 22,
-      username: 'test',
       fingerprint: 'SHA256:testkey',
     },
   ];
   c.assets = [
-    { name: 'one', ip: '127.0.0.1', username: menu ? 'serviceuser' : 'tester', bastion: 'qizhi' },
-    { name: 'two', ip: '127.0.0.2', username: menu ? 'serviceuser' : 'tester', bastion: 'qizhi' },
+    { name: 'one', ip: '127.0.0.1', username: 'tester', bastion: 'qizhi' },
+    { name: 'two', ip: '127.0.0.2', username: 'tester', bastion: 'qizhi' },
   ];
   store.saveConfig(c);
   store.savePassword('qizhi', 'test-only-password');
@@ -147,99 +85,64 @@ async function fixture(t: any, menu = false) {
     manager.dispose();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { manager, store, gateway };
+  function login() {
+    t.mock.method(PortalFiles.prototype, 'sshTarget', async () => ({
+      host: '127.0.0.1',
+      port: 22,
+      username: 'tester',
+      password: crypto.randomUUID(),
+    }));
+  }
+  if (loggedIn) login();
+  return { manager, store, gateway, login };
 }
-test('direct IP login skips username selection; code is not persisted', async (t) => {
-  const f = await fixture(t);
-  await f.manager.ensure('one');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('one', '123456');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'ready',
-  );
-  assert.deepEqual(
-    f.gateway.inputs.map((i) => i.text),
-    ['test-only-password', '123456', '127.0.0.1'],
-  );
-  assert.ok(!JSON.stringify(f.manager.state()).includes('test-only-password'));
-  assert.ok(!JSON.stringify(f.store.bindings()).includes('123456'));
-  assert.equal(fs.statSync(f.store.configDir + '/credentials.json').mode & 0o777, 0o600);
+test('logged-out portal never falls back to a stored SSH password', async (t) => {
+  const f = await fixture(t, false);
+  const session = await f.manager.ensure('one');
+  assert.equal(session.status, 'error');
+  assert.match(session.message!, /门户/);
+  assert.equal(f.gateway.screens.size, 0);
+  assert.deepEqual(f.gateway.inputs, []);
 });
-test('username menu selects configured username; missing name waits for explicit choice', async (t) => {
-  const f = await fixture(t, true);
-  await f.manager.ensure('one');
+test('serial login resumes after portal login and reuses an existing session', async (t) => {
+  const f = await fixture(t, false);
+  const batch = await f.manager.startBatch(['one', 'two']);
   await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
+    () => batch.status,
+    (s) => s === 'paused',
   );
-  await f.manager.submitCode('one', '123456');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'ready',
-  );
-  assert.equal(f.gateway.inputs.at(-1)!.text, 'serviceuser');
-  const config = f.store.config();
-  config.assets[1].username = undefined;
-  f.store.saveConfig(config);
-  await f.manager.ensure('two');
-  await eventually(
-    () => f.manager.list()[1].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('two', '654321');
-  await eventually(
-    () => f.manager.list()[1].status,
-    (s) => s === 'needs_username',
-  );
-  assert.deepEqual(f.manager.list()[1].accounts, ['appuser', 'serviceuser']);
-  await f.manager.selectUsername('two', 'serviceuser');
-  await eventually(
-    () => f.manager.list()[1].status,
-    (s) => s === 'ready',
-  );
-  assert.equal(f.store.config().assets[1].username, 'serviceuser');
-});
-test('serial login requires distinct manual challenges and code retry stays at current asset', async (t) => {
-  const f = await fixture(t);
-  const batch = await f.manager.startBatch(['two', 'one']);
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  assert.equal(f.gateway.screens.has('two'), false);
-  await f.manager.submitCode('one', '000000');
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  assert.equal(batch.index, 0);
-  await f.manager.submitCode('one', '123456');
-  await eventually(
-    () => f.manager.list()[1].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('two', '654321');
+  f.login();
+  await f.manager.batchAction(batch.id, 'retry');
   await eventually(
     () => batch.status,
     (s) => s === 'completed',
   );
   assert.equal(batch.results.length, 2);
+  t.mock.restoreAll();
+  await assert.rejects(f.manager.call('reconnect', { asset: 'one' }), {
+    code: 'PORTAL_LOGIN_REQUIRED',
+  });
+  assert.equal(f.gateway.screens.has('one'), true);
+  assert.equal((await f.manager.ensure('one')).status, 'ready');
+  assert.deepEqual(f.gateway.inputs, []);
 });
+test('unexpected interactive prompt receives no terminal input', async (t) => {
+  const f = await fixture(t);
+  f.gateway.initialScreen = 'Password:';
+  await f.manager.ensure('one');
+  await eventually(
+    () => f.manager.list()[0].status,
+    (s) => s === 'error',
+  );
+  assert.deepEqual(f.gateway.inputs, []);
+});
+
 test(
   'failed interruption blocks reuse instead of letting another owner in',
   { timeout: 8000 },
   async (t) => {
     const f = await fixture(t);
     await f.manager.ensure('one');
-    await eventually(
-      () => f.manager.list()[0].status,
-      (s) => s === 'waiting_code',
-    );
-    await f.manager.submitCode('one', '123456');
     await eventually(
       () => f.manager.list()[0].status,
       (s) => s === 'ready',
@@ -253,50 +156,6 @@ test(
     assert.equal((await f.manager.acquire('one', 'next')).status, 'needs_attention');
   },
 );
-test('temporary password stays in memory and remembered password is editable', async (t) => {
-  const f = await fixture(t);
-  await f.manager.credentials('qizhi', 'temporary-test-password', 'test', false);
-  assert.equal(f.store.password('qizhi'), undefined);
-  await f.manager.credentials('qizhi', 'replacement-test-password', 'test', true);
-  assert.equal(f.store.password('qizhi'), 'replacement-test-password');
-});
-test('unconfigured username pauses a login batch; skip and cancel preserve completed connections', async (t) => {
-  const f = await fixture(t, true);
-  const c = f.store.config();
-  c.assets[0].username = undefined;
-  f.store.saveConfig(c);
-  const b = await f.manager.startBatch(['one', 'two']);
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('one', '123456');
-  await eventually(
-    () => b.status,
-    (s) => s === 'paused',
-  );
-  assert.equal(b.index, 0);
-  await f.manager.batchAction(b.id, 'skip');
-  await eventually(
-    () => f.manager.list()[1].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.submitCode('two', '654321');
-  await eventually(
-    () => b.status,
-    (s) => s === 'completed',
-  );
-  assert.equal(f.manager.list()[1].status, 'ready');
-  const next = await f.manager.startBatch(['one']);
-  await eventually(
-    () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
-  );
-  await f.manager.batchAction(next.id, 'cancel');
-  assert.equal(next.status, 'cancelled');
-  assert.equal(f.manager.list()[1].status, 'ready');
-});
-
 test('disabled asset rejects SSH and SFTP before touching the gateway', async (t) => {
   const f = await fixture(t);
   const config = f.store.config();
@@ -329,15 +188,16 @@ test('disabled asset rejects SSH and SFTP before touching the gateway', async (t
 
 test('serial login skips an asset disabled while waiting for an earlier asset', async (t) => {
   const f = await fixture(t);
+  f.gateway.initialScreen = 'Connecting';
   const batch = await f.manager.startBatch(['one', 'two']);
   await eventually(
     () => f.manager.list()[0].status,
-    (s) => s === 'waiting_code',
+    (s) => s === 'connecting' && f.gateway.bridges.has('one'),
   );
   const config = f.store.config();
   config.assets[1].enabled = false;
   f.manager.saveConfig(config);
-  await f.manager.submitCode('one', '123456');
+  f.gateway.update(f.manager.sessions.get('one')!.binding!, '[tester@local ~]$');
   await eventually(
     () => batch.status,
     (s) => s === 'completed',
@@ -348,4 +208,36 @@ test('serial login skips an asset disabled while waiting for an earlier asset', 
   );
   assert.match(batch.results[1].outcome, /停用.*跳过/);
   assert.equal(f.gateway.screens.has('two'), false);
+});
+
+test('concurrent SSH requests reserve slots before login and reuse them without exceeding the cap', async (t) => {
+  const { manager, store, gateway } = await fixture(t);
+  const keys = ['one', 'one~a', 'one~b', 'one~c'];
+  const results = await Promise.allSettled(keys.map((key) => manager.ensure(key)));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 3);
+  assert.equal((results[3] as PromiseRejectedResult).reason.code, 'SSH_LIMIT_REACHED');
+  assert.equal(gateway.screens.size, 3);
+  assert.equal(store.bindings().length, 3);
+  await manager.ensure('two');
+  assert.equal(gateway.screens.size, 4);
+  await manager.ensure('one~a');
+  assert.equal(gateway.screens.size, 4);
+  await manager.close('one~b');
+  await manager.ensure('one~c');
+  const config = store.config();
+  config.maxSshConnections = 1;
+  manager.saveConfig(config);
+  await manager.ensure('one~c');
+  await assert.rejects(manager.ensure('one~b'), { code: 'SSH_LIMIT_REACHED' });
+  await manager.close('one');
+  config.assets[0].enabled = false;
+  assert.throws(() => manager.saveConfig(config), { code: 'CONFIG_IN_USE' });
+});
+test('a failed portal login does not consume an SSH slot', async (t) => {
+  const { manager, store, login } = await fixture(t, false);
+  manager.saveConfig({ ...store.config(), maxSshConnections: 1 });
+  assert.equal((await manager.ensure('one~failed')).status, 'error');
+  login();
+  await manager.ensure('one');
+  assert.equal(store.bindings().length, 1);
 });

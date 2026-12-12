@@ -19,7 +19,7 @@ export function PortalDialog({
   close: () => void;
   notice: (message: string) => void;
 }) {
-  const [username, setUsername] = useState(portal?.username ?? bastion.username);
+  const [username, setUsername] = useState(portal?.username ?? bastion.username ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [remember, setRemember] = useState(saved);
@@ -66,7 +66,7 @@ export function PortalDialog({
       {portal?.status === 'logged_in' ? (
         <>
           <p className="portal-hint">
-            门户已登录{portal.username ? `：${portal.username}` : ''}。SFTP
+            门户已登录{portal.username ? `：${portal.username}` : ''}。SSH 和 SFTP
             会复用此会话，不需要再次输入验证码。
           </p>
           <div className="modal-actions">

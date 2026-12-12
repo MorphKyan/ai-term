@@ -12,7 +12,20 @@ function requiredPath(value: string | undefined, name: string) {
   return value;
 }
 
+function instanceKey(asset: Asset) {
+  return asset.bastion + ':' + asset.ip;
+}
+
 export class PortalFiles {
+  private readonly closing = new Map<string, Promise<void>>();
+  private retire(key: string, client: SftpClient) {
+    this.clients.delete(key);
+    const stopped = client.shutdown();
+    this.closing.set(key, stopped);
+    void stopped.then(() => {
+      if (this.closing.get(key) === stopped) this.closing.delete(key);
+    });
+  }
   private readonly portals = new Map<string, PortalSession>();
   private readonly clients = new Map<
     string,
@@ -99,8 +112,7 @@ export class PortalFiles {
   private closeClients(bastion?: string) {
     for (const [name, entry] of this.clients) {
       if (bastion && entry.bastion.id !== bastion) continue;
-      entry.client.close();
-      this.clients.delete(name);
+      this.retire(name, entry.client);
     }
   }
 
@@ -113,8 +125,7 @@ export class PortalFiles {
     }
     for (const [name, entry] of this.clients) {
       if (this.sameConnection(config, entry.asset, entry.bastion)) continue;
-      entry.client.close();
-      this.clients.delete(name);
+      this.retire(name, entry.client);
     }
   }
 
@@ -127,7 +138,6 @@ export class PortalFiles {
       current.username === asset.username &&
       current.bastion === bastion.id &&
       gateway?.host === bastion.host &&
-      gateway.port === bastion.port &&
       gateway.fingerprint === bastion.fingerprint &&
       portalBaseUrl(gateway) === portalBaseUrl(bastion)
     );
@@ -154,6 +164,10 @@ export class PortalFiles {
     return { device, account };
   }
 
+  requireLogin(id: string) {
+    return this.withPortal(id, async (portal) => portal.requireLogin());
+  }
+
   async sshTarget(asset: Asset, bastion: Bastion) {
     return this.withPortal(bastion.id, async (portal, _gateway, config) => {
       const current = requireEnabledAsset(findAsset(config.assets, asset.name));
@@ -175,15 +189,16 @@ export class PortalFiles {
       signal?.throwIfAborted();
       const { device, account } = await this.selectDevice(portal, asset, requested);
 
-      const existing = this.clients.get(asset.name);
+      const key = instanceKey(asset);
+      const existing = this.clients.get(key);
       if (
         existing?.client.alive &&
         existing.account === account &&
         this.sameConnection(this.store.config(), existing.asset, existing.bastion)
       )
         return existing;
-      existing?.client.close();
-      this.clients.delete(asset.name);
+      if (existing) this.retire(key, existing.client);
+      await this.closing.get(key);
 
       signal?.throwIfAborted();
       if (!bastion.fingerprint)
@@ -204,7 +219,7 @@ export class PortalFiles {
       saveTrustedKeys(knownHosts, target.host, target.port, scan.keys.trim().split('\n')[index]);
       const client = new SftpClient({ ...target, knownHosts, stateDir: this.store.stateDir });
       const entry = { asset, bastion, account, client };
-      this.clients.set(asset.name, entry);
+      this.clients.set(key, entry);
       return entry;
     } catch (error) {
       if (portal.state().status !== 'logged_in') this.closeClients(bastion.id);
@@ -220,15 +235,15 @@ export class PortalFiles {
         ? requiredPath(args.localPath, 'localPath')
         : undefined;
     const newPath = action === 'rename' ? requiredPath(args.newPath, 'newPath') : undefined;
-    const { name, bastion } = requireEnabledAsset(
-      findAsset(this.store.config().assets, args.asset),
-    );
+    const initial = requireEnabledAsset(findAsset(this.store.config().assets, args.asset));
+    const { name, bastion } = initial;
+    const key = instanceKey(initial);
     const started = Date.now();
-    return this.assetQueue.run(name, async () => {
+    return this.assetQueue.run(key, async () => {
       options.signal?.throwIfAborted();
       const { client, account } = await this.withPortal(bastion, (portal, gateway, config) => {
         const asset = requireEnabledAsset(findAsset(config.assets, args.asset));
-        if (asset.name !== name || asset.bastion !== bastion)
+        if (asset.name !== name || instanceKey(asset) !== key)
           throw new ToolError('CONFIG_CHANGED', '资产配置已更改，请重新发起 SFTP 操作。');
         return this.connect(portal, gateway, asset, args.account, options.signal);
       });

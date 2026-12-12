@@ -1,9 +1,6 @@
 export const labels: Record<string, string> = {
   connecting: '连接中',
   needs_host_verification: '核实主机',
-  needs_password: '需要密码',
-  waiting_code: '等待验证码',
-  needs_username: '选择账号',
   ready: '已连接',
   recovering: '中断确认中',
   needs_attention: '待人工处理',

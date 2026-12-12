@@ -1,10 +1,7 @@
 import { test, expect } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
 import { localShell } from '../helpers';
-import { startServer } from '../../src/server';
 
-test('web terminal, result isolation and password editing work without login', async ({
+test('existing terminal works without portal login and has no SSH password form', async ({
   page,
   request,
 }) => {
@@ -18,17 +15,9 @@ test('web terminal, result isolation and password editing work without login', a
   await expect(page.locator('.result pre')).toHaveText('browser-result');
   await expect(page.locator('.result strong')).toContainText('退出码 0');
   await page.getByRole('button', { name: '释放', exact: true }).click();
-  await page.getByRole('button', { name: /^用户名与密码/ }).click();
-  await page.getByLabel('堡垒机密码').fill('browser-test-only-password');
-  await page.getByRole('checkbox', { name: /记住用户名密码/ }).check();
-  await page.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.getByRole('button', { name: /用户名与密码.*已记住/ })).toBeVisible();
-  await page.getByRole('button', { name: /^用户名与密码/ }).click();
-  await expect(page.getByLabel('堡垒机密码')).toHaveValue('');
-  await page.getByLabel('堡垒机密码').fill('edited-browser-test-password');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('button', { name: /用户名与密码/ })).toHaveCount(0);
   const state = await (await request.get('/api/state')).json();
-  expect(JSON.stringify(state)).not.toContain('edited-browser-test-password');
+  expect(state).not.toHaveProperty('credentials');
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   await expect(page.locator('.terminal-title')).toContainText('你已获得输入权');
   await page.locator('.terminal .xterm-screen').click();
@@ -81,7 +70,7 @@ test('default commands retain the current Shell and advanced commands isolate en
   await expect(page.locator('.result pre')).toHaveText('auto-lease');
   await expect(page.locator('.terminal-title')).toContainText('只读监控');
 });
-test('takeover revokes an agent token and cross-origin calls are rejected', async ({
+test('spectators cannot steal a lease and cross-origin calls are rejected', async ({
   page,
   request,
 }) => {
@@ -97,7 +86,17 @@ test('takeover revokes an agent token and cross-origin calls are rejected', asyn
   await page.goto('/');
   const assetBody = page.locator('.asset-body');
   await expect(assetBody.locator('span + .asset-lease')).toHaveText('查看服务日志 · test-agent');
-  await page.getByRole('button', { name: '接管并撤销占用' }).click();
+  await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '关闭连接' })).toBeDisabled();
+  const steal = await request.post('/api/rpc', {
+    data: { action: 'takeover', args: { asset: 'demo' } },
+  });
+  expect((await steal.json()).ok).toBe(false);
+  const release = await request.post('/api/rpc', {
+    data: { action: 'release', args: { asset: 'demo', leaseToken: acquired.result.lease.token } },
+  });
+  expect((await release.json()).ok).toBe(true);
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
   await expect(assetBody.locator('.asset-lease')).toHaveText('网页用户');
   await expect(page.locator('.terminal-title')).toContainText('你已获得输入权');
   const old = await request.post('/api/rpc', {
@@ -187,7 +186,6 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
     await bastion.getByLabel('标识', { exact: true }).fill('second');
     await bastion.getByLabel('显示名称').fill('Second bastion');
     await bastion.getByLabel('主机地址').fill('192.0.2.10');
-    await bastion.getByLabel('登录用户名').fill('tester');
     await expect(modal.getByRole('group', { name: '服务器', exact: true })).toHaveCount(0);
     await expect(modal.getByLabel('占用时长（秒）')).toBeVisible();
     await save.click();
@@ -338,6 +336,9 @@ test('asset switches control access from the sidebar and the header', async ({ p
   await expect(assetSwitch).toHaveAttribute('aria-checked', 'true');
   await expect(selection).toBeEnabled();
   await expect(connect).toBeEnabled();
+  await connect.click();
+  await expect(modal.getByRole('heading', { name: '门户登录' })).toBeVisible();
+  await modal.getByRole('button', { name: '关闭', exact: true }).click();
   await assetSwitch.click();
   await expect(assetSwitch).toHaveAttribute('aria-checked', 'false');
   await expect(allSwitch).toHaveAttribute('aria-checked', 'false');
@@ -348,4 +349,123 @@ test('asset switches control access from the sidebar and the header', async ({ p
     disabled.config.assets.find((asset: { name: string }) => asset.name === 'disabled-demo')
       .enabled,
   ).toBe(false);
+});
+
+test('asset filters and script monitor follow the selected terminal', async ({ page, request }) => {
+  await page.goto('/');
+  const search = page.getByRole('searchbox', { name: '搜索资产' });
+  await search.fill('DEMO');
+  const card = page.locator('.asset').filter({ hasText: 'demo' }).first();
+  await expect(card).toBeVisible();
+  await search.fill('127.0.0.1');
+  await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
+  await search.fill('no-such-asset');
+  await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
+  await page.getByRole('button', { name: '占用中', exact: true }).click();
+  await expect(page.locator('.asset')).toHaveCount(0);
+  const command = "name='demo'\nprintf '%s' \"$name\"";
+  const result = await request.post('/api/rpc', {
+    data: { action: 'subshell_exec', args: { asset: 'demo', command } },
+  });
+  expect((await result.json()).result.output).toBe('demo');
+  const preview = page.locator('.last-script');
+  await expect(preview.locator('summary')).toContainText('独立子 Shell · 2 行 · 已完成 · 退出码 0');
+  await preview.locator('summary').click();
+  await expect(preview.locator('pre')).toHaveText(command);
+});
+
+test('system limit and switching between two real terminals preserve read-only access', async ({
+  page,
+  request,
+}) => {
+  const extra = await localShell('logs');
+  const key = 'demo~logs';
+  const rpc = async (action: string, args: object) =>
+    (await request.post('/api/rpc', { data: { action, args, owner: 'monitor-test' } })).json();
+  const config = (await (await request.get('/api/state')).json()).config;
+  let leaseToken;
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: '系统配置', exact: true }).click();
+    const limit = page.getByLabel('每个资产的 SSH 并行上限');
+    await expect(limit).toHaveValue('3');
+    await limit.fill('2');
+    await page.getByRole('button', { name: '保存配置' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(
+      (await rpc('import', { asset: key, socket: extra.socket, name: 'fixture' })).ok,
+    ).toBeTruthy();
+    const claim = await rpc('acquire', { asset: key, purpose: '检查日志' });
+    leaseToken = claim.result.lease.token;
+    const job = await rpc('exec', {
+      asset: key,
+      leaseToken,
+      command: 'echo logs_visible; sleep 2',
+      waitMs: 0,
+    });
+    expect(job.result.status).toBe('running');
+    const panel = page.locator('.connections');
+    await expect(panel).toContainText('2/2');
+    await expect(panel).toContainText('1 执行中');
+    await expect(panel).toContainText('检查日志');
+    await expect(panel.getByRole('button', { name: /新建 SSH/ })).toBeDisabled();
+    await panel.locator('[title="demo~logs"]').click();
+    await expect(page.locator('h1')).toHaveText(key);
+    await expect(page.getByTestId('terminal')).toContainText('logs_visible');
+    await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
+    await panel.locator('[title="demo"]').click();
+    await expect(page.getByRole('button', { name: '接管终端', exact: true })).toBeEnabled();
+    await expect(page.getByTestId('terminal')).not.toContainText('logs_visible');
+    await rpc('operation_wait', { operationId: job.result.id, leaseToken, waitMs: 4000 });
+    expect((await rpc('release', { asset: key, leaseToken })).ok).toBe(true);
+    leaseToken = undefined;
+    await panel.locator('[title="demo~logs"]').click();
+    await page.getByRole('button', { name: '关闭连接' }).click();
+    await expect(panel).toContainText('1/2');
+    await expect(page.locator('h1')).toHaveText('demo');
+  } finally {
+    if (leaseToken) await rpc('release', { asset: key, leaseToken });
+    await rpc('close', { asset: key });
+    await rpc('config_save', { config });
+    await extra.cleanup();
+  }
+});
+
+test('takeover shows remote directories and file counts beside the terminal', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/files', (route) => {
+    const { action, remotePath } = JSON.parse(
+      decodeURIComponent(route.request().headers()['x-file-request']),
+    );
+    const folder = { type: 'directory', name: 'logs', path: '/logs' };
+    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 10 };
+    return route.fulfill({ json: action === 'list' ? [remotePath === '/' ? folder : file] : [] });
+  });
+  await page.goto('/');
+  const panel = page.getByLabel('SFTP 文件');
+  await expect(panel).toBeHidden();
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  try {
+    await expect(panel).toContainText('1 个目录');
+    await panel.getByText('logs').click();
+    await expect(panel).toContainText('1 个文件');
+    await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    await panel.getByTitle('上级目录').click();
+    await expect(panel).toContainText('1 个目录');
+  } finally {
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+  }
+  await expect(panel).toBeHidden();
 });

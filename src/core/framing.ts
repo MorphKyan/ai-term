@@ -40,14 +40,30 @@ export class OutputCleaner {
     return output;
   }
 }
+// Bash reconstructs control bytes inside the quoted argument. Readline sees
+// one physical line even if the remote shell disables bracketed paste.
+function bashArgument(text: string) {
+  if (!/[\x00-\x1f\x7f]/.test(text)) return shellQuote(text);
+  return (
+    "$'" +
+    text.replace(/[\\'\x00-\x1f\x7f]/g, (char) => {
+      if (char === '\n') return '\\n';
+      if (char === '\t') return '\\t';
+      if (char === '\r') return '\\r';
+      if (char === "'" || char === '\\') return '\\' + char;
+      return '\\x' + char.charCodeAt(0).toString(16).padStart(2, '0');
+    }) +
+    "'"
+  );
+}
 export function makeCommand(command: string, cwd?: string, mode: ExecutionMode = 'session') {
   const nonce = randomBytes(16).toString('hex');
   const begin = `__BASTION_BRIDGE_BEGIN_${nonce}__`;
   const end = `__BASTION_BRIDGE_END_${nonce}__`;
   const execution =
     mode === 'session'
-      ? `${cwd ? `builtin cd -- ${shellQuote(cwd)} && ` : ''}builtin eval -- ${shellQuote(command)}`
-      : `command bash -c ${shellQuote(cwd ? `cd -- ${shellQuote(cwd)} || exit $?\n${command}` : command)}`;
+      ? `${cwd ? `builtin cd -- ${bashArgument(cwd)} && ` : ''}builtin eval -- ${bashArgument(command)}`
+      : `command bash -c ${bashArgument(cwd ? `cd -- ${shellQuote(cwd)} || exit $?\n${command}` : command)}`;
   // Split the sentinel in the source so terminal echo cannot match the real sentinel.
   const line = `builtin printf '\\n%s%s\\n' '__BASTION_BRIDGE_BEGIN_' '${nonce}__'; ${execution}; builtin printf '\\n%s%s:%s\\n' '__BASTION_BRIDGE_END_' '${nonce}__' "$?"`;
   return { begin, end, line };

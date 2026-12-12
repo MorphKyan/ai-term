@@ -11,14 +11,16 @@ export function findAsset(assets: Asset[], nameOrIp: string): Asset {
   if (named) return named;
   const matches = assets.filter((asset) => asset.ip === nameOrIp);
   if (matches.length > 1)
-    throw new ToolError('AMBIGUOUS_ASSET', '同一 IP 有多条资产记录，请指定资产名。');
+    throw new ToolError('AMBIGUOUS_ASSET', '同一 IP 有多条资产记录，请指定资产名。', {
+      assets: matches.map((a) => a.name),
+    });
   if (!matches.length) throw new ToolError('UNKNOWN_ASSET', '未找到配置的资产。');
   return matches[0];
 }
 
 export function requireEnabledAsset(asset: Asset): Asset {
   if (asset.enabled === false)
-    throw new ToolError('ASSET_DISABLED', '资产已停用，请先在资产配置中启用连接。');
+    throw new ToolError('ASSET_DISABLED', '资产已停用，请在网页左侧打开该资产的连接开关。');
   return asset;
 }
 
@@ -39,8 +41,7 @@ export const configSchema = z
         id: name,
         name: z.string().min(1),
         host: z.string().regex(/^[A-Za-z0-9_.-]+$/),
-        port: z.number().int().min(1).max(65535),
-        username,
+        username: username.optional(),
         fingerprint: z
           .string()
           .regex(/^SHA256:[A-Za-z0-9+/]+$/)
@@ -53,6 +54,7 @@ export const configSchema = z
       }),
     ),
     assets: z.array(assetSchema),
+    maxSshConnections: z.number().int().positive().default(3),
     leaseSeconds: z.number().int().min(10).max(86400),
     port: z.number().int().min(1024).max(65535),
   })
@@ -87,7 +89,13 @@ export const configSchema = z
         message: 'Duplicate asset connection identities are not allowed.',
       });
   });
-const defaultConfig: Config = { port: 8765, leaseSeconds: 300, bastions: [], assets: [] };
+const defaultConfig: Config = {
+  port: 8765,
+  maxSshConnections: 3,
+  leaseSeconds: 300,
+  bastions: [],
+  assets: [],
+};
 export class Store {
   readonly configDir: string;
   readonly stateDir: string;

@@ -13,7 +13,8 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
   bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID]
   bastion-bridge list
-  bastion-bridge acquire ASSET_NAME_OR_IPV4
+  bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL
+  bastion-bridge watch ASSET[~LABEL]
   bastion-bridge connect | reconnect | takeover | release | renew | close | confirm ASSET [--lease TOKEN]
   bastion-bridge send ASSET 'TEXT' --lease TOKEN [--submit]
   bastion-bridge key ASSET Ctrl-C --lease TOKEN
@@ -21,8 +22,6 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
   bastion-bridge result OPERATION [--cursor N]
   bastion-bridge import ASSET --socket TMUX_SOCKET --name TMUX_SESSION
-  bastion-bridge credentials --bastion ID --username NAME --password-file PRIVATE_FILE
-  bastion-bridge code ASSET --code-file PRIVATE_FILE
   bastion-bridge config [--config-file FILE]
   bastion-bridge call ACTION [--args-file FILE]
 
@@ -42,10 +41,6 @@ async function main() {
       cursor: { type: 'string' },
       socket: { type: 'string' },
       name: { type: 'string' },
-      username: { type: 'string' },
-      bastion: { type: 'string' },
-      'password-file': { type: 'string' },
-      'code-file': { type: 'string' },
       'config-file': { type: 'string' },
       'args-file': { type: 'string' },
       'commands-file': { type: 'string' },
@@ -93,6 +88,7 @@ async function main() {
   } else if (
     [
       'acquire',
+      'watch',
       'connect',
       'reconnect',
       'takeover',
@@ -124,18 +120,6 @@ async function main() {
   } else if (command === 'import') {
     action = 'import';
     args = { asset, socket: v.socket, name: v.name };
-  } else if (command === 'credentials') {
-    action = 'credentials_save';
-    args = {
-      bastion: v.bastion,
-      username: v.username,
-      password: v['password-file']
-        ? fs.readFileSync(v['password-file'], 'utf8').replace(/[\r\n]+$/, '')
-        : undefined,
-    };
-  } else if (command === 'code') {
-    action = 'code';
-    args = { asset, code: fs.readFileSync(v['code-file']!, 'utf8').trim() };
   } else if (command === 'config') {
     action = v['config-file'] ? 'config_save' : 'state';
     args = v['config-file']

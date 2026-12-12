@@ -1,8 +1,9 @@
+import { FilePanel } from './file-panel';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
-import { ToolError } from '../src/shared';
+import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from '../src/shared';
 import { call } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
@@ -14,7 +15,6 @@ type State = {
   config: Config;
   sessions: SessionView[];
   batches: Batch[];
-  credentials: Record<string, boolean>;
   operations: Operation[];
   portal: Record<string, PortalState>;
   portalCredentials: Record<string, boolean>;
@@ -28,20 +28,18 @@ const portalLabels: Record<PortalState['status'], string> = {
 function App() {
   const [state, setState] = useState<State>();
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
+  const [query, setQuery] = useState('');
+  const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [online, setOnline] = useState(true);
   const [terminalOnline, setTerminalOnline] = useState(false);
-  const [modal, setModal] = useState<'credentials' | 'config' | 'import' | 'portal' | undefined>();
+  const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
   const [closeRequest, setCloseRequest] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [remember, setRemember] = useState(true);
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
@@ -57,7 +55,7 @@ function App() {
     return () => events.close();
   }, []);
   useEffect(() => {
-    if (state && !state.config.assets.some((a) => a.name === asset))
+    if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
       setAsset(state.config.assets[0]?.name ?? '');
     if (state)
       setSelected((names) =>
@@ -108,14 +106,11 @@ function App() {
     };
   }, [tokens, leaseSeconds]);
   const current = state?.sessions.find((s) => s.asset === asset);
-  const configAsset = state?.config.assets.find((a) => a.name === asset);
+  const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
-  const enabledNames =
-    state?.config.assets.filter((a) => a.enabled !== false).map((a) => a.name) ?? [];
   const allEnabled =
     Boolean(state?.config.assets.length) &&
     (state?.config.assets.every((a) => a.enabled !== false) ?? false);
-  const bastion = state?.config.bastions.find((b) => b.id === configAsset?.bastion);
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
   );
@@ -156,7 +151,7 @@ function App() {
   }
   function endInput(action: 'release' | 'confirm') {
     return perform(async () => {
-      await call(action, action === 'release' ? { asset, leaseToken: token } : { asset });
+      await call(action, { asset, leaseToken: token });
       setTokens((tokens) => {
         if (tokens[asset] !== token) return tokens;
         const next = { ...tokens };
@@ -165,13 +160,46 @@ function App() {
       });
     });
   }
-  function credentialsOpen() {
-    setUsername(bastion?.username ?? '');
-    setPassword('');
-    setRemember(Boolean(bastion && state?.credentials[bastion.id]));
-    setModal('credentials');
-  }
   if (!state) return <main className="loading">正在连接本机会话后台…</main>;
+  const groups = groupSessions(state.sessions);
+  const connections = groups.get(assetOf(asset)) ?? [];
+  const { usedSlots, runningCount } = connectionStats(connections);
+  const limit = state.config.maxSshConnections;
+  const occupiedByOther = Boolean(current?.lease && !token);
+  function addConnection() {
+    if (!configAsset) return;
+    if (portal?.status !== 'logged_in') {
+      setModal('portal');
+      return;
+    }
+    const key =
+      connections.length === 1 && connections[0].status === 'disconnected'
+        ? configAsset.name
+        : configAsset.name + '~' + crypto.randomUUID().slice(0, 8);
+    void perform(async () => {
+      await call('connect', { asset: key });
+      setAsset(key);
+    });
+  }
+  const visibleAssets = state.config.assets.flatMap((a, index) => {
+    const rows = groups.get(a.name)!;
+    const stats = connectionStats(rows);
+    const matching = rows.filter(
+      (row) => (!occupiedOnly || row.lease) && matchesAsset(a, row, query),
+    );
+    const s =
+      matching.find((row) => row.activeOperation) ??
+      matching.find((row) => row.lease) ??
+      matching.find((row) => row.connected) ??
+      matching[0];
+    return s ? [{ a, index, s, stats }] : [];
+  });
+  const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
+  const visibleSelection = enabledNames.filter((name) => selected.includes(name));
+  const filtering = Boolean(query.trim() || occupiedOnly);
+  const recent = state.operations.filter((o) => o.asset === asset);
+  const last = recent[0];
+  const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
   return (
     <div className="app">
       <header>
@@ -223,31 +251,68 @@ function App() {
         <aside>
           <div className="section-top">
             <h2>
-              资产会话 <span className="asset-count">{state.config.assets.length}</span>
+              资产会话{' '}
+              <span className="asset-count">
+                {filtering && visibleAssets.length + '/'}
+                {state.config.assets.length}
+              </span>
             </h2>
             <button onClick={() => openConfig(undefined, true)}>添加资产</button>
           </div>
+          <div className="asset-search">
+            <input
+              type="search"
+              value={query}
+              aria-label="搜索资产"
+              placeholder="名称、IP、账号或用途"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
+              占用中
+            </button>
+          </div>
           <div className="select-tools">
             <button
-              onClick={() =>
-                setSelected(selected.length === enabledNames.length ? [] : enabledNames)
-              }
+              disabled={!enabledNames.length}
+              onClick={() => {
+                const hidden = selected.filter((name) => !enabledNames.includes(name));
+                setSelected(
+                  visibleSelection.length === enabledNames.length
+                    ? hidden
+                    : [...hidden, ...enabledNames],
+                );
+              }}
             >
-              全选 / 清空
+              {visibleSelection.length && visibleSelection.length === enabledNames.length
+                ? '清空'
+                : '全选'}
+              {filtering ? '匹配项' : ''}
             </button>
             <button
               className="primary"
-              disabled={busy || !selected.length || Boolean(activeBatch)}
-              onClick={() => perform(() => call('batch_start', { assets: selected }))}
+              disabled={busy || !visibleSelection.length || Boolean(activeBatch)}
+              onClick={() => perform(() => call('batch_start', { assets: visibleSelection }))}
             >
-              串行登录 ({selected.length})
+              串行登录 ({visibleSelection.length})
             </button>
           </div>
+          {filtering && !visibleAssets.length && (
+            <p className="asset-empty">
+              没有匹配的资产。
+              <button
+                onClick={() => {
+                  setQuery('');
+                  setOccupiedOnly(false);
+                }}
+              >
+                清除筛选
+              </button>
+            </p>
+          )}
           <div className="assets">
-            {state.config.assets.map((a, index) => {
-              const s = state.sessions.find((s) => s.asset === a.name)!;
+            {visibleAssets.map(({ a, index, s, stats }) => {
               return (
-                <div className={`asset ${asset === a.name ? 'active' : ''}`} key={a.name}>
+                <div className={`asset ${assetOf(asset) === a.name ? 'active' : ''}`} key={a.name}>
                   <input
                     type="checkbox"
                     aria-label={`选择 ${a.name}`}
@@ -264,13 +329,12 @@ function App() {
                   <button
                     className="asset-body"
                     onClick={() => {
-                      setAsset(a.name);
-                      setCode('');
+                      setAsset(s.asset);
                     }}
                   >
                     <strong>{a.name}</strong>
                     <span>
-                      {a.ip} · {a.username ?? '自动 / 待选择'}
+                      {a.ip} · {a.username ?? '门户自动选择'}
                     </span>
                     {s.lease && (
                       <small className="asset-lease">
@@ -281,6 +345,13 @@ function App() {
                     <small>
                       <i className={`status-dot ${s.status}`} />
                       {a.enabled === false ? '已停用' : labels[s.status]}
+                      {' · SSH ' +
+                        stats.connectionCount +
+                        '/' +
+                        limit +
+                        ' · ' +
+                        stats.runningCount +
+                        ' 执行中'}
                     </small>
                   </button>
                   <button
@@ -319,6 +390,46 @@ function App() {
               {labels[current?.status ?? 'disconnected']}
             </span>
           </div>
+          {configAsset && (
+            <section className="connections" aria-label="SSH 连接">
+              <div className="section-top">
+                <h2>
+                  SSH 连接 · {usedSlots}/{limit} <span> · {runningCount} 执行中</span>
+                </h2>
+                <button
+                  onClick={addConnection}
+                  disabled={busy || !assetEnabled || usedSlots >= limit}
+                  title={
+                    usedSlots >= limit
+                      ? '已达上限，请关闭空闲连接或修改系统配置'
+                      : '使用门户会话建立独立 SSH'
+                  }
+                >
+                  ＋ 新建 SSH
+                </button>
+              </div>
+              <div className="connection-list">
+                {connections.map((row) => (
+                  <button
+                    key={row.asset}
+                    aria-pressed={asset === row.asset}
+                    onClick={() => setAsset(row.asset)}
+                    title={row.asset}
+                  >
+                    <strong>
+                      {row.asset === configAsset.name ? '默认连接' : row.asset.split('~')[1]} ·{' '}
+                      {labels[row.status]}
+                    </strong>
+                    <span>
+                      {[row.lease?.owner, row.lease?.purpose].filter(Boolean).join(' · ') ||
+                        (row.connected ? '空闲' : '未占用')}
+                    </span>
+                    {row.command && <code title={row.command}>{row.command}</code>}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {activeBatch && (
             <div className="batch-box">
               <div>
@@ -360,48 +471,6 @@ function App() {
             </div>
           )}
           {current?.message && <p className="session-message">{current.message}</p>}
-          {current?.status === 'waiting_code' && (
-            <form
-              className="challenge"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const value = code;
-                setCode('');
-                void sessionAction('code', { code: value });
-              }}
-            >
-              <div>
-                <strong>本次登录需要验证码</strong>
-                <span>每次新登录分别验证，验证码不会保存。</span>
-              </div>
-              <input
-                aria-label="验证码"
-                type="password"
-                autoComplete="off"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="输入本次验证码"
-                required
-              />
-              <button className="primary" disabled={busy}>
-                提交验证码
-              </button>
-            </form>
-          )}
-          {current?.status === 'needs_username' && (
-            <div className="challenge">
-              <strong>选择此资产的默认账号</strong>
-              {current.accounts.map((u) => (
-                <button
-                  key={u}
-                  disabled={busy}
-                  onClick={() => sessionAction('username', { username: u })}
-                >
-                  {u}
-                </button>
-              ))}
-            </div>
-          )}
           {current?.status === 'needs_host_verification' && (
             <div className="challenge host-key">
               <strong>核实 SSH 主机指纹</strong>
@@ -419,19 +488,28 @@ function App() {
               <button
                 className="primary"
                 disabled={busy || !assetEnabled}
-                onClick={() => sessionAction('connect')}
+                onClick={() =>
+                  portal?.status !== 'logged_in' &&
+                  (!current || current.status === 'disconnected' || current.status === 'error')
+                    ? setModal('portal')
+                    : sessionAction('connect')
+                }
               >
-                {current?.status === 'target_closed' ? '重新选择资产' : '连接 / 复用'}
+                {current?.status === 'target_closed' ? '复用连接' : '连接 / 复用'}
               </button>
               <button
-                disabled={busy || !assetEnabled || current?.status === 'disconnected'}
-                onClick={() => sessionAction('reconnect')}
-                title="结束当前连接并重新登录，需要新的验证码"
+                disabled={
+                  busy ||
+                  !assetEnabled ||
+                  Boolean(current?.lease) ||
+                  current?.status === 'disconnected'
+                }
+                onClick={() =>
+                  portal?.status === 'logged_in' ? sessionAction('reconnect') : setModal('portal')
+                }
+                title="结束当前连接并通过门户重新登录"
               >
                 重连
-              </button>
-              <button disabled={!bastion} onClick={credentialsOpen}>
-                用户名与密码{bastion && state.credentials[bastion.id] ? ' · 已记住' : ''}
               </button>
               <button
                 disabled={busy || !assetEnabled}
@@ -450,6 +528,7 @@ function App() {
               <button
                 disabled={
                   busy ||
+                  Boolean(current?.lease) ||
                   !['ready', 'needs_attention', 'recovering'].includes(current?.status ?? '')
                 }
                 onClick={() =>
@@ -459,7 +538,7 @@ function App() {
                   })
                 }
               >
-                {token ? '重新接管' : current?.lease ? '接管并撤销占用' : '接管终端'}
+                {token ? '已接管' : current?.lease ? '只读旁观' : '接管终端'}
               </button>
               <button disabled={busy || !token} onClick={() => endInput('release')}>
                 释放
@@ -472,26 +551,37 @@ function App() {
               </button>
             </div>
           </div>
-          <div className="terminal-shell">
-            <div className="terminal-title">
-              <span>● ● ●</span>
-              <span>
-                {asset && !terminalOnline
-                  ? '终端重连中…'
-                  : token
-                    ? '你已获得输入权'
-                    : current?.lease
-                      ? `只读监控 · ${current.lease.owner} 占用中`
-                      : '只读监控 · 接管后可输入'}
-              </span>
+          <div className="terminal-split">
+            <div className="terminal-shell">
+              <div className="terminal-title">
+                <span>● ● ●</span>
+                <span>
+                  {asset && !terminalOnline
+                    ? '终端重连中…'
+                    : token
+                      ? '你已获得输入权'
+                      : current?.lease
+                        ? `只读监控 · ${current.lease.owner} 占用中`
+                        : '只读监控 · 接管后可输入'}
+                </span>
+              </div>
+              {asset && (
+                <WebTerminal
+                  key={asset}
+                  asset={asset}
+                  token={token}
+                  report={setNotice}
+                  onConnection={setTerminalOnline}
+                />
+              )}
             </div>
-            {asset && (
-              <WebTerminal
-                key={asset}
+            {token && (
+              <FilePanel
+                key={token}
                 asset={asset}
                 token={token}
-                report={setNotice}
-                onConnection={setTerminalOnline}
+                online={portal?.status === 'logged_in'}
+                login={() => setModal('portal')}
               />
             )}
           </div>
@@ -504,26 +594,52 @@ function App() {
             </span>
             <div>
               <button
-                disabled={busy || !['needs_attention', 'ready'].includes(current?.status ?? '')}
+                disabled={
+                  busy ||
+                  occupiedByOther ||
+                  !['needs_attention', 'ready'].includes(current?.status ?? '')
+                }
                 onClick={() => endInput('confirm')}
               >
                 确认终端可复用
               </button>
               <button
                 className="danger"
-                disabled={busy || current?.status === 'disconnected'}
-                onClick={() => sessionAction('close')}
+                disabled={busy || Boolean(current?.lease) || current?.status === 'disconnected'}
+                onClick={() =>
+                  perform(async () => {
+                    await call('close', { asset });
+                    setAsset(assetOf(asset));
+                  })
+                }
               >
                 关闭连接
               </button>
             </div>
           </div>
+          {latest && (
+            <details className="last-script" key={latest.id}>
+              <summary>
+                {latest.status === 'running' ? '执行中' : '最近执行'} ·{' '}
+                {latest.kind === 'batch'
+                  ? '逐步批处理'
+                  : latest.executionMode === 'subshell'
+                    ? '独立子 Shell'
+                    : '当前 Shell'}{' '}
+                · {latest.command.split('\n').length} 行
+                {latest.status !== 'running' && ' · ' + labels[latest.status]}
+                {latest.exitCode !== null && ' · 退出码 ' + latest.exitCode}
+              </summary>
+              <pre>{latest.command}</pre>
+            </details>
+          )}
           <CommandPanel
+            key={asset}
             asset={asset}
-            ready={current?.status === 'ready'}
+            ready={!occupiedByOther && current?.status === 'ready'}
             token={token}
             busy={busy}
-            operations={state.operations}
+            operations={recent}
             perform={perform}
             notice={setNotice}
           />
@@ -550,7 +666,6 @@ function App() {
             if (modal === 'config') setCloseRequest((n) => n + 1);
             else {
               setModal(undefined);
-              setPassword('');
             }
           }}
         >
@@ -562,91 +677,24 @@ function App() {
           >
             <div className="section-top">
               <h2>
-                {modal === 'credentials'
-                  ? '堡垒机用户名与密码'
-                  : modal === 'config'
-                    ? configIndex === undefined
-                      ? '系统配置'
-                      : '资产配置'
-                    : modal === 'portal'
-                      ? '门户登录'
-                      : '导入已有 tmux 连接'}
+                {modal === 'config'
+                  ? configIndex === undefined
+                    ? '系统配置'
+                    : '资产配置'
+                  : modal === 'portal'
+                    ? '门户登录'
+                    : '导入已有 tmux 连接'}
               </h2>
               {modal !== 'config' && (
                 <button
                   onClick={() => {
                     setModal(undefined);
-                    setPassword('');
                   }}
                 >
                   关闭
                 </button>
               )}
             </div>
-            {modal === 'credentials' && bastion && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void perform(async () => {
-                    await call('credentials_save', {
-                      bastion: bastion.id,
-                      username,
-                      password: password || undefined,
-                      remember,
-                    });
-                    setPassword('');
-                    setModal(undefined);
-                  });
-                }}
-              >
-                <p>
-                  {bastion.name} · {bastion.host}:{bastion.port}
-                </p>
-                <label>
-                  用户名
-                  <input
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-                <label>
-                  密码
-                  <input
-                    aria-label="堡垒机密码"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                    placeholder={
-                      state.credentials[bastion.id] ? '已记住；输入新密码即可修改' : '输入密码'
-                    }
-                  />
-                </label>
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(e) => setRemember(e.target.checked)}
-                  />
-                  记住用户名密码（保存在本机私有文件）
-                </label>
-                <div className="modal-actions">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      perform(() => call('credentials_forget', { bastion: bastion.id }))
-                    }
-                  >
-                    忘记已保存密码
-                  </button>
-                  <button className="primary" disabled={busy}>
-                    保存
-                  </button>
-                </div>
-              </form>
-            )}
             {modal === 'portal' && portalBastion && (
               <PortalDialog
                 key={portalBastion.id}
