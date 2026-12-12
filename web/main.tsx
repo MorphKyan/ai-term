@@ -82,6 +82,7 @@ function App() {
   const configAtOpen = useRef<Config>(undefined);
   const [closeRequest, setCloseRequest] = useState(0);
   const [busy, setBusy] = useState(false);
+  const requestPending = useRef(false);
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
@@ -225,6 +226,8 @@ function App() {
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
   const token = tokens[asset];
   async function perform<T>(fn: () => Promise<T>) {
+    if (requestPending.current) return;
+    requestPending.current = true;
     setBusy(true);
     setNotice('');
     try {
@@ -232,6 +235,7 @@ function App() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
     } finally {
+      requestPending.current = false;
       setBusy(false);
     }
   }
@@ -1009,6 +1013,8 @@ function App() {
                     throw new Error(
                       '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
                     );
+                  if (requestPending.current) return;
+                  requestPending.current = true;
                   setBusy(true);
                   try {
                     const refreshed = await saveAndRefresh(config);
@@ -1016,6 +1022,7 @@ function App() {
                     if (refreshed && config.port !== state.config.port)
                       setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
                   } finally {
+                    requestPending.current = false;
                     setBusy(false);
                   }
                 }}

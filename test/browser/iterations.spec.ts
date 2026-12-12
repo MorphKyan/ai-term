@@ -320,3 +320,23 @@ test('reusing an asset name for a different IP does not restore the old draft', 
   await expect(page.locator('.session-heading')).toContainText('192.0.2.80');
   await expect(command).toHaveValue('');
 });
+
+test('two activation events before rerender submit only one takeover request', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  let submitted = 0;
+  await page.route('**/api/rpc', (route) => {
+    submitted++;
+    return route.fulfill({ json: { ok: true, result: { lease: { token: 'fixture-only' } } } });
+  });
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  await takeover.evaluate((button) => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeEnabled();
+  expect(submitted).toBe(1);
+});
