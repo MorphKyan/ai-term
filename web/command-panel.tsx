@@ -21,6 +21,12 @@ function readResult(value: unknown, expectedId?: string): OperationResult {
   throw new Error('收到无效的操作结果，已保留之前的内容。');
 }
 function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
+  // A read issued before completion may still carry a useful page, but not a newer status.
+  if (previous.status !== 'running' && next.status === 'running') {
+    return next.cursor > previous.cursor
+      ? { ...previous, output: next.output, cursor: next.cursor, truncated: next.truncated }
+      : previous;
+  }
   return next.cursor < previous.cursor
     ? { ...next, output: previous.output, cursor: previous.cursor, truncated: previous.truncated }
     : next;
@@ -289,7 +295,7 @@ export function CommandPanel({
                     }
                     setResult((current) =>
                       current?.id === result.id && current.cursor === result.cursor
-                        ? { ...next, output: current.output + next.output }
+                        ? mergeSnapshot(current, { ...next, output: current.output + next.output })
                         : current,
                     );
                   })

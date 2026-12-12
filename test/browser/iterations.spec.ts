@@ -644,3 +644,52 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
   await expect(warning).toBeHidden();
   expect(reads).toEqual([undefined, 5, 5, 5, 5, 9, 12].map((cursor) => ['operation_read', cursor]));
 });
+
+for (const button of ['刷新操作结果', '读取后续输出']) {
+  test(`a delayed running read cannot undo completion: ${button}`, async ({ page, request }) => {
+    const state = await workspace(page, request);
+    state.operations = operations(1);
+    const first = {
+      ...state.operations[0],
+      status: 'running',
+      output: 'hello',
+      cursor: 5,
+      truncated: true,
+    };
+    const actions: string[] = [];
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/rpc', async (route) => {
+      const { action, args } = route.request().postDataJSON();
+      actions.push(action);
+      if (actions.length === 2) await delayed;
+      const result =
+        action === 'operation_wait'
+          ? { ...first, status: 'completed', exitCode: 7 }
+          : args.cursor === 5
+            ? { ...first, output: ' world', cursor: 11, truncated: false }
+            : first;
+      return route.fulfill({ json: { ok: true, result } });
+    });
+    await page.goto('/');
+    await page.clock.install();
+    await page.getByText('最近操作 (1)', { exact: true }).click();
+    await page.locator('.history > button').click();
+    const refresh = page.getByRole('button', { name: '刷新操作结果' });
+    const status = page.locator('.result strong');
+    await page.getByRole('button', { name: button }).click();
+    await expect.poll(() => actions.length).toBe(2);
+    await page.clock.fastForward(2200);
+    await expect(status).toContainText('已完成 · 退出码 7');
+    release();
+    await expect(refresh).toBeEnabled();
+    await expect(status).toContainText('已完成 · 退出码 7');
+    await expect(page.locator('.result pre')).toHaveText(
+      button === '刷新操作结果' ? 'hello' : 'hello world',
+    );
+    await page.clock.fastForward(2200);
+    expect(actions).toEqual(['operation_read', 'operation_read', 'operation_wait']);
+  });
+}
