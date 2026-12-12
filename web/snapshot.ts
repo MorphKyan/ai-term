@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/mini';
 import { connectionPattern, identifierPattern } from '../src/shared';
 import type { Batch, Config, Operation, PortalState, SessionView } from '../src/shared';
 
@@ -13,17 +13,17 @@ type Snapshot = {
 };
 
 const text = z.string();
-const name = text.regex(identifierPattern);
-const connection = text.regex(connectionPattern);
-const optionalText = text.optional();
-const integer = z.number().int();
+const name = text.check(z.regex(identifierPattern));
+const connection = text.check(z.regex(connectionPattern));
+const optionalText = z.optional(text);
+const integer = z.int();
 const config = z.object({
   bastions: z.array(
     z.object({
       id: name,
       name: text,
       host: text,
-      port: integer.optional(),
+      port: z.optional(integer),
       username: optionalText,
       fingerprint: optionalText,
       portalUrl: optionalText,
@@ -36,12 +36,12 @@ const config = z.object({
       bastion: name,
       username: optionalText,
       promptPattern: optionalText,
-      enabled: z.boolean().optional(),
+      enabled: z.optional(z.boolean()),
     }),
   ),
-  leaseSeconds: integer.min(10).max(86400),
-  maxSshConnections: integer.positive(),
-  port: integer.min(1024).max(65535),
+  leaseSeconds: integer.check(z.gte(10), z.lte(86400)),
+  maxSshConnections: integer.check(z.positive()),
+  port: integer.check(z.gte(1024), z.lte(65535)),
 });
 const session = z.object({
   asset: connection,
@@ -58,17 +58,17 @@ const session = z.object({
   ]),
   message: optionalText,
   connectedUsername: optionalText,
-  lease: z
-    .object({
+  lease: z.optional(
+    z.object({
       owner: text,
       purpose: optionalText,
       kind: z.enum(['agent', 'human']),
       expiresAt: z.number(),
-    })
-    .optional(),
+    }),
+  ),
   activeOperation: optionalText,
   command: optionalText,
-  connected: z.boolean().optional(),
+  connected: z.optional(z.boolean()),
   fingerprint: optionalText,
 });
 const operation = z.object({
@@ -77,20 +77,20 @@ const operation = z.object({
   command: text,
   cwd: optionalText,
   status: z.enum(['running', 'completed', 'interrupted', 'unknown']),
-  exitCode: integer.nullable(),
+  exitCode: z.nullable(integer),
   createdAt: z.number(),
-  finishedAt: z.number().optional(),
+  finishedAt: z.optional(z.number()),
   requestId: optionalText,
   outputDropped: z.boolean(),
   message: optionalText,
-  kind: z.literal('batch').optional(),
-  executionMode: z.enum(['session', 'subshell']).optional(),
-  steps: z.array(text).optional(),
+  kind: z.optional(z.literal('batch')),
+  executionMode: z.optional(z.enum(['session', 'subshell'])),
+  steps: z.optional(z.array(text)),
 });
 const batch = z.object({
   id: text,
   assets: z.array(connection),
-  index: integer.nonnegative(),
+  index: integer.check(z.nonnegative()),
   status: z.enum(['running', 'paused', 'completed', 'cancelled']),
   results: z.array(z.object({ asset: connection, outcome: text })),
 });
@@ -102,13 +102,13 @@ const portalState = z.object({
 });
 const snapshot = z.object({
   config,
-  configRevision: text.regex(/^[0-9a-f]{64}$/),
+  configRevision: text.check(z.regex(/^[0-9a-f]{64}$/)),
   sessions: z.array(session),
   operations: z.array(operation),
   batches: z.array(batch),
   portal: z.record(name, portalState),
   portalCredentials: z.record(name, z.boolean()),
-}) satisfies z.ZodType<Snapshot>;
+}) satisfies z.ZodMiniType<Snapshot>;
 export type { Snapshot };
 export function parseSnapshot(value: unknown): Snapshot | undefined {
   const parsed = snapshot.safeParse(value);
