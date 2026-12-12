@@ -99,3 +99,21 @@ test('copy directory copies the confirmed path, not a typed unsaved path', async
   await expect(panel.getByText('已复制当前目录。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/');
 });
+
+test('download accepts binary payloads but never saves a proxy HTML page', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request, (route, action, path) =>
+    action === 'download'
+      ? path === '/alpha.txt'
+        ? route.fulfill({ contentType: 'text/html', body: 'not a file' })
+        : route.fulfill({ contentType: 'application/octet-stream', body: 'valid file' })
+      : undefined,
+  );
+  await panel.getByRole('button', { name: '下载 alpha.txt' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('未收到有效文件，请检查连接后重试。');
+  const downloaded = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '下载 omega.txt' }).click();
+  expect((await downloaded).suggestedFilename()).toBe('omega.txt');
+});

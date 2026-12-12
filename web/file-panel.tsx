@@ -80,6 +80,12 @@ export function FilePanel({
         );
       }
       if (action === 'download') {
+        if (
+          res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
+          'application/octet-stream'
+        ) {
+          throw new Error('未收到有效文件，请检查连接后重试。');
+        }
         const a = document.createElement('a');
         a.href = URL.createObjectURL(await res.blob());
         a.download = remotePath.split('/').pop()!;
