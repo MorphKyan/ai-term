@@ -14,7 +14,7 @@ import { ToolError } from './shared.js';
 
 function errorResult(error: unknown) {
   return {
-    ok: false,
+    ok: false as const,
     error:
       error instanceof ToolError
         ? { code: error.code, message: error.message, details: error.details }
@@ -66,7 +66,7 @@ export async function startServer(store = new Store()) {
         throw new ToolError('UNKNOWN_ACTION', '未知调用。');
       const args = actions[body.action as Action].parse(body.args ?? {});
       return {
-        ok: true,
+        ok: true as const,
         result: await manager.call(
           body.action,
           args,
@@ -169,7 +169,7 @@ export async function startServer(store = new Store()) {
   app.post('/api/rpc', async (req, reply) => {
     // Browser control does not expose the backend shutdown action.
     const result = await rpc(req.body);
-    if (!result.ok) reply.code(result.error?.code === 'CONFIG_CONFLICT' ? 409 : 400);
+    if (!result.ok) reply.code(result.error.code === 'CONFIG_CONFLICT' ? 409 : 400);
     return result;
   });
   app.get('/api/state', () => manager.state());
