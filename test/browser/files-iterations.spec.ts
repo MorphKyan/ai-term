@@ -133,6 +133,9 @@ test('an upload is not reported as failed just because the directory refresh fai
   await panel
     .locator('input[type=file]')
     .setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('mock') });
+  await expect(panel.getByText('待上传：new.txt → /')).toBeVisible();
+  expect(sent).toBe(0);
+  await panel.getByRole('button', { name: '确认上传' }).click();
   await expect(panel.getByText('new.txt 已上传，但目录未刷新。', { exact: false })).toBeVisible();
   expect(sent).toBe(1);
 });

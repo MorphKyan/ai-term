@@ -90,6 +90,7 @@ export function FilePanel({
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
   const [uploadMessage, setUploadMessage] = useState('');
+  const [uploadDraft, setUploadDraft] = useState<{ file: File; destination: string }>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -262,25 +263,7 @@ export function FilePanel({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file)
-                  void perform('正在上传 ' + file.name, async () => {
-                    setUploadMessage('');
-                    const uploaded = await request(
-                      'upload',
-                      (dir === '/' ? '' : dir) + '/' + file.name,
-                      file,
-                    );
-                    if (uploaded?.ok !== true)
-                      throw new Error('无法确认上传结果，请先刷新目录再决定是否重试。');
-                    setUploadMessage(`${file.name} 已上传。`);
-                    try {
-                      await list(dir);
-                    } catch {
-                      setUploadMessage(
-                        `${file.name} 已上传，但目录未刷新。请使用刷新按钮，不必再上传。`,
-                      );
-                    }
-                  });
+                if (file) setUploadDraft({ file, destination: dir });
               }}
             />
             <button
@@ -289,9 +272,47 @@ export function FilePanel({
               disabled={!!busy}
               onClick={() => input.current?.click()}
             >
-              上传
+              选择上传文件
             </button>
           </form>
+          {uploadDraft && (
+            <div className="upload-preview">
+              <p>
+                待上传：{uploadDraft.file.name} → {uploadDraft.destination}
+              </p>
+              <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
+                取消上传
+              </button>
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => {
+                  const { file, destination } = uploadDraft;
+                  setUploadDraft(undefined);
+                  void perform('正在上传 ' + file.name, async () => {
+                    setUploadMessage('');
+                    const uploaded = await request(
+                      'upload',
+                      (destination === '/' ? '' : destination) + '/' + file.name,
+                      file,
+                    );
+                    if (uploaded?.ok !== true)
+                      throw new Error('无法确认上传结果，请先刷新目录再决定是否重试。');
+                    setUploadMessage(`${file.name} 已上传。`);
+                    try {
+                      if (listedDir.current === destination) await list(destination);
+                    } catch {
+                      setUploadMessage(
+                        `${file.name} 已上传，但目录未刷新。请使用刷新按钮，不必再上传。`,
+                      );
+                    }
+                  });
+                }}
+              >
+                确认上传
+              </button>
+            </div>
+          )}
           <nav className="file-path" aria-label="目录导航">
             <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
               根目录
