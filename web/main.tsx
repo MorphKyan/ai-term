@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
 import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from '../src/shared';
-import { call } from './rpc';
+import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
 import { CommandPanel } from './command-panel';
@@ -25,6 +25,12 @@ const portalLabels: Record<PortalState['status'], string> = {
   logged_in: '门户已登录',
   expired: '门户已过期',
 };
+const stateStreamLabels = {
+  connecting: '正在连接',
+  online: '在线',
+  reconnecting: '重连中',
+  disconnected: '已断开',
+};
 function App() {
   const [state, setState] = useState<State>();
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
@@ -33,7 +39,8 @@ function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
-  const [online, setOnline] = useState(true);
+  const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
@@ -43,17 +50,45 @@ function App() {
   const [discovered, setDiscovered] = useState<Binding[]>([]);
   const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (
+        modal ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.key !== '/' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, .xterm'))
+      )
+        return;
+      if (!searchInput.current) return;
+      event.preventDefault();
+      searchInput.current.focus();
+    }
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, [modal]);
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
     const events = new EventSource('/api/events');
     events.onmessage = (event) => {
       setState(JSON.parse(event.data));
-      setOnline(true);
+      setStateStream('online');
     };
-    events.onerror = () => setOnline(false);
+    events.onerror = () =>
+      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
     return () => events.close();
-  }, []);
+  }, [connectionAttempt]);
   useEffect(() => {
     if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
       setAsset(state.config.assets[0]?.name ?? '');
@@ -121,8 +156,8 @@ function App() {
     setNotice('');
     try {
       return await fn();
-    } catch (e: any) {
-      setNotice(e.message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
     } finally {
       setBusy(false);
     }
@@ -160,7 +195,24 @@ function App() {
       });
     });
   }
-  if (!state) return <main className="loading">正在连接本机会话后台…</main>;
+  function reconnectStateStream() {
+    setStateStream('connecting');
+    setConnectionAttempt((attempt) => attempt + 1);
+  }
+  const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
+  if (!state)
+    return (
+      <main className="loading">
+        <p role="status">
+          {canRetryStateStream ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}
+        </p>
+        {canRetryStateStream && (
+          <button type="button" onClick={reconnectStateStream}>
+            重新连接
+          </button>
+        )}
+      </main>
+    );
   const groups = groupSessions(state.sessions);
   const connections = groups.get(assetOf(asset)) ?? [];
   const { usedSlots, runningCount } = connectionStats(connections);
@@ -209,9 +261,14 @@ function App() {
         </div>
         <div className="header-actions">
           <span className="connection-status" role="status">
-            <span className={`dot ${online ? 'on' : ''}`} />
-            {online ? '在线' : '重连中'}
+            <span className={`dot ${stateStream === 'online' ? 'on' : ''}`} />
+            {stateStreamLabels[stateStream]}
           </span>
+          {canRetryStateStream && (
+            <button type="button" onClick={reconnectStateStream}>
+              重新连接
+            </button>
+          )}
           {portalBastion && (
             <button
               type="button"
@@ -263,7 +320,16 @@ function App() {
             <input
               type="search"
               value={query}
+              ref={searchInput}
               aria-label="搜索资产"
+              aria-keyshortcuts="/"
+              title="按 / 聚焦，按 Esc 清空"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  setQuery('');
+                }
+              }}
               placeholder="名称、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -408,6 +474,12 @@ function App() {
                   ＋ 新建 SSH
                 </button>
               </div>
+              {asset !== configAsset.name &&
+                connections.some((row) => row.asset === configAsset.name) && (
+                  <button type="button" onClick={() => setAsset(configAsset.name)}>
+                    返回默认连接
+                  </button>
+                )}
               <div className="connection-list">
                 {connections.map((row) => (
                   <button
@@ -533,8 +605,8 @@ function App() {
                 }
                 onClick={() =>
                   perform(async () => {
-                    const r = await call('takeover', { asset });
-                    setTokens((t) => ({ ...t, [asset]: r.lease.token }));
+                    const leaseToken = await takeover(asset);
+                    setTokens((t) => ({ ...t, [asset]: leaseToken }));
                   })
                 }
               >

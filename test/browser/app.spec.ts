@@ -1,6 +1,109 @@
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
+test('keyboard focus remains visible and button transitions respect reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const settings = page.getByRole('button', { name: '系统配置' });
+  await expect(settings).toHaveCSS('transition-duration', '0s');
+  let reachedSettings = false;
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab');
+    if (await settings.evaluate((element) => element === document.activeElement)) {
+      reachedSettings = true;
+      break;
+    }
+  }
+  expect(reachedSettings).toBe(true);
+  await expect(settings).toHaveCSS('outline-style', 'solid');
+});
+
+test('the app reports an unreadable RPC response without showing raw HTML', async ({ page }) => {
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  await expect(takeover).toBeVisible();
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ status: 502, contentType: 'text/html', body: '<b>proxy detail</b>' }),
+  );
+  await takeover.click();
+  await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
+  await expect(page.getByRole('alert')).not.toContainText('proxy detail');
+});
+
+for (const [description, response] of [
+  ['missing result', { ok: true }],
+  ['invalid lease token', { ok: true, result: { lease: { token: 123 } } }],
+] as const) {
+  test(`takeover with ${description} shows a recoverable error`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.route('**/api/rpc', (route) => route.fulfill({ json: response }));
+    await page.goto('/');
+    const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+    await takeover.click();
+    await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
+    await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+    await expect(takeover).toBeEnabled();
+    expect(errors).toEqual([]);
+  });
+}
+
+test('slash focuses asset search and Escape clears its query', async ({ page }) => {
+  await page.goto('/');
+  const search = page.getByLabel('搜索资产');
+  await expect(search).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('no-matching-test-asset');
+  await expect(page.getByText('没有匹配的资产。')).toBeVisible();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.asset-body').getByText('demo')).toBeVisible();
+});
+
+test('initial service outage exposes a retry that resumes the event stream', async ({ page }) => {
+  await page.route('**/api/events', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('status')).toHaveText('无法连接本机会话后台。');
+  await page.unroute('**/api/events');
+  await page.getByRole('button', { name: '重新连接' }).click();
+  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+});
+
+test('a permanently closed state stream can be restarted after the app loads', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204 }));
+  await page.route(
+    '**/api/events',
+    (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'retry: 50\ndata: ' + JSON.stringify(state) + '\n\n',
+      }),
+    { times: 1 },
+  );
+  await page.goto('/');
+  const heading = page.getByRole('heading', { name: 'demo', exact: true });
+  const status = page.locator('.connection-status');
+  await expect(heading).toBeVisible();
+  await expect(status).toHaveText('已断开');
+
+  const search = page.getByRole('searchbox', { name: '搜索资产' });
+  await search.fill('demo');
+  await page.unroute('**/api/events');
+  const retry = page.getByRole('button', { name: '重新连接', exact: true });
+  await retry.click();
+  await expect(status).toHaveText('在线');
+  await expect(retry).toBeHidden();
+  await expect(heading).toBeVisible();
+  await expect(search).toHaveValue('demo');
+});
+
 test('existing terminal works without portal login and has no SSH password form', async ({
   page,
   request,
@@ -415,7 +518,8 @@ test('system limit and switching between two real terminals preserve read-only a
     await expect(page.locator('h1')).toHaveText(key);
     await expect(page.getByTestId('terminal')).toContainText('logs_visible');
     await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
-    await panel.locator('[title="demo"]').click();
+    await panel.getByRole('button', { name: '返回默认连接' }).click();
+    await expect(page.locator('h1')).toHaveText('demo');
     await expect(page.getByRole('button', { name: '接管终端', exact: true })).toBeEnabled();
     await expect(page.getByTestId('terminal')).not.toContainText('logs_visible');
     await rpc('operation_wait', { operationId: job.result.id, leaseToken, waitMs: 4000 });
@@ -450,8 +554,11 @@ test('takeover shows remote directories and file counts beside the terminal', as
       decodeURIComponent(route.request().headers()['x-file-request']),
     );
     const folder = { type: 'directory', name: 'logs', path: '/logs' };
-    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 10 };
-    return route.fulfill({ json: action === 'list' ? [remotePath === '/' ? folder : file] : [] });
+    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536 };
+    const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
+    return route.fulfill({
+      json: action === 'list' ? (remotePath === '/' ? [folder] : [part(10), file, part(2)]) : [],
+    });
   });
   await page.goto('/');
   const panel = page.getByLabel('SFTP 文件');
@@ -460,8 +567,21 @@ test('takeover shows remote directories and file counts beside the terminal', as
   try {
     await expect(panel).toContainText('1 个目录');
     await panel.getByText('logs').click();
-    await expect(panel).toContainText('1 个文件');
+    await expect(panel).toContainText('3 个文件');
+    await expect(panel.locator('.file-list > div > button:first-child')).toHaveText([
+      /demo\.txt/,
+      /part2/,
+      /part10/,
+    ]);
+    await expect(panel.locator('.file-list > div').first()).toContainText('1.5 KiB');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    const filter = panel.getByLabel('筛选当前目录文件');
+    await filter.fill('not-found.txt');
+    await expect(panel.getByText('没有匹配的文件或目录')).toBeVisible();
+    await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
+    await filter.fill('DEMO');
+    await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    await filter.clear();
     await panel.getByTitle('上级目录').click();
     await expect(panel).toContainText('1 个目录');
   } finally {

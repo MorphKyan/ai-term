@@ -1,5 +1,7 @@
 # Project guidance
 
+Read [the contribution rules](CONTRIBUTING.md) and [product acceptance criteria](PRODUCT.md) before changing the repository.
+
 - This project uses TypeScript / Node.js 24 and native tmux control mode.
 - Run `npm run test:unit` for focused unit tests and `npm run verify` for lint, formatting, type checks, tests, build and browser checks.
 - Tests must use a private temporary state directory and dedicated local tmux socket. Never run the test suite against real bastion assets.

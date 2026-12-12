@@ -11,12 +11,23 @@ interface Edit {
   file: string;
   status: string;
 }
+const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function compareEntries(a: Entry, b: Entry) {
+  return (
+    Number(b.type === 'directory') - Number(a.type === 'directory') ||
+    fileNameOrder.compare(a.name, b.name) ||
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  );
+}
 function size(bytes: number) {
-  return bytes < 1024
-    ? bytes + ' B'
-    : bytes < 1048576
-      ? (bytes / 1024).toFixed(1) + ' KB'
-      : (bytes / 1048576).toFixed(1) + ' MB';
+  if (!Number.isFinite(bytes) || bytes < 0) return '大小未知';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
+  let index = 0;
+  while (bytes >= 1024 && index < units.length - 1) {
+    bytes /= 1024;
+    index++;
+  }
+  return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
 export function FilePanel({
   asset,
@@ -32,6 +43,7 @@ export function FilePanel({
   const [dir, setDir] = useState('/');
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [filter, setFilter] = useState('');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -87,7 +99,7 @@ export function FilePanel({
           }, [])
           .join('/');
       const items = await request('list', normalized);
-      setEntries(items);
+      setEntries([...(items as Entry[])].sort(compareEntries));
       setDir(normalized);
       setPath(normalized);
     },
@@ -117,6 +129,10 @@ export function FilePanel({
       clearInterval(timer);
     };
   }, [request]);
+  const term = filter.trim().toLowerCase();
+  const visible = term
+    ? entries.filter((entry) => entry.name.toLowerCase().includes(term))
+    : entries;
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
@@ -188,8 +204,17 @@ export function FilePanel({
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
           </small>
           {busy && <small role="status">{busy}</small>}
+          {entries.length > 0 && (
+            <input
+              type="search"
+              aria-label="筛选当前目录文件"
+              placeholder="按名称筛选当前目录"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          )}
           <div className="file-list">
-            {entries.map((e) => (
+            {visible.map((e) => (
               <div key={e.path}>
                 <button
                   title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
@@ -222,6 +247,9 @@ export function FilePanel({
               </div>
             ))}
             {!busy && !error && !entries.length && <p>空目录</p>}
+            {!busy && !error && term && entries.length > 0 && !visible.length && (
+              <p role="status">没有匹配的文件或目录</p>
+            )}
           </div>
         </>
       )}

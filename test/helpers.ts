@@ -51,7 +51,7 @@ export async function localShell(asset = 'local-test', port?: number) {
       try {
         await terminal.close({ ...binding, name: asset });
       } catch {}
-      fs.rmSync(root, { recursive: true, force: true });
+      await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     },
   };
 }
