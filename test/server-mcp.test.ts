@@ -312,15 +312,26 @@ test(
     const saved = await cli(f.root, 'config', '--config-file', file);
     assert.equal(saved.leaseSeconds, a.config.leaseSeconds);
     await writeFile(file, JSON.stringify(b));
-    await assert.rejects(cli(f.root, 'config', '--config-file', file), (error: unknown) => {
+    function hasCode(error: unknown, code: string) {
       return (
         typeof error === 'object' &&
         error !== null &&
         'stderr' in error &&
         typeof error.stderr === 'string' &&
-        JSON.parse(error.stderr).error.code === 'CONFIG_CONFLICT'
+        JSON.parse(error.stderr).error.code === code
       );
-    });
+    }
+    await assert.rejects(cli(f.root, 'config', '--config-file', file), (e) =>
+      hasCode(e, 'CONFIG_CONFLICT'),
+    );
+    const current = await cli(f.root, 'config', '--snapshot');
+    await assert.rejects(
+      cli(f.root, 'config', '--config-file', file, '--config-revision', current.configRevision),
+      (e) => hasCode(e, 'CONFIG_CONFLICT'),
+    );
+    await assert.rejects(cli(f.root, 'config', '--config-revision', current.configRevision), (e) =>
+      hasCode(e, 'INVALID_REQUEST'),
+    );
     assert.deepEqual(await cli(f.root, 'config'), a.config);
   },
 );

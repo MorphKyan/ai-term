@@ -125,6 +125,12 @@ async function main() {
   } else if (command === 'config') {
     if (v.snapshot && v['config-file'])
       throw new ToolError('INVALID_REQUEST', '--snapshot 仅用于导出配置。');
+    const revision = v['config-revision'];
+    if (revision !== undefined && (!v['config-file'] || !/^[0-9a-f]{64}$/.test(revision)))
+      throw new ToolError(
+        'INVALID_REQUEST',
+        '--config-revision 必须随 --config-file 提供有效版本。',
+      );
     action = v['config-file'] ? 'config_save' : 'state';
     if (v['config-file']) {
       const source: unknown = JSON.parse(fs.readFileSync(v['config-file'], 'utf8'));
@@ -135,8 +141,10 @@ async function main() {
           !/^[0-9a-f]{64}$/.test(source.configRevision)
         )
           throw new ToolError('INVALID_CONFIG', '配置快照缺少有效的配置或版本。');
+        if (revision !== undefined && revision !== source.configRevision)
+          throw new ToolError('CONFIG_CONFLICT', '指定版本与配置快照不符，未导入。');
         args = { config: source.config, expectedRevision: source.configRevision };
-      } else args = { config: source };
+      } else args = { config: source, expectedRevision: revision };
     }
   } else if (command === 'call') {
     action = p[1];
@@ -145,8 +153,7 @@ async function main() {
   await ensureDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.
-    args.expectedRevision =
-      v['config-revision'] ?? args.expectedRevision ?? (await rpc('state', {})).configRevision;
+    args.expectedRevision ??= (await rpc('state', {})).configRevision;
   }
   const result = isStreamAction(action)
     ? await streamRpc(action, args, 'CLI')
