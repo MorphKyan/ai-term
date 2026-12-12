@@ -96,3 +96,40 @@ All numbered entries change product behavior. Browser tests use staged responses
 | 60        | Reject malformed file/status data without erasing usable state.                        |
 
 No new packages, authentication flow changes, command execution changes, or deployment.
+
+## Iterations 61–90
+
+| Iteration | Behavior to verify                                                                              |
+| --------- | ----------------------------------------------------------------------------------------------- |
+| 61        | Explicitly set whether an asset accepts new connections in its editor.                          |
+| 62        | Block deleting a configured bastion while assets reference it and name those assets.            |
+| 63        | Undo a pending asset deletion without losing its unsaved edits.                                 |
+| 64        | Restore the opened config in place without saving or closing.                                   |
+| 65        | Detect a duplicate asset name while typing.                                                     |
+| 66        | Cancel from the form while keeping the unsaved-changes guard.                                   |
+| 67        | Move focus to the safe choice when the discard prompt opens.                                    |
+| 68        | Explain that a newly saved port takes effect only after restart.                                |
+| 69        | Report a confirmed settings save independently of a failed status refresh.                      |
+| 70        | Block saving over an external config change received during editing.                            |
+| 71        | Submit one UI action even if activation repeats before redraw.                                  |
+| 72        | Dismiss the result without touching draft, history, or command execution.                       |
+| 73        | Reject invalid operation results without discarding usable output.                              |
+| 74        | Abort a result’s outstanding poll when it is dismissed.                                         |
+| 75        | Preserve loaded pages when a manual refresh returns a shorter snapshot.                         |
+| 76        | Highlight the history entry that owns the displayed result.                                     |
+| 77        | Filter completed operations by nonzero exit code.                                               |
+| 78        | Ignore invalid terminal frames while accepting subsequent valid output.                         |
+| 79        | Back off fast terminal disconnect loops; reset after a stable connection.                       |
+| 80        | Adjust terminal font size without reopening its socket.                                         |
+| 81        | Preview the upload destination and confirm before any file is sent.                             |
+| 82        | Upload a group sequentially; stop and report partial success at the first unconfirmed transfer. |
+| 83        | Return to the last successfully visited remote directory.                                       |
+| 84        | Refresh SFTP edit status without an overlapping stale poll.                                     |
+| 85        | Show the last known edit count in the collapsed SFTP panel.                                     |
+| 86        | Warn before stopping an edit that may have unsynced changes.                                    |
+| 87        | Stop queued transfers when the authorized panel is left; never replay automatically.            |
+| 88        | Resume the last directory after regaining portal access.                                        |
+| 89        | Copy a complete file path without opening or downloading it.                                    |
+| 90        | Render large directories incrementally while searching every loaded entry.                      |
+
+All route and terminal checks use configured test fixtures or synthetic browser responses. No real portal or deployment is required.

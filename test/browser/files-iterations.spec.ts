@@ -10,6 +10,7 @@ async function files(
   page: Page,
   request: APIRequestContext,
   intercept?: (route: Route, action: string, path: string) => Promise<unknown> | undefined,
+  expectedCount = 3,
 ) {
   const state = await (await request.get('/api/state')).json();
   state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
@@ -41,7 +42,7 @@ async function files(
   await page.goto('/?asset=demo');
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   const panel = page.getByLabel('SFTP 文件');
-  await expect(panel.getByText('共 3 项', { exact: false })).toBeVisible();
+  await expect(panel.getByText(`共 ${expectedCount} 项`, { exact: false })).toBeVisible();
   return panel;
 }
 
@@ -329,4 +330,31 @@ test('copying a file path sends no edit or download request', async ({ page, req
   await expect(panel.getByText('已复制文件路径。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/alpha.txt');
   expect(actions.every((action) => ['list', 'status'].includes(action))).toBe(true);
+});
+
+test('large directories show a limited set of rows but search the whole listing', async ({
+  page,
+  request,
+}) => {
+  const entries = Array.from({ length: 125 }, (_, i) => ({
+    name: 'file-' + i,
+    path: '/file-' + i,
+    type: 'file',
+    size: i,
+    mtime: 0,
+  }));
+  const panel = await files(
+    page,
+    request,
+    (route, action) => (action === 'list' ? route.fulfill({ json: entries }) : undefined),
+    125,
+  );
+  await expect(panel.locator('.file-list > div')).toHaveCount(100);
+  const filter = panel.getByLabel('筛选当前目录文件');
+  await filter.fill('file-124');
+  await expect(panel.locator('.file-list > div')).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: '下载 file-124', exact: true })).toBeVisible();
+  await filter.clear();
+  await panel.getByRole('button', { name: '显示更多文件（100/125）' }).click();
+  await expect(panel.locator('.file-list > div')).toHaveCount(125);
 });

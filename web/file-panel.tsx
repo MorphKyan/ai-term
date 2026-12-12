@@ -87,6 +87,7 @@ export function FilePanel({
   const [filter, setFilter] = useState('');
   const [sortOrder, setSortOrder] = useState('name');
   const [entryType, setEntryType] = useState('all');
+  const [rowLimit, setRowLimit] = useState(100);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
@@ -172,6 +173,7 @@ export function FilePanel({
       setEntries(items);
       if (listedDir.current !== normalized) {
         setFilter('');
+        setRowLimit(100);
         setPreviousDir(listedDir.current);
       }
       listedDir.current = normalized;
@@ -403,14 +405,20 @@ export function FilePanel({
               aria-label="筛选当前目录文件"
               placeholder="按名称筛选当前目录"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => {
+                setRowLimit(100);
+                setFilter(event.target.value);
+              }}
             />
           )}
           {entries.length > 0 && (
             <select
               aria-label="文件排序"
               value={sortOrder}
-              onChange={(event) => setSortOrder(event.target.value)}
+              onChange={(event) => {
+                setRowLimit(100);
+                setSortOrder(event.target.value);
+              }}
             >
               <option value="name">名称</option>
               <option value="size">大小（降序）</option>
@@ -421,7 +429,10 @@ export function FilePanel({
             <select
               aria-label="文件类型"
               value={entryType}
-              onChange={(event) => setEntryType(event.target.value)}
+              onChange={(event) => {
+                setRowLimit(100);
+                setEntryType(event.target.value);
+              }}
             >
               <option value="all">所有类型</option>
               <option value="directory">仅目录</option>
@@ -429,7 +440,7 @@ export function FilePanel({
             </select>
           )}
           <div className="file-list">
-            {visible.map((e) => (
+            {visible.slice(0, rowLimit).map((e) => (
               <div key={e.path}>
                 {e.type === 'directory' ? (
                   <button
@@ -494,6 +505,11 @@ export function FilePanel({
                 )}
               </div>
             ))}
+            {visible.length > rowLimit && (
+              <button type="button" onClick={() => setRowLimit((n) => n + 100)}>
+                显示更多文件（{rowLimit}/{visible.length}）
+              </button>
+            )}
             {!busy && !error && !entries.length && <p>空目录</p>}
             {!busy && !error && isFiltered && entries.length > 0 && !visible.length && (
               <p role="status">没有匹配的文件或目录</p>
