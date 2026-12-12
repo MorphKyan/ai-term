@@ -50,6 +50,7 @@ export function FilePanel({
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const actionPending = useRef(false);
   const request = useCallback(
     async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
@@ -77,6 +78,8 @@ export function FilePanel({
     [asset, token],
   );
   const perform = useCallback(async (message: string, task: () => Promise<void>) => {
+    if (actionPending.current) return;
+    actionPending.current = true;
     setBusy(message);
     setError('');
     try {
@@ -84,6 +87,7 @@ export function FilePanel({
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
+      actionPending.current = false;
       setBusy('');
     }
   }, []);
