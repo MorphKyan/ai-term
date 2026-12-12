@@ -79,6 +79,7 @@ function App() {
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
+  const configAtOpen = useRef<Config>(undefined);
   const [closeRequest, setCloseRequest] = useState(0);
   const [busy, setBusy] = useState(false);
   const [discovered, setDiscovered] = useState<Binding[]>([]);
@@ -235,6 +236,7 @@ function App() {
     }
   }
   function openConfig(index?: number, add = false) {
+    configAtOpen.current = state!.config;
     const draft = structuredClone(state!.config);
     if (add) {
       index = draft.assets.length;
@@ -1003,6 +1005,10 @@ function App() {
                 close={() => setModal(undefined)}
                 busy={busy}
                 save={async (config) => {
+                  if (JSON.stringify(configAtOpen.current) !== JSON.stringify(state.config))
+                    throw new Error(
+                      '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
+                    );
                   setBusy(true);
                   try {
                     const refreshed = await saveAndRefresh(config);

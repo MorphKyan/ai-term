@@ -132,3 +132,33 @@ test('a failed refresh after a confirmed config save never asks for another save
   await expect(page.getByText('配置已保存，但界面未能刷新。', { exact: false })).toBeVisible();
   expect(saves).toBe(1);
 });
+
+test('an externally changed config cannot be overwritten from a stale editor', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  let saves = 0;
+  await page.route('**/api/rpc', (route) => {
+    saves++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  await page.getByLabel('IP 地址').fill('192.0.2.99');
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'retry: 100\ndata: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  state.config.assets[0].ip = '192.0.2.81';
+  await page
+    .getByRole('button', { name: '重新连接' })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await expect(page.locator('.session-heading')).toContainText('192.0.2.81');
+  await page.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('配置在编辑期间发生变化');
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
+  expect(saves).toBe(0);
+});
