@@ -55,8 +55,9 @@ export function CommandPanel({
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
+  const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
-    if (result?.status !== 'running') return;
+    if (result?.status !== 'running' || pollIssue === result.id) return;
     let active = true;
     let waiting = false;
     const timer = setInterval(() => {
@@ -70,14 +71,8 @@ export function CommandPanel({
         .then((next) => {
           if (active) setResult((r) => (r?.id === result.id && r.status === 'running' ? next : r));
         })
-        .catch((e) => {
-          if (!active) return;
-          notice(e.message);
-          setResult((r) =>
-            r?.id === result.id && r.status === 'running'
-              ? { ...r, status: 'unknown', message: e.message }
-              : r,
-          );
+        .catch(() => {
+          if (active) setPollIssue(result.id);
         })
         .finally(() => {
           waiting = false;
@@ -87,7 +82,7 @@ export function CommandPanel({
       active = false;
       clearInterval(timer);
     };
-  }, [result?.id, result?.status, result?.leaseToken, notice]);
+  }, [result?.id, result?.status, result?.leaseToken, pollIssue]);
   async function run() {
     const response = await perform(() =>
       call(subshell ? 'subshell_exec' : 'exec', {
@@ -202,6 +197,11 @@ export function CommandPanel({
               {result.output || '（暂无输出）'}
             </pre>
             {result.message && <p>{result.message}</p>}
+            {pollIssue === result.id && (
+              <p role="status">
+                暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
+              </p>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -209,6 +209,7 @@ export function CommandPanel({
                 perform(async () => {
                   const next = await call('operation_read', { operationId: result.id });
                   setResult(next);
+                  setPollIssue(undefined);
                 })
               }
             >

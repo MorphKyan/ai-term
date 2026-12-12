@@ -239,3 +239,38 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(page.locator('.result pre')).toHaveText('read 2');
   expect(requests).toEqual(['operation_read', 'operation_read']);
 });
+
+test('a failed poll preserves the last known status and offers a read-only recovery', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let reads = 0;
+  await page.route('**/api/rpc', (route) => {
+    if (route.request().postDataJSON().action === 'operation_wait') return route.abort();
+    reads++;
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: {
+          ...state.operations[0],
+          status: reads === 1 ? 'running' : 'completed',
+          output: 'observed',
+          cursor: 8,
+          truncated: false,
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await page.clock.fastForward(2200);
+  await expect(page.getByText('暂时无法获取最新状态。', { exact: false })).toBeVisible();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result strong')).toContainText('已完成');
+});
