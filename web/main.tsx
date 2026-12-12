@@ -36,6 +36,7 @@ function App() {
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
+  const [assetAvailability, setAssetAvailability] = useState('all');
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
@@ -271,6 +272,8 @@ function App() {
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
+    if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
+      return [];
     const rows: SessionView[] = groups.get(a.name) ?? [
       { asset: a.name, ip: a.ip, status: 'disconnected' },
     ];
@@ -287,7 +290,7 @@ function App() {
   });
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
-  const filtering = Boolean(query.trim() || occupiedOnly);
+  const filtering = Boolean(query.trim() || occupiedOnly || assetAvailability !== 'all');
   const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
@@ -378,6 +381,15 @@ function App() {
             </button>
           </div>
           <div className="select-tools">
+            <select
+              aria-label="资产启用状态"
+              value={assetAvailability}
+              onChange={(event) => setAssetAvailability(event.target.value)}
+            >
+              <option value="all">全部状态</option>
+              <option value="enabled">已启用</option>
+              <option value="disabled">已停用</option>
+            </select>
             <button
               disabled={!enabledNames.length}
               onClick={() => {
@@ -417,6 +429,7 @@ function App() {
                 onClick={() => {
                   setQuery('');
                   setOccupiedOnly(false);
+                  setAssetAvailability('all');
                 }}
               >
                 清除筛选

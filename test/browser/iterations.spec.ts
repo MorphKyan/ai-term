@@ -32,3 +32,14 @@ test('a viewed sibling survives reload without taking over', async ({ page, requ
   await expect(page.locator('h1')).toHaveText('demo~scratch');
   await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
 });
+
+test('disabled assets can be isolated and are never batch-selectable', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  await page.getByLabel('资产启用状态').selectOption('disabled');
+  await expect(page.locator('.asset-body strong')).toHaveText(['fixture-10']);
+  await expect(page.getByRole('checkbox', { name: '选择 fixture-10' })).toBeDisabled();
+});
