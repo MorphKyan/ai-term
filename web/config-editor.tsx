@@ -130,6 +130,14 @@ export function ConfigEditor({
       {asset && assetIndex !== undefined && (
         <fieldset disabled={busy} className="config-fields">
           <legend>服务器</legend>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={asset.enabled !== false}
+              onChange={(event) => updateAsset({ enabled: event.target.checked })}
+            />
+            允许建立新连接
+          </label>
           <fieldset>
             <legend>服务器 {assetIndex + 1}</legend>
             <div className="config-grid">
