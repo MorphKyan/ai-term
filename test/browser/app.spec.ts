@@ -1,6 +1,25 @@
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
+test('keyboard focus remains visible and button transitions respect reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const settings = page.getByRole('button', { name: '系统配置' });
+  await expect(settings).toHaveCSS('transition-duration', '0s');
+  let reachedSettings = false;
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab');
+    if (await settings.evaluate((element) => element === document.activeElement)) {
+      reachedSettings = true;
+      break;
+    }
+  }
+  expect(reachedSettings).toBe(true);
+  await expect(settings).toHaveCSS('outline-style', 'solid');
+});
+
 test('the app reports an unreadable RPC response without showing raw HTML', async ({ page }) => {
   await page.goto('/');
   const takeover = page.getByRole('button', { name: '接管终端', exact: true });
