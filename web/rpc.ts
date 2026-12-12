@@ -1,5 +1,9 @@
 import { ToolError } from '../src/shared';
 
+function invalidResponse() {
+  return new ToolError('INVALID_RESPONSE', '本机后台返回异常。请检查后台是否仍在运行。');
+}
+
 export async function call(action: string, args: unknown = {}): Promise<any> {
   let response: Response;
   try {
@@ -27,5 +31,17 @@ export async function call(action: string, args: unknown = {}): Promise<any> {
         throw new ToolError(error.code, error.message);
     }
   }
-  throw new ToolError('INVALID_RESPONSE', '本机后台返回异常。请检查后台是否仍在运行。');
+  throw invalidResponse();
+}
+
+export async function takeover(asset: string): Promise<string> {
+  const result: unknown = await call('takeover', { asset });
+  if (result && typeof result === 'object' && 'lease' in result) {
+    const { lease } = result;
+    if (lease && typeof lease === 'object' && 'token' in lease) {
+      const { token } = lease;
+      if (typeof token === 'string' && token.trim()) return token;
+    }
+  }
+  throw invalidResponse();
 }

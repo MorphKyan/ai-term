@@ -16,10 +16,12 @@ This branch uses numbered, independently reviewable milestones rather than produ
 | 08        | File presentation                 | Predictable sorting and useful, consistent sizes                   |
 | 09        | Action feedback                   | Clear messages when requests fail without a usable response        |
 | 10        | Release readiness                 | Review and document the verified workflows and remaining limits    |
+| 11        | Recoverable web errors            | Report malformed takeover results and resume a closed state stream |
 
 ## How to review this branch
 
 - Try the first-run retry while the local service is unavailable, then start the service. The page should recover without a reload.
+- If the state stream closes after the page loads, use **重新连接** in the header to restore updates and keep the current view.
 - Press `/` outside an input or terminal to focus asset search; press Escape inside search to clear it.
 - When viewing a named connection, use **返回默认连接** to switch back. Switching never connects, closes, or takes over a session.
 - In the file panel, filter only the listed names; directories stay first and numbered names use natural order. Clearing the filter brings entries back without refreshing.

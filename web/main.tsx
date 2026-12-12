@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
 import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from '../src/shared';
-import { call } from './rpc';
+import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
 import { CommandPanel } from './command-panel';
@@ -25,6 +25,12 @@ const portalLabels: Record<PortalState['status'], string> = {
   logged_in: '门户已登录',
   expired: '门户已过期',
 };
+const stateStreamLabels = {
+  connecting: '正在连接',
+  online: '在线',
+  reconnecting: '重连中',
+  disconnected: '已断开',
+};
 function App() {
   const [state, setState] = useState<State>();
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
@@ -33,7 +39,7 @@ function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
-  const [online, setOnline] = useState(true);
+  const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
@@ -77,9 +83,10 @@ function App() {
     const events = new EventSource('/api/events');
     events.onmessage = (event) => {
       setState(JSON.parse(event.data));
-      setOnline(true);
+      setStateStream('online');
     };
-    events.onerror = () => setOnline(false);
+    events.onerror = () =>
+      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
     return () => events.close();
   }, [connectionAttempt]);
   useEffect(() => {
@@ -188,17 +195,19 @@ function App() {
       });
     });
   }
+  function reconnectStateStream() {
+    setStateStream('connecting');
+    setConnectionAttempt((attempt) => attempt + 1);
+  }
+  const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
   if (!state)
     return (
       <main className="loading">
-        <p role="status">{online ? '正在连接本机会话后台…' : '无法连接本机会话后台。'}</p>
-        {!online && (
-          <button
-            onClick={() => {
-              setOnline(true);
-              setConnectionAttempt((attempt) => attempt + 1);
-            }}
-          >
+        <p role="status">
+          {canRetryStateStream ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}
+        </p>
+        {canRetryStateStream && (
+          <button type="button" onClick={reconnectStateStream}>
             重新连接
           </button>
         )}
@@ -252,9 +261,14 @@ function App() {
         </div>
         <div className="header-actions">
           <span className="connection-status" role="status">
-            <span className={`dot ${online ? 'on' : ''}`} />
-            {online ? '在线' : '重连中'}
+            <span className={`dot ${stateStream === 'online' ? 'on' : ''}`} />
+            {stateStreamLabels[stateStream]}
           </span>
+          {canRetryStateStream && (
+            <button type="button" onClick={reconnectStateStream}>
+              重新连接
+            </button>
+          )}
           {portalBastion && (
             <button
               type="button"
@@ -591,8 +605,8 @@ function App() {
                 }
                 onClick={() =>
                   perform(async () => {
-                    const r = await call('takeover', { asset });
-                    setTokens((t) => ({ ...t, [asset]: r.lease.token }));
+                    const leaseToken = await takeover(asset);
+                    setTokens((t) => ({ ...t, [asset]: leaseToken }));
                   })
                 }
               >

@@ -32,6 +32,24 @@ test('the app reports an unreadable RPC response without showing raw HTML', asyn
   await expect(page.getByRole('alert')).not.toContainText('proxy detail');
 });
 
+for (const [description, response] of [
+  ['missing result', { ok: true }],
+  ['invalid lease token', { ok: true, result: { lease: { token: 123 } } }],
+] as const) {
+  test(`takeover with ${description} shows a recoverable error`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.route('**/api/rpc', (route) => route.fulfill({ json: response }));
+    await page.goto('/');
+    const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+    await takeover.click();
+    await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
+    await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+    await expect(takeover).toBeEnabled();
+    expect(errors).toEqual([]);
+  });
+}
+
 test('slash focuses asset search and Escape clears its query', async ({ page }) => {
   await page.goto('/');
   const search = page.getByLabel('搜索资产');
@@ -52,6 +70,38 @@ test('initial service outage exposes a retry that resumes the event stream', asy
   await page.unroute('**/api/events');
   await page.getByRole('button', { name: '重新连接' }).click();
   await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+});
+
+test('a permanently closed state stream can be restarted after the app loads', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  await page.route('**/api/events', (route) => route.fulfill({ status: 204 }));
+  await page.route(
+    '**/api/events',
+    (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'retry: 50\ndata: ' + JSON.stringify(state) + '\n\n',
+      }),
+    { times: 1 },
+  );
+  await page.goto('/');
+  const heading = page.getByRole('heading', { name: 'demo', exact: true });
+  const status = page.locator('.connection-status');
+  await expect(heading).toBeVisible();
+  await expect(status).toHaveText('已断开');
+
+  const search = page.getByRole('searchbox', { name: '搜索资产' });
+  await search.fill('demo');
+  await page.unroute('**/api/events');
+  const retry = page.getByRole('button', { name: '重新连接', exact: true });
+  await retry.click();
+  await expect(status).toHaveText('在线');
+  await expect(retry).toBeHidden();
+  await expect(heading).toBeVisible();
+  await expect(search).toHaveValue('demo');
 });
 
 test('existing terminal works without portal login and has no SSH password form', async ({
