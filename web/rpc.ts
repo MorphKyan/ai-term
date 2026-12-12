@@ -4,11 +4,12 @@ function invalidResponse() {
   return new ToolError('INVALID_RESPONSE', '本机后台返回异常。请检查后台是否仍在运行。');
 }
 
-export async function call(action: string, args: unknown = {}): Promise<any> {
+export async function call(action: string, args: unknown = {}, signal?: AbortSignal): Promise<any> {
   let response: Response;
   try {
     response = await fetch('/api/rpc', {
       method: 'POST',
+      signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, args, owner: '网页用户' }),
     });

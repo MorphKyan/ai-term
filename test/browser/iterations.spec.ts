@@ -372,3 +372,47 @@ test('a malformed operation response cannot erase the currently displayed output
   await expect(page.getByText('收到无效的操作结果，已保留之前的内容。')).toBeVisible();
   await expect(page.locator('.result pre')).toHaveText('retained');
 });
+
+test('dismissing a running result aborts its pending status request', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/rpc', async (route) => {
+    if (route.request().postDataJSON().action === 'operation_wait') await wait;
+    await route
+      .fulfill({
+        json: {
+          ok: true,
+          result: {
+            ...state.operations[0],
+            status: 'running',
+            output: 'working',
+            cursor: 7,
+            truncated: false,
+          },
+        },
+      })
+      .catch(() => {});
+  });
+  try {
+    await page.goto('/');
+    await page.clock.install();
+    await page.getByText('最近操作 (1)', { exact: true }).click();
+    await page.locator('.history > button').click();
+    await expect(page.locator('.result pre')).toHaveText('working');
+    const poll = page.waitForRequest((r) => r.postDataJSON()?.action === 'operation_wait');
+    await page.clock.fastForward(2200);
+    await poll;
+    const aborted = page.waitForEvent('requestfailed', {
+      predicate: (r) => r.postDataJSON()?.action === 'operation_wait',
+    });
+    await page.getByRole('button', { name: '收起当前结果' }).click();
+    await aborted;
+    await expect(page.locator('.result')).toHaveCount(0);
+  } finally {
+    release();
+  }
+});

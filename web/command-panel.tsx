@@ -75,16 +75,21 @@ export function CommandPanel({
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
     if (result?.status !== 'running' || pollIssue === result.id) return;
+    const controller = new AbortController();
     let active = true;
     let waiting = false;
     const timer = setInterval(() => {
       if (waiting) return;
       waiting = true;
-      void call('operation_wait', {
-        operationId: result.id,
-        waitMs: 0,
-        leaseToken: result.leaseToken,
-      })
+      void call(
+        'operation_wait',
+        {
+          operationId: result.id,
+          waitMs: 0,
+          leaseToken: result.leaseToken,
+        },
+        controller.signal,
+      )
         .then((value) => {
           const next = readResult(value, result.id);
           if (active)
@@ -104,6 +109,7 @@ export function CommandPanel({
     }, 2000);
     return () => {
       active = false;
+      controller.abort();
       clearInterval(timer);
     };
   }, [result?.id, result?.status, result?.leaseToken, pollIssue]);
