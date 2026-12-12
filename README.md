@@ -27,7 +27,7 @@ node dist/cli.js release web01 --lease LEASE_TOKEN
 
 用 `acquire` 返回的完整连接键和当前令牌。并行 SSH 使用 `web01~logs` 等独立连接键。 `exec` 保留当前 Shell；`subshell-exec` / `subshell-batch` 不共享环境。释放只归还输入权。结果为 `unknown` 时先核实，不自动重跑；查同一请求时保留原 `requestId`。
 
-MCP 使用 stdio：`node /绝对路径/dist/mcp.js`。直接发 `config_save` 必须传 `expectedRevision`；`call state` 可读 `configRevision`，历史配置文件导入时用 `--config-revision REV` 防止覆盖后来的改动。裸 `config --config-file FILE` 是完整替换。
+MCP 使用 stdio：`node /绝对路径/dist/mcp.js`。用 `config --snapshot` 导出配置和版本，编辑其中的 `config` 后用 `config --config-file FILE` 导回，过期快照会被拒绝。裸配置文件导入是完整替换；直接调 `config_save` 需传 `expectedRevision`。
 
 ## 文件
 

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -281,5 +283,44 @@ test(
     await assert.rejects(() => rpc('acquire', { asset: '127.0.0.1' }, 'CLI-test', f.store), {
       code: 'AMBIGUOUS_ASSET',
     });
+  },
+);
+
+test(
+  'CLI config snapshots preserve the edit revision across export and import',
+  { timeout: 15000 },
+  async (t) => {
+    const f = await localFixture();
+    f.manager.dispose();
+    const config = f.store.config();
+    config.port = await freePort();
+    f.store.saveConfig(config);
+    const server = await startServer(f.store);
+    t.after(async () => {
+      await server.close();
+      await f.cleanup();
+    });
+    assert.deepEqual(await cli(f.root, 'config'), config);
+    const a = await cli(f.root, 'config', '--snapshot');
+    const b = await cli(f.root, 'config', '--snapshot');
+    assert.equal(a.configRevision, b.configRevision);
+    assert.match(a.configRevision, /^[0-9a-f]{64}$/);
+    a.config.leaseSeconds += 50;
+    b.config.maxSshConnections++;
+    const file = path.join(f.root, 'edit.json');
+    await writeFile(file, JSON.stringify(a));
+    const saved = await cli(f.root, 'config', '--config-file', file);
+    assert.equal(saved.leaseSeconds, a.config.leaseSeconds);
+    await writeFile(file, JSON.stringify(b));
+    await assert.rejects(cli(f.root, 'config', '--config-file', file), (error: unknown) => {
+      return (
+        typeof error === 'object' &&
+        error !== null &&
+        'stderr' in error &&
+        typeof error.stderr === 'string' &&
+        JSON.parse(error.stderr).error.code === 'CONFIG_CONFLICT'
+      );
+    });
+    assert.deepEqual(await cli(f.root, 'config'), a.config);
   },
 );

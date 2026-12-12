@@ -22,7 +22,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
   bastion-bridge result OPERATION [--cursor N]
   bastion-bridge import ASSET --socket TMUX_SOCKET --name TMUX_SESSION
-  bastion-bridge config [--config-file FILE [--config-revision REV]]
+  bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV]]
   bastion-bridge call ACTION [--args-file FILE]
 
 输出均为 JSON。密码/验证码只能由私有文件读取，不提供命令行明文参数。
@@ -43,6 +43,7 @@ async function main() {
       name: { type: 'string' },
       'config-file': { type: 'string' },
       'config-revision': { type: 'string' },
+      snapshot: { type: 'boolean' },
       'args-file': { type: 'string' },
       'commands-file': { type: 'string' },
       submit: { type: 'boolean' },
@@ -122,10 +123,21 @@ async function main() {
     action = 'import';
     args = { asset, socket: v.socket, name: v.name };
   } else if (command === 'config') {
+    if (v.snapshot && v['config-file'])
+      throw new ToolError('INVALID_REQUEST', '--snapshot 仅用于导出配置。');
     action = v['config-file'] ? 'config_save' : 'state';
-    args = v['config-file']
-      ? { config: JSON.parse(fs.readFileSync(v['config-file'], 'utf8')) }
-      : {};
+    if (v['config-file']) {
+      const source: unknown = JSON.parse(fs.readFileSync(v['config-file'], 'utf8'));
+      if (source && typeof source === 'object' && 'configRevision' in source) {
+        if (
+          !('config' in source) ||
+          typeof source.configRevision !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(source.configRevision)
+        )
+          throw new ToolError('INVALID_CONFIG', '配置快照缺少有效的配置或版本。');
+        args = { config: source.config, expectedRevision: source.configRevision };
+      } else args = { config: source };
+    }
   } else if (command === 'call') {
     action = p[1];
     args = v['args-file'] ? JSON.parse(fs.readFileSync(v['args-file'], 'utf8')) : {};
@@ -133,17 +145,19 @@ async function main() {
   await ensureDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.
-    args.expectedRevision = v['config-revision'] ?? (await rpc('state', {})).configRevision;
+    args.expectedRevision =
+      v['config-revision'] ?? args.expectedRevision ?? (await rpc('state', {})).configRevision;
   }
   const result = isStreamAction(action)
     ? await streamRpc(action, args, 'CLI')
     : await rpc(action, args);
   if (command === 'start') process.stdout.write(JSON.stringify({ webUrl: result.webUrl }) + '\n');
-  else
+  else if (command === 'config' && !v['config-file']) {
+    const { config, configRevision } = result;
     process.stdout.write(
-      JSON.stringify(command === 'config' && !v['config-file'] ? result.config : result, null, 2) +
-        '\n',
+      JSON.stringify(v.snapshot ? { config, configRevision } : config, null, 2) + '\n',
     );
+  } else process.stdout.write(JSON.stringify(result, null, 2) + '\n');
 }
 main().catch((e) => {
   process.stderr.write(
