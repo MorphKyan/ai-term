@@ -636,3 +636,15 @@ test('a malformed snapshot does not erase the last usable workspace', async ({ p
   await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('a silent initial state stream offers recovery', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class {} as typeof EventSource;
+    window.EventSource.prototype.close = () => {};
+  });
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.getByText('正在连接本机会话后台…')).toBeVisible();
+  await page.clock.fastForward(8100);
+  await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
+});

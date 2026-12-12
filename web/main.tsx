@@ -90,6 +90,7 @@ function App() {
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
     const events = new EventSource('/api/events');
+    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
     events.onmessage = (event) => {
       try {
         const next = JSON.parse(event.data);
@@ -102,15 +103,21 @@ function App() {
           !next.portalCredentials
         )
           throw new Error('invalid snapshot');
+        clearTimeout(initialTimeout);
         setState(next);
         setStateStream('online');
       } catch {
         setStateStream('reconnecting');
       }
     };
-    events.onerror = () =>
+    events.onerror = () => {
+      clearTimeout(initialTimeout);
       setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
-    return () => events.close();
+    };
+    return () => {
+      clearTimeout(initialTimeout);
+      events.close();
+    };
   }, [connectionAttempt]);
   useEffect(() => {
     if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
