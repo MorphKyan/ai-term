@@ -616,6 +616,7 @@ test('takeover shows remote directories and file counts beside the terminal', as
     await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
     await filter.fill('DEMO');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    await expect(panel.getByText('匹配 1 项', { exact: false })).toBeVisible();
     await panel.getByTitle('上级目录').click();
     await expect(filter).toHaveValue('');
     await expect(panel).toContainText('1 个目录');
@@ -684,4 +685,78 @@ test('assets remain selectable when the snapshot has no session rows', async ({
   await page.goto('/');
   await expect(page.locator('.asset-body').getByText('demo', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+});
+
+test('signed-out SFTP makes no file requests while showing the login step', async ({ page }) => {
+  const fileRequests: string[] = [];
+  await page.route('**/api/files', (route) => {
+    fileRequests.push(route.request().url());
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  try {
+    await expect(page.getByRole('button', { name: '登录门户以连接 SFTP' })).toBeVisible();
+    await page.clock.install();
+    await page.clock.fastForward(2500);
+    expect(fileRequests).toEqual([]);
+  } finally {
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+  }
+});
+
+test('SFTP does not overlap slow polls or repeat a directory submission', async ({
+  page,
+  request,
+}) => {
+  const state = await (await request.get('/api/state')).json();
+  state.portal[state.config.assets[0].bastion] = { status: 'logged_in' };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  let statusCalls = 0;
+  let listCalls = 0;
+  let releasePoll!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releasePoll = resolve;
+  });
+  await page.route('**/api/files', async (route) => {
+    const { action, remotePath } = JSON.parse(
+      decodeURIComponent(route.request().headers()['x-file-request']),
+    );
+    if (action === 'status') {
+      statusCalls++;
+      await held;
+      return route.fulfill({ status: 502, contentType: 'text/html', body: '<b>gateway</b>' });
+    }
+    if (remotePath === '/only-once') listCalls++;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByRole('button', { name: '接管终端', exact: true }).click();
+  try {
+    const panel = page.getByLabel('SFTP 文件');
+    await expect.poll(() => statusCalls).toBe(1);
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+    await page.clock.fastForward(6000);
+    expect(statusCalls).toBe(1);
+    await panel.getByLabel('远程目录').fill('/only-once');
+    await panel.locator('form').evaluate((form: HTMLFormElement) => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+    expect(listCalls).toBe(1);
+    releasePoll();
+    await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+  } finally {
+    releasePoll();
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+  }
 });

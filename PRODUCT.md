@@ -28,3 +28,32 @@ This branch uses numbered, independently reviewable milestones rather than produ
 - With reduced motion enabled, buttons and switch controls do not animate. Tab navigation leaves a visible keyboard focus ring.
 
 Run `npm ci` and `npm run verify` from Linux/WSL with Node 24, tmux, OpenSSH, flock and Chromium. The browser suite uses synthetic sessions and file fixtures. A green suite is not proof of compatibility with a real portal or deployment. No provider credentials or live connection are needed.
+
+## Iterations 11–30
+
+These milestones build on the subsequent takeover/state-stream fix already present on the branch.
+
+| Iteration | Outcome                      | Acceptance                                                               |
+| --------- | ---------------------------- | ------------------------------------------------------------------------ |
+| 11        | Typed SFTP paths             | Type a directory and click Open without losing the draft                 |
+| 12        | Directory-scoped search      | Navigating successfully clears the previous directory's filter           |
+| 13        | Signed-out SFTP state        | Login affordance without edit-status requests while signed out           |
+| 14        | Single-flight polling        | Slow edit-status calls do not overlap or survive panel unmount           |
+| 15        | Single-flight file actions   | Duplicate handlers cannot enqueue another operation while one is running |
+| 16        | Separate status errors       | Edit-status failures do not overwrite file-action feedback               |
+| 17        | Readable file errors         | Unexpected HTML does not appear in file error messages                   |
+| 18        | First-run empty state        | Unconfigured workspace directs the user to Add asset                     |
+| 19        | Escape dismisses dialogs     | Config still prompts before discarding changes                           |
+| 20        | Restore launcher focus       | Closing the modal returns focus to its opener                            |
+| 21        | Preserved snapshots          | A malformed event does not erase the last usable view                    |
+| 22        | Silent stream recovery       | No initial snapshot offers a retry after 8 seconds                       |
+| 23        | Partial snapshot orientation | Assets remain visible without corresponding session rows                 |
+| 24        | Hidden selections            | Users can see which selections are excluded from the batch               |
+| 25        | Accessible current item      | Viewed asset is distinct from batch selection                            |
+| 26        | Modal tab loop               | Tab and Shift+Tab stay inside the active dialog                          |
+| 27        | Searchable operation history | Filter results locally by command or identifier                          |
+| 28        | Copy operation ID            | Copy only the explicit identifier on user action                         |
+| 29        | Reduced-motion terminal      | Initial cursor blink respects the system preference                      |
+| 30        | Filter feedback              | SFTP shows the number of matches alongside directory totals              |
+
+File and recovery exercises use mock responses or a local synthetic fixture. No production portal, account, terminal lease rules, or command execution pipeline is changed by this batch.

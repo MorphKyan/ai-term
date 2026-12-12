@@ -181,7 +181,7 @@ export function FilePanel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!busy) void visit(path);
+              if (path.trim() && path !== dir) void visit(path);
             }}
           >
             <button
@@ -224,6 +224,7 @@ export function FilePanel({
           </form>
           <small>
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
+            {term && ` · 匹配 ${visible.length} 项`}
           </small>
           {busy && <small role="status">{busy}</small>}
           {entries.length > 0 && (
