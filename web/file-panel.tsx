@@ -65,7 +65,16 @@ export function FilePanel({
         body: file,
         signal,
       });
-      if (!res.ok) throw new Error((await res.json()).error?.message || '文件操作失败');
+      if (!res.ok) {
+        const failure: unknown = await res.json().catch(() => undefined);
+        const error =
+          failure && typeof failure === 'object' && 'error' in failure ? failure.error : undefined;
+        const message =
+          error && typeof error === 'object' && 'message' in error ? error.message : undefined;
+        throw new Error(
+          typeof message === 'string' && message ? message : '文件操作失败，请检查连接后重试。',
+        );
+      }
       if (action === 'download') {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(await res.blob());

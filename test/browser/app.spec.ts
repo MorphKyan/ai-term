@@ -553,6 +553,12 @@ test('takeover shows remote directories and file counts beside the terminal', as
     const { action, remotePath } = JSON.parse(
       decodeURIComponent(route.request().headers()['x-file-request']),
     );
+    if (action === 'list' && remotePath === '/bad')
+      return route.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: '<strong>proxy detail</strong>',
+      });
     const folder = { type: 'directory', name: 'logs', path: '/logs' };
     const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536 };
     const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
@@ -566,6 +572,10 @@ test('takeover shows remote directories and file counts beside the terminal', as
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   try {
     await expect(panel).toContainText('1 个目录');
+    await panel.getByLabel('远程目录').fill('/bad');
+    await panel.getByRole('button', { name: '打开', exact: true }).click();
+    await expect(panel.getByRole('alert')).toHaveText('文件操作失败，请检查连接后重试。');
+    await expect(panel.getByTitle('logs', { exact: true })).toBeVisible();
     await panel.getByLabel('远程目录').fill('/logs');
     await panel.getByRole('button', { name: '打开', exact: true }).click();
     await expect(panel).toContainText('3 个文件');
