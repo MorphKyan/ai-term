@@ -87,3 +87,15 @@ test('type and name filters compose without hiding original totals', async ({ pa
   await expect(panel.locator('.file-list > div')).toHaveCount(1);
   await expect(panel.getByText('共 3 项 · 匹配 1 项', { exact: false })).toBeVisible();
 });
+
+test('copy directory copies the confirmed path, not a typed unsaved path', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await panel.getByLabel('远程目录').fill('/not-opened');
+  await panel.getByRole('button', { name: '复制目录' }).click();
+  await expect(panel.getByText('已复制当前目录。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/');
+});

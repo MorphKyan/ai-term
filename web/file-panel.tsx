@@ -50,6 +50,7 @@ export function FilePanel({
   const [entryType, setEntryType] = useState('all');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
+  const [copyMessage, setCopyMessage] = useState('');
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -122,6 +123,7 @@ export function FilePanel({
       if (listedDir.current !== normalized) setFilter('');
       listedDir.current = normalized;
       setDir(normalized);
+      setCopyMessage('');
       setPath(normalized);
     },
     [request],
@@ -235,6 +237,19 @@ export function FilePanel({
             <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
               根目录
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(dir);
+                  setCopyMessage('已复制当前目录。');
+                } catch {
+                  setCopyMessage('无法访问剪贴板，请手动复制目录。');
+                }
+              }}
+            >
+              复制目录
+            </button>
             {dir
               .split('/')
               .filter(Boolean)
@@ -258,6 +273,7 @@ export function FilePanel({
             {isFiltered && ` · 匹配 ${visible.length} 项`}
           </small>
           {busy && <small role="status">{busy}</small>}
+          {copyMessage && <small role="status">{copyMessage}</small>}
           {entries.length > 0 && (
             <input
               type="search"
