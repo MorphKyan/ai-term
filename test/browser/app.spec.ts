@@ -8,6 +8,7 @@ test('keyboard focus remains visible and button transitions respect reduced moti
   await page.goto('/');
   const settings = page.getByRole('button', { name: '系统配置' });
   await expect(settings).toHaveCSS('transition-duration', '0s');
+  await expect(page.getByTestId('terminal').locator('.xterm')).toBeVisible();
   let reachedSettings = false;
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('Tab');
