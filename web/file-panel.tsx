@@ -143,7 +143,7 @@ export function FilePanel({
     if (online) void visit('/');
   }, [online, visit]);
   useEffect(() => {
-    if (!online) return;
+    if (!online || collapsed) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function poll() {
@@ -164,7 +164,7 @@ export function FilePanel({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [request, online]);
+  }, [request, online, collapsed]);
   const term = filter.trim().toLowerCase();
   const visible = entries
     .filter(

@@ -151,3 +151,21 @@ test('opening a remote editor requires the explicit Edit button', async ({ page,
   await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
   await expect.poll(() => editRequests).toBe(1);
 });
+
+test('collapsing SFTP pauses status requests and expanding refreshes once', async ({
+  page,
+  request,
+}) => {
+  let count = 0;
+  await page.clock.install();
+  const panel = await files(page, request, (_, action) => {
+    if (action === 'status') count++;
+    return undefined;
+  });
+  await expect.poll(() => count).toBe(1);
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await page.clock.fastForward(6000);
+  expect(count).toBe(1);
+  await page.getByRole('button', { name: 'SFTP ‹' }).click();
+  await expect.poll(() => count).toBe(2);
+});
