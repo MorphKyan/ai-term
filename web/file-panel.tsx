@@ -47,6 +47,7 @@ export function FilePanel({
   const [filter, setFilter] = useState('');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -127,9 +128,12 @@ export function FilePanel({
     async function poll() {
       try {
         const state = await request('status', '/', undefined, controller.signal);
-        if (!controller.signal.aborted) setEdits(state);
-      } catch (e) {
-        if (!controller.signal.aborted) setError(String(e));
+        if (!controller.signal.aborted) {
+          setEdits(state);
+          setStatusUnavailable(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStatusUnavailable(true);
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000);
       }
@@ -264,6 +268,7 @@ export function FilePanel({
       )}
       {error && <small role="alert">{error}</small>}
       <footer>
+        {online && statusUnavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
         {edits.map((e) => (
           <div key={e.remotePath}>
             <b>{e.remotePath}</b> · {e.status}{' '}
