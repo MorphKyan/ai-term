@@ -336,7 +336,10 @@ export function CommandPanel({
             disabled={busy}
             onClick={() =>
               perform(async () => {
-                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id));
+                const next = readResult(await call('operation_read', { operationId: o.id }), o.id);
+                setResult((current) =>
+                  current?.id === next.id ? mergeSnapshot(current, next) : next,
+                );
                 setPollIssue(undefined);
               })
             }

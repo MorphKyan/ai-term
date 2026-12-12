@@ -558,3 +558,45 @@ test('terminal sends each size once per lease and resends it on reconnect', asyn
   await disconnect();
   await expect.poll(() => sizes).toEqual([sizes[0], sizes[1], sizes[1], sizes[1]]);
 });
+
+test('reselecting history keeps loaded pages only for the same operation', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(2);
+  const [first, second] = state.operations;
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    actions.push(action);
+    const result =
+      args.operationId === second.id
+        ? { ...second, output: 'new', cursor: 3, truncated: false }
+        : args.cursor === 5
+          ? { ...first, output: ' world', cursor: 11, truncated: false }
+          : {
+              ...first,
+              output: 'hello',
+              cursor: 5,
+              truncated: true,
+              message: actions.length > 1 ? 'Updated snapshot' : '',
+            };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (2)', { exact: true }).click();
+  const entries = page.locator('.history > button');
+  const more = page.getByRole('button', { name: '读取后续输出' });
+  const output = page.locator('.result pre');
+  await entries.first().click();
+  await more.click();
+  await expect(output).toHaveText('hello world');
+  await entries.first().click();
+  await expect(page.locator('.result')).toContainText('Updated snapshot');
+  await expect(output).toHaveText('hello world');
+  await expect(more).toBeHidden();
+  await entries.nth(1).click();
+  await expect(output).toHaveText('new');
+  expect(actions).toEqual(Array(4).fill('operation_read'));
+});
