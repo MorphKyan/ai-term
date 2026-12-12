@@ -422,3 +422,17 @@ test('dismissing a running result aborts its pending status request', async ({ p
     release();
   }
 });
+
+test('terminal accepts valid output after malformed frames', async ({ page, request }) => {
+  await workspace(page, request);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    socket.send('{malformed');
+    socket.send(JSON.stringify({ type: 'output', text: 12 }));
+    socket.send(JSON.stringify({ type: 'snapshot', text: 'terminal is still usable' }));
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('terminal')).toContainText('terminal is still usable');
+  expect(errors).toEqual([]);
+});

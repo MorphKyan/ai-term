@@ -74,22 +74,30 @@ export function WebTerminal({
       };
       connection.onmessage = (event) => {
         if (socket !== connection) return;
-        const message = JSON.parse(event.data);
-        if (message.type === 'snapshot') {
-          terminal.reset();
-          terminal.write(message.text.replace(/\n\s*$/, '').replace(/\r?\n/g, '\r\n'));
+        let message: { type?: string; text?: string; message?: string } | null;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
         }
-        if (message.type === 'output')
-          terminal.write(message.text, () => {
+        if (!message || typeof message !== 'object') return;
+        const { text } = message;
+        if (message.type === 'snapshot' && typeof text === 'string') {
+          terminal.reset();
+          terminal.write(text.replace(/\n\s*$/, '').replace(/\r?\n/g, '\r\n'));
+        }
+        if (message.type === 'output' && typeof text === 'string')
+          terminal.write(text, () => {
             if (socket === connection && connection.readyState === WebSocket.OPEN)
               connection.send(
                 JSON.stringify({
                   type: 'ack',
-                  bytes: new TextEncoder().encode(message.text).length,
+                  bytes: new TextEncoder().encode(text).length,
                 }),
               );
           });
-        if (message.type === 'error') report(message.message);
+        if (message.type === 'error' && typeof message.message === 'string')
+          report(message.message);
       };
       connection.onclose = () => {
         if (socket !== connection) return;
