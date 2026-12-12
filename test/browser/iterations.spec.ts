@@ -306,3 +306,17 @@ test('late compact status snapshots do not erase a loaded output page', async ({
   await expect(page.locator('.result strong')).toContainText('已完成');
   await expect(page.locator('.result pre')).toHaveText('hello world');
 });
+
+test('reusing an asset name for a different IP does not restore the old draft', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  await page.goto('/');
+  const command = page.getByLabel('命令', { exact: true });
+  await command.fill('draft for the old host');
+  state.config.assets[0].ip = '192.0.2.80';
+  await page.getByRole('button', { name: '重新连接' }).click();
+  await expect(page.locator('.session-heading')).toContainText('192.0.2.80');
+  await expect(command).toHaveValue('');
+});

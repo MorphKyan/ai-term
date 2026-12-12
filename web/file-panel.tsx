@@ -11,6 +11,44 @@ interface Edit {
   file: string;
   status: string;
 }
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+function readEntries(value: unknown): Entry[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (e): e is Entry =>
+        record(e) &&
+        typeof e.name === 'string' &&
+        typeof e.path === 'string' &&
+        e.path.startsWith('/') &&
+        typeof e.type === 'string' &&
+        typeof e.size === 'number' &&
+        Number.isFinite(e.size) &&
+        typeof e.mtime === 'number' &&
+        Number.isFinite(e.mtime),
+    )
+  ) {
+    throw new Error('目录数据无效，已保留上次读取的内容。');
+  }
+  return value;
+}
+function readEdits(value: unknown): Edit[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (e): e is Edit =>
+        record(e) &&
+        typeof e.remotePath === 'string' &&
+        typeof e.file === 'string' &&
+        typeof e.status === 'string',
+    )
+  ) {
+    throw new Error('无法确认编辑状态。');
+  }
+  return value;
+}
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function compareEntries(a: Entry, b: Entry, order: string) {
   return (
@@ -125,8 +163,8 @@ export function FilePanel({
             return out;
           }, [])
           .join('/');
-      const items = await request('list', normalized);
-      setEntries(items as Entry[]);
+      const items = readEntries(await request('list', normalized));
+      setEntries(items);
       if (listedDir.current !== normalized) setFilter('');
       listedDir.current = normalized;
       setDir(normalized);
@@ -148,7 +186,7 @@ export function FilePanel({
     let timer: number | undefined;
     async function poll() {
       try {
-        const state = await request('status', '/', undefined, controller.signal);
+        const state = readEdits(await request('status', '/', undefined, controller.signal));
         if (!controller.signal.aborted) {
           setEdits(state);
           setStatusUnavailable(false);
@@ -360,7 +398,7 @@ export function FilePanel({
                       onClick={() =>
                         perform('正在打开…', async () => {
                           await request('edit', e.path);
-                          setEdits(await request('status'));
+                          setEdits(readEdits(await request('status')));
                         })
                       }
                     >
@@ -396,7 +434,7 @@ export function FilePanel({
               onClick={() =>
                 perform('停止中…', async () => {
                   await request('stop', e.remotePath);
-                  setEdits(await request('status'));
+                  setEdits(readEdits(await request('status')));
                 })
               }
             >

@@ -57,3 +57,42 @@ These milestones build on the subsequent takeover/state-stream fix already prese
 | 30        | Filter feedback              | SFTP shows the number of matches alongside directory totals              |
 
 File and recovery exercises use mock responses or a local synthetic fixture. No production portal, account, terminal lease rules, or command execution pipeline is changed by this batch.
+
+## Iterations 31–60
+
+All numbered entries change product behavior. Browser tests use staged responses or synthetic local fixtures, never a real bastion.
+
+| Iteration | Change and acceptance                                                                  |
+| --------- | -------------------------------------------------------------------------------------- |
+| 31        | Reload keeps the viewed connection, not its input lease.                               |
+| 32        | Filter enabled and disabled assets; disabled ones cannot join a batch.                 |
+| 33        | Optional name ordering puts numeric suffix 2 before 10.                                |
+| 34        | Clear all batch selections, even those hidden by filters.                              |
+| 35        | Reveal the current asset without changing its selected connection.                     |
+| 36        | Pin assets and filter to favorites; persist only favorite names in the browser.        |
+| 37        | Running-only filtering selects the connection with the running operation.              |
+| 38        | Canceling close does not send a request or end the Shell.                              |
+| 39        | Late close responses cannot override a later asset selection.                          |
+| 40        | Disabled assets explain how to re-enable new connections.                              |
+| 41        | Operation status and text filters work together.                                       |
+| 42        | Load more history on demand without limiting what the search matches.                  |
+| 43        | Finished operations show elapsed duration when timestamps are available.               |
+| 44        | Wrap long output without altering the underlying text.                                 |
+| 45        | Copy only the output already loaded and shown on explicit click.                       |
+| 46        | Keep independent command drafts in memory for each connection; reload clears them.     |
+| 47        | Clear the current draft without affecting other connections.                           |
+| 48        | Refresh an operation by ID without re-executing its command.                           |
+| 49        | A failed poll preserves the last known state and offers a read-only refresh.           |
+| 50        | A shorter status snapshot cannot overwrite already loaded pages.                       |
+| 51        | SFTP breadcrumbs jump directly to an ancestor.                                         |
+| 52        | Resolve relative paths starting at the confirmed directory.                            |
+| 53        | Sort files by size or modification time without querying the remote again.             |
+| 54        | Filter by file type and name without hiding directory totals.                          |
+| 55        | Copy the confirmed directory even if the location field contains an unsubmitted draft. |
+| 56        | Refuse to save HTML or other unexpected payloads as a successful file download.        |
+| 57        | Report a confirmed upload separately from a failed listing refresh.                    |
+| 58        | Require an explicit Edit gesture before opening a remote file in a local editor.       |
+| 59        | Pause status queries while the SFTP panel is collapsed; editing itself continues.      |
+| 60        | Reject malformed file/status data without erasing usable state.                        |
+
+No new packages, authentication flow changes, command execution changes, or deployment.

@@ -169,3 +169,20 @@ test('collapsing SFTP pauses status requests and expanding refreshes once', asyn
   await page.getByRole('button', { name: 'SFTP ‹' }).click();
   await expect.poll(() => count).toBe(2);
 });
+
+test('malformed SFTP data keeps the last valid list and updates status separately', async ({
+  page,
+  request,
+}) => {
+  let invalid = false;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'status') return route.fulfill({ json: { not: 'an edit list' } });
+    if (action === 'list' && invalid) return route.fulfill({ json: [{ name: 'partial' }] });
+    return undefined;
+  });
+  await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+  invalid = true;
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByRole('alert')).toHaveText('目录数据无效，已保留上次读取的内容。');
+  await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
+});

@@ -584,8 +584,8 @@ test('takeover shows remote directories and file counts beside the terminal', as
         contentType: 'text/html',
         body: '<strong>proxy detail</strong>',
       });
-    const folder = { type: 'directory', name: 'logs', path: '/logs' };
-    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536 };
+    const folder = { type: 'directory', name: 'logs', path: '/logs', size: 0, mtime: 0 };
+    const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536, mtime: 0 };
     const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
     return route.fulfill({
       json: action === 'list' ? (remotePath === '/' ? [folder] : [part(10), file, part(2)]) : [],
