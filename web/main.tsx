@@ -991,6 +991,8 @@ function App() {
                     await call('config_save', { config });
                     setState(await (await fetch('/api/state')).json());
                     setModal(undefined);
+                    if (config.port !== state.config.port)
+                      setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
                   } finally {
                     setBusy(false);
                   }

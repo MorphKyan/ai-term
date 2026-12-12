@@ -89,3 +89,24 @@ test('the visible cancel button still protects unsaved configuration', async ({
   await page.getByRole('button', { name: '继续编辑' }).click();
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.9');
 });
+
+test('saving a different port reports a pending restart without restarting', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    actions.push(action);
+    state.config = args.config;
+    return route.fulfill({ json: { ok: true, result: state.config } });
+  });
+  await page.route('**/api/state', (route) => route.fulfill({ json: state }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
+  await page.getByLabel('网页端口').fill('9088');
+  await page.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByText('新端口 9088 已保存，重启后台后才会生效。')).toBeVisible();
+  expect(actions).toEqual(['config_save']);
+});
