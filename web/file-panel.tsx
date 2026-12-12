@@ -51,7 +51,7 @@ export function FilePanel({
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const request = useCallback(
-    async (action: string, remotePath = '/', file?: File) => {
+    async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
         method: 'POST',
         headers: {
@@ -61,6 +61,7 @@ export function FilePanel({
           ...(file ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
         body: file,
+        signal,
       });
       if (!res.ok) throw new Error((await res.json()).error?.message || '文件操作失败');
       if (action === 'download') {
@@ -117,20 +118,22 @@ export function FilePanel({
   }, [online, visit]);
   useEffect(() => {
     if (!online) return;
-    let active = true;
+    const controller = new AbortController();
+    let timer: number | undefined;
     async function poll() {
       try {
-        const state = await request('status');
-        if (active) setEdits(state);
+        const state = await request('status', '/', undefined, controller.signal);
+        if (!controller.signal.aborted) setEdits(state);
       } catch (e) {
-        if (active) setError(String(e));
+        if (!controller.signal.aborted) setError(String(e));
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000);
       }
     }
     void poll();
-    const timer = setInterval(poll, 2000);
     return () => {
-      active = false;
-      clearInterval(timer);
+      controller.abort();
+      clearTimeout(timer);
     };
   }, [request, online]);
   const term = filter.trim().toLowerCase();
