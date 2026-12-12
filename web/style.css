@@ -937,3 +937,8 @@ select:focus-visible {
     flex: auto;
   }
 }
+
+.result pre.wrap-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

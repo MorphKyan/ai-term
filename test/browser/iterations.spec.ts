@@ -173,3 +173,21 @@ test('history searches all rows while initially rendering only twenty', async ({
   await expect(page.locator('.history > button')).toContainText('fixture command 24');
   await expect(page.locator('.history > button')).toContainText('1.25 秒');
 });
+
+test('output wrap keeps the original text intact', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const result = {
+    ...state.operations[0],
+    output: 'unbroken'.repeat(30),
+    truncated: false,
+    cursor: 240,
+  };
+  await page.route('**/api/rpc', (route) => route.fulfill({ json: { ok: true, result } }));
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByRole('button', { name: '输出自动换行' }).click();
+  await expect(page.locator('.result pre')).toHaveCSS('white-space', 'pre-wrap');
+  await expect(page.locator('.result pre')).toHaveText(result.output);
+});

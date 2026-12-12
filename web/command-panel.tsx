@@ -41,6 +41,7 @@ export function CommandPanel({
   const [subshell, setSubshell] = useState(false);
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
+  const [wrapOutput, setWrapOutput] = useState(false);
   useEffect(() => {
     if (result?.status !== 'running') return;
     let active = true;
@@ -156,7 +157,16 @@ export function CommandPanel({
                 {copiedId === result.id ? '已复制编号' : '复制操作编号'}
               </button>
             </div>
-            <pre>{result.output || '（暂无输出）'}</pre>
+            <button
+              type="button"
+              aria-pressed={wrapOutput}
+              onClick={() => setWrapOutput(!wrapOutput)}
+            >
+              输出自动换行
+            </button>
+            <pre className={wrapOutput ? 'wrap-output' : undefined}>
+              {result.output || '（暂无输出）'}
+            </pre>
             {result.message && <p>{result.message}</p>}
             {result.truncated && (
               <button
