@@ -36,6 +36,7 @@ function App() {
   const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
+  const [runningOnly, setRunningOnly] = useState(false);
   const [assetAvailability, setAssetAvailability] = useState('all');
   const [sortAssets, setSortAssets] = useState(false);
   const [favoriteOnly, setFavoriteOnly] = useState(false);
@@ -299,7 +300,10 @@ function App() {
     ];
     const stats = connectionStats(rows);
     const matching = rows.filter(
-      (row) => (!occupiedOnly || row.lease) && matchesAsset(a, row, query),
+      (row) =>
+        (!occupiedOnly || row.lease) &&
+        (!runningOnly || row.activeOperation) &&
+        matchesAsset(a, row, query),
     );
     const s =
       matching.find((row) => row.activeOperation) ??
@@ -313,7 +317,7 @@ function App() {
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
   const filtering = Boolean(
-    query.trim() || occupiedOnly || favoriteOnly || assetAvailability !== 'all',
+    query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
   );
   const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
@@ -407,6 +411,13 @@ function App() {
             >
               只看收藏
             </button>
+            <button
+              type="button"
+              aria-pressed={runningOnly}
+              onClick={() => setRunningOnly(!runningOnly)}
+            >
+              执行中
+            </button>
             <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
               占用中
             </button>
@@ -462,6 +473,7 @@ function App() {
                   setOccupiedOnly(false);
                   setAssetAvailability('all');
                   setFavoriteOnly(false);
+                  setRunningOnly(false);
                 }}
               >
                 显示当前资产
@@ -489,6 +501,7 @@ function App() {
                   setOccupiedOnly(false);
                   setAssetAvailability('all');
                   setFavoriteOnly(false);
+                  setRunningOnly(false);
                 }}
               >
                 清除筛选

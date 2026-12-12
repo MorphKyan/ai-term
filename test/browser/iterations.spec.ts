@@ -85,3 +85,13 @@ test('favorites persist locally and filter to the saved assets', async ({ page, 
   await page.getByRole('button', { name: '只看收藏' }).click();
   await expect(page.locator('.asset-body strong')).toHaveText(['fixture-2']);
 });
+
+test('the running filter selects the precise busy sibling', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.sessions[1].activeOperation = 'synthetic-job';
+  await page.goto('/');
+  await page.locator('.asset-search').getByRole('button', { name: '执行中', exact: true }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
+  await page.locator('.asset-body').click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+});
