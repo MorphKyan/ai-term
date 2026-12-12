@@ -26,6 +26,10 @@ export function ConfigEditor({
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
       : undefined;
+  const duplicateName = Boolean(
+    asset?.name &&
+    config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
+  );
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -166,11 +170,16 @@ export function ConfigEditor({
                   }
                   <input
                     required={field === 'name' || field === 'ip'}
+                    aria-invalid={field === 'name' && duplicateName ? true : undefined}
+                    aria-describedby={
+                      field === 'name' && duplicateName ? 'duplicate-asset' : undefined
+                    }
                     value={asset[field] ?? ''}
                     onChange={(event) => updateAsset({ [field]: event.target.value || undefined })}
                   />
                 </label>
               ))}
+              {duplicateName && <p id="duplicate-asset">已有同名资产，请改用不同的名称。</p>}
               <label>
                 所属堡垒机
                 <select
