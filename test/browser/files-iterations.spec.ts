@@ -79,3 +79,11 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
   expect(lists).toBe(1);
 });
+
+test('type and name filters compose without hiding original totals', async ({ page, request }) => {
+  const panel = await files(page, request);
+  await panel.getByLabel('文件类型').selectOption('file');
+  await panel.getByLabel('筛选当前目录文件').fill('omega');
+  await expect(panel.locator('.file-list > div')).toHaveCount(1);
+  await expect(panel.getByText('共 3 项 · 匹配 1 项', { exact: false })).toBeVisible();
+});

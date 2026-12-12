@@ -47,6 +47,7 @@ export function FilePanel({
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
   const [sortOrder, setSortOrder] = useState('name');
+  const [entryType, setEntryType] = useState('all');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [statusUnavailable, setStatusUnavailable] = useState(false);
@@ -157,8 +158,13 @@ export function FilePanel({
   }, [request, online]);
   const term = filter.trim().toLowerCase();
   const visible = entries
-    .filter((entry) => !term || entry.name.toLowerCase().includes(term))
+    .filter(
+      (entry) =>
+        (entryType === 'all' || entry.type === entryType) &&
+        (!term || entry.name.toLowerCase().includes(term)),
+    )
     .sort((a, b) => compareEntries(a, b, sortOrder));
+  const isFiltered = Boolean(term || entryType !== 'all');
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
@@ -249,7 +255,7 @@ export function FilePanel({
           </nav>
           <small>
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
-            {term && ` · 匹配 ${visible.length} 项`}
+            {isFiltered && ` · 匹配 ${visible.length} 项`}
           </small>
           {busy && <small role="status">{busy}</small>}
           {entries.length > 0 && (
@@ -270,6 +276,17 @@ export function FilePanel({
               <option value="name">名称</option>
               <option value="size">大小（降序）</option>
               <option value="mtime">修改时间（最新优先）</option>
+            </select>
+          )}
+          {entries.length > 0 && (
+            <select
+              aria-label="文件类型"
+              value={entryType}
+              onChange={(event) => setEntryType(event.target.value)}
+            >
+              <option value="all">所有类型</option>
+              <option value="directory">仅目录</option>
+              <option value="file">仅文件</option>
             </select>
           )}
           <div className="file-list">
@@ -306,7 +323,7 @@ export function FilePanel({
               </div>
             ))}
             {!busy && !error && !entries.length && <p>空目录</p>}
-            {!busy && !error && term && entries.length > 0 && !visible.length && (
+            {!busy && !error && isFiltered && entries.length > 0 && !visible.length && (
               <p role="status">没有匹配的文件或目录</p>
             )}
           </div>
