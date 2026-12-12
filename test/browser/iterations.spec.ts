@@ -310,6 +310,8 @@ test('late compact status snapshots do not erase a loaded output page', async ({
   await page.clock.fastForward(2200);
   await expect(page.locator('.result strong')).toContainText('已完成');
   await expect(page.locator('.result pre')).toHaveText('hello world');
+  await page.getByRole('button', { name: '刷新操作结果' }).click();
+  await expect(page.locator('.result pre')).toHaveText('hello world');
 });
 
 test('reusing an asset name for a different IP does not restore the old draft', async ({

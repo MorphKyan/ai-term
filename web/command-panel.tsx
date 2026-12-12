@@ -20,6 +20,11 @@ function readResult(value: unknown, expectedId?: string): OperationResult {
   }
   throw new Error('收到无效的操作结果，已保留之前的内容。');
 }
+function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
+  return next.cursor < previous.cursor
+    ? { ...next, output: previous.output, cursor: previous.cursor, truncated: previous.truncated }
+    : next;
+}
 function elapsed(operation: Operation) {
   const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
   if (!Number.isFinite(ms) || ms < 0) return '';
@@ -95,9 +100,7 @@ export function CommandPanel({
           if (active)
             setResult((r) => {
               if (r?.id !== result.id || r.status !== 'running') return r;
-              return next.cursor < r.cursor
-                ? { ...next, output: r.output, cursor: r.cursor, truncated: r.truncated }
-                : next;
+              return mergeSnapshot(r, next);
             });
         })
         .catch(() => {
@@ -249,7 +252,9 @@ export function CommandPanel({
                     await call('operation_read', { operationId: result.id }),
                     result.id,
                   );
-                  setResult(next);
+                  setResult((current) =>
+                    current?.id === next.id ? mergeSnapshot(current, next) : current,
+                  );
                   setPollIssue(undefined);
                 })
               }
