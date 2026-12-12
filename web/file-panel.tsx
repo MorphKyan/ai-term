@@ -480,12 +480,19 @@ export function FilePanel({
             <b>{e.remotePath}</b> · {e.status}{' '}
             <button
               disabled={!!busy}
-              onClick={() =>
-                perform('停止中…', async () => {
+              onClick={() => {
+                if (
+                  (e.status === '待同步' ||
+                    e.status === '上传中' ||
+                    e.status.startsWith('同步失败')) &&
+                  !window.confirm(`停止 ${e.remotePath} 的同步？未同步的修改可能丢失。`)
+                )
+                  return;
+                void perform('停止中…', async () => {
                   await request('stop', e.remotePath);
                   setStatusRevision((n) => n + 1);
-                })
-              }
+                });
+              }}
             >
               停止同步
             </button>

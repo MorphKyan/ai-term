@@ -229,3 +229,20 @@ test('a collapsed file panel shows last-known edit activity', async ({ page, req
   await panel.getByRole('button', { name: '收起文件面板' }).click();
   await expect(page.getByRole('button', { name: 'SFTP ‹ · 上次检查：1 项编辑' })).toBeVisible();
 });
+
+test('canceling the unsynced edit warning does not send a stop request', async ({
+  page,
+  request,
+}) => {
+  let stops = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'stop') stops++;
+    return action === 'status'
+      ? route.fulfill({ json: [{ remotePath: '/alpha.txt', file: 'fixture', status: '待同步' }] })
+      : undefined;
+  });
+  await expect(panel.getByText('待同步', { exact: false })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await panel.getByRole('button', { name: '停止同步' }).click();
+  expect(stops).toBe(0);
+});
