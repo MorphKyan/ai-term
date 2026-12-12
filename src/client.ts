@@ -9,6 +9,18 @@ import type { SftpProgress } from './core/sftp.js';
 import { Store } from './core/store.js';
 import { ToolError } from './shared.js';
 
+const rpcEnvelope = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), result: z.unknown().nonoptional() }),
+  z.strictObject({
+    ok: z.literal(false),
+    error: z.object({
+      code: z.string().min(1),
+      message: z.string(),
+      details: z.unknown().optional(),
+    }),
+  }),
+]);
+
 export function rpc(
   action: string,
   args: unknown = {},
@@ -16,6 +28,16 @@ export function rpc(
   store = new Store(),
 ): Promise<any> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let submitted = false;
+    function fail(error: ToolError) {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    }
+    function disconnected() {
+      fail(new ToolError('RPC_CONNECTION_LOST', '后台回执连接中断，操作结果未知，请先核对状态。'));
+    }
     const req = http.request(
       {
         socketPath: store.socketPath,
@@ -24,24 +46,53 @@ export function rpc(
         headers: { 'Content-Type': 'application/json' },
       },
       (res) => {
+        submitted = true;
         let text = '';
         res.setEncoding('utf8');
-        res.on('error', reject);
-        res.on('data', (chunk) => (text += chunk));
+        res.on('error', disconnected);
+        res.on('aborted', disconnected);
+        res.on('close', disconnected);
+        if (res.statusCode === 413)
+          fail(new ToolError('RPC_REQUEST_TOO_LARGE', '后台请求超过 1 MiB 限制。'));
+        res.on('data', (chunk) => {
+          if (!settled) text += chunk;
+        });
         res.on('end', () => {
+          if (settled) return;
           try {
-            const result = JSON.parse(text);
-            if (result.ok) resolve(result.result);
-            else
-              reject(new ToolError(result.error.code, result.error.message, result.error.details));
-          } catch (e) {
-            reject(e);
+            const reply = rpcEnvelope.parse(JSON.parse(text));
+            if (!reply.ok) {
+              const { code, message, details } = reply.error;
+              return fail(new ToolError(code, message, details));
+            }
+            settled = true;
+            resolve(reply.result);
+          } catch {
+            fail(
+              new ToolError(
+                'INVALID_RPC_RESPONSE',
+                '后台回执格式无效，操作结果未知，请先核对状态。',
+              ),
+            );
           }
         });
       },
     );
-    req.on('error', () => reject(new ToolError('DAEMON_UNAVAILABLE', '后台未运行。')));
-    req.setTimeout(70000, () => req.destroy());
+    req.on('finish', () => {
+      submitted = true;
+    });
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      // Only a missing or refused socket can signal daemon startup or shutdown.
+      if (!submitted && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED'))
+        return fail(new ToolError('DAEMON_UNAVAILABLE', '后台未运行。'));
+      disconnected();
+    });
+    req.on('close', disconnected);
+    req.setTimeout(70000, () => {
+      if (settled) return;
+      disconnected();
+      req.destroy();
+    });
     req.end(JSON.stringify({ action, args, owner }));
   });
 }
