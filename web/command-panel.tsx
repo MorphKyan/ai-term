@@ -3,6 +3,12 @@ import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
 
+function elapsed(operation: Operation) {
+  const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
+}
+
 export function CommandPanel({
   asset,
   ready,
@@ -218,6 +224,7 @@ export function CommandPanel({
             <span>
               {labels[o.status]}
               {o.exitCode !== null ? ` (${o.exitCode})` : ''}
+              {elapsed(o) && ' · ' + elapsed(o)}
             </span>
           </button>
         ))}

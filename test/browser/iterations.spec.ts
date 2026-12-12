@@ -171,4 +171,5 @@ test('history searches all rows while initially rendering only twenty', async ({
   await expect(page.locator('.history > button')).toHaveCount(25);
   await page.getByLabel('筛选最近操作').fill('fixture-op-24');
   await expect(page.locator('.history > button')).toContainText('fixture command 24');
+  await expect(page.locator('.history > button')).toContainText('1.25 秒');
 });
