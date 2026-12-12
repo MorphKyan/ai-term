@@ -98,6 +98,8 @@ export function FilePanel({
   const [collapsed, collapse] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const actionPending = useRef(false);
+  const uploadController = useRef<AbortController>(undefined);
+  useEffect(() => () => uploadController.current?.abort(), [online]);
   const request = useCallback(
     async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
@@ -298,31 +300,43 @@ export function FilePanel({
                   setUploadDraft(undefined);
                   void perform('正在上传…', async () => {
                     setUploadMessage('');
+                    const controller = new AbortController();
+                    uploadController.current = controller;
                     let completed = 0;
-                    for (const file of files) {
-                      try {
-                        const uploaded = await request(
-                          'upload',
-                          (destination === '/' ? '' : destination) + '/' + file.name,
-                          file,
-                        );
-                        if (uploaded?.ok !== true)
-                          throw new Error('无法确认上传结果，请先刷新目录。');
-                        completed++;
-                      } catch (error) {
-                        setUploadMessage(
-                          `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请刷新目录核对。`,
-                        );
-                        throw error;
-                      }
-                    }
-                    const success =
-                      files.length === 1 ? `${files[0].name} 已上传` : `${completed} 个文件已上传`;
-                    setUploadMessage(success + '。');
                     try {
-                      if (listedDir.current === destination) await list(destination);
-                    } catch {
-                      setUploadMessage(`${success}，但目录未刷新。请使用刷新按钮，不必再上传。`);
+                      for (const file of files) {
+                        try {
+                          controller.signal.throwIfAborted();
+                          const uploaded = await request(
+                            'upload',
+                            (destination === '/' ? '' : destination) + '/' + file.name,
+                            file,
+                            controller.signal,
+                          );
+                          if (uploaded?.ok !== true)
+                            throw new Error('无法确认上传结果，请先刷新目录。');
+                          completed++;
+                        } catch (error) {
+                          setUploadMessage(
+                            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请刷新目录核对。`,
+                          );
+                          throw error;
+                        }
+                      }
+                      controller.signal.throwIfAborted();
+                      const success =
+                        files.length === 1
+                          ? `${files[0].name} 已上传`
+                          : `${completed} 个文件已上传`;
+                      setUploadMessage(success + '。');
+                      try {
+                        if (listedDir.current === destination) await list(destination);
+                      } catch {
+                        setUploadMessage(`${success}，但目录未刷新。请使用刷新按钮，不必再上传。`);
+                      }
+                    } finally {
+                      if (uploadController.current === controller)
+                        uploadController.current = undefined;
                     }
                   });
                 }}

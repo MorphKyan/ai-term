@@ -246,3 +246,43 @@ test('canceling the unsynced edit warning does not send a stop request', async (
   await panel.getByRole('button', { name: '停止同步' }).click();
   expect(stops).toBe(0);
 });
+
+test('releasing the owning session stops a queued batch before its next upload', async ({
+  page,
+  request,
+}) => {
+  const uploads: string[] = [];
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'upload') return undefined;
+    uploads.push(path);
+    return held.then(() => route.fulfill({ json: { ok: true } })).catch(() => undefined);
+  });
+  try {
+    await panel
+      .locator('input[type=file]')
+      .setInputFiles(
+        ['first', 'second'].map((name) => ({
+          name: name + '.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from(name),
+        })),
+      );
+    await panel.getByRole('button', { name: '确认上传' }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    const failed = page.waitForEvent('requestfailed', {
+      predicate: (r) =>
+        r.url().endsWith('/api/files') &&
+        Boolean(r.headers()['x-file-request']?.includes('upload')),
+    });
+    await page.getByRole('button', { name: '释放', exact: true }).click();
+    await failed;
+    await expect(panel).toBeHidden();
+    expect(uploads).toEqual(['/first.txt']);
+  } finally {
+    finish();
+  }
+});
