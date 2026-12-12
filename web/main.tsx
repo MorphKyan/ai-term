@@ -435,6 +435,7 @@ function App() {
                   />
                   <button
                     className="asset-body"
+                    aria-current={assetOf(asset) === a.name ? 'true' : undefined}
                     onClick={() => {
                       setAsset(s.asset);
                     }}

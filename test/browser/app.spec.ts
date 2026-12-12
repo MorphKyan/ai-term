@@ -464,6 +464,7 @@ test('asset filters and script monitor follow the selected terminal', async ({ p
   await search.fill('DEMO');
   const card = page.locator('.asset').filter({ hasText: 'demo' }).first();
   await expect(card).toBeVisible();
+  await expect(card.locator('.asset-body')).toHaveAttribute('aria-current', 'true');
   await search.fill('127.0.0.1');
   await page.getByRole('checkbox', { name: '选择 demo', exact: true }).check();
   await search.fill('no-such-asset');
