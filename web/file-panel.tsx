@@ -51,6 +51,7 @@ export function FilePanel({
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
+  const [uploadMessage, setUploadMessage] = useState('');
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -225,8 +226,22 @@ export function FilePanel({
                 e.target.value = '';
                 if (file)
                   void perform('正在上传 ' + file.name, async () => {
-                    await request('upload', (dir === '/' ? '' : dir) + '/' + file.name, file);
-                    await list(dir);
+                    setUploadMessage('');
+                    const uploaded = await request(
+                      'upload',
+                      (dir === '/' ? '' : dir) + '/' + file.name,
+                      file,
+                    );
+                    if (uploaded?.ok !== true)
+                      throw new Error('无法确认上传结果，请先刷新目录再决定是否重试。');
+                    setUploadMessage(`${file.name} 已上传。`);
+                    try {
+                      await list(dir);
+                    } catch {
+                      setUploadMessage(
+                        `${file.name} 已上传，但目录未刷新。请使用刷新按钮，不必再上传。`,
+                      );
+                    }
                   });
               }}
             />
@@ -280,6 +295,7 @@ export function FilePanel({
           </small>
           {busy && <small role="status">{busy}</small>}
           {copyMessage && <small role="status">{copyMessage}</small>}
+          {uploadMessage && <small role="status">{uploadMessage}</small>}
           {entries.length > 0 && (
             <input
               type="search"

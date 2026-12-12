@@ -117,3 +117,22 @@ test('download accepts binary payloads but never saves a proxy HTML page', async
   await panel.getByRole('button', { name: '下载 omega.txt' }).click();
   expect((await downloaded).suggestedFilename()).toBe('omega.txt');
 });
+
+test('an upload is not reported as failed just because the directory refresh fails', async ({
+  page,
+  request,
+}) => {
+  let sent = 0;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'upload') {
+      sent++;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return action === 'list' && sent ? route.fulfill({ status: 502 }) : undefined;
+  });
+  await panel
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('mock') });
+  await expect(panel.getByText('new.txt 已上传，但目录未刷新。', { exact: false })).toBeVisible();
+  expect(sent).toBe(1);
+});
