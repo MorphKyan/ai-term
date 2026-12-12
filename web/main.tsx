@@ -37,6 +37,7 @@ function App() {
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [assetAvailability, setAssetAvailability] = useState('all');
+  const [sortAssets, setSortAssets] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
@@ -288,6 +289,8 @@ function App() {
       matching[0];
     return s ? [{ a, index, s, stats }] : [];
   });
+  if (sortAssets)
+    visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const visibleSelection = enabledNames.filter((name) => selected.includes(name));
   const filtering = Boolean(query.trim() || occupiedOnly || assetAvailability !== 'all');
@@ -390,6 +393,13 @@ function App() {
               <option value="enabled">已启用</option>
               <option value="disabled">已停用</option>
             </select>
+            <button
+              type="button"
+              aria-pressed={sortAssets}
+              onClick={() => setSortAssets(!sortAssets)}
+            >
+              按名称排序
+            </button>
             <button
               disabled={!enabledNames.length}
               onClick={() => {
