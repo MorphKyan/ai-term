@@ -64,3 +64,15 @@ test('batch selection can be cleared even when the selected asset is hidden', as
   await page.getByLabel('搜索资产').clear();
   await expect(page.getByRole('checkbox', { name: '选择 demo', exact: true })).not.toBeChecked();
 });
+
+test('reveal current clears filters without changing the selected connection', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/?asset=demo~scratch');
+  await page.getByLabel('搜索资产').fill('fixture');
+  await page.getByRole('button', { name: '显示当前资产' }).click();
+  await expect(page.getByLabel('搜索资产')).toHaveValue('');
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+});

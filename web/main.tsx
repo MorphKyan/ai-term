@@ -424,6 +424,20 @@ function App() {
               串行登录 ({visibleSelection.length})
             </button>
           </div>
+          {filtering &&
+            configAsset &&
+            !visibleAssets.some(({ a }) => a.name === configAsset.name) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setOccupiedOnly(false);
+                  setAssetAvailability('all');
+                }}
+              >
+                显示当前资产
+              </button>
+            )}
           {selected.length > 0 && (
             <button type="button" onClick={() => setSelected([])}>
               取消全部勾选 ({selected.length})
