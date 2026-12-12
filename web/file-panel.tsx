@@ -32,6 +32,7 @@ export function FilePanel({
   const [dir, setDir] = useState('/');
   const [path, setPath] = useState('/');
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [filter, setFilter] = useState('');
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -117,6 +118,10 @@ export function FilePanel({
       clearInterval(timer);
     };
   }, [request]);
+  const term = filter.trim().toLowerCase();
+  const visible = term
+    ? entries.filter((entry) => entry.name.toLowerCase().includes(term))
+    : entries;
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
@@ -188,8 +193,17 @@ export function FilePanel({
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
           </small>
           {busy && <small role="status">{busy}</small>}
+          {entries.length > 0 && (
+            <input
+              type="search"
+              aria-label="筛选当前目录文件"
+              placeholder="按名称筛选当前目录"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          )}
           <div className="file-list">
-            {entries.map((e) => (
+            {visible.map((e) => (
               <div key={e.path}>
                 <button
                   title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
@@ -222,6 +236,9 @@ export function FilePanel({
               </div>
             ))}
             {!busy && !error && !entries.length && <p>空目录</p>}
+            {!busy && !error && term && entries.length > 0 && !visible.length && (
+              <p role="status">没有匹配的文件或目录</p>
+            )}
           </div>
         </>
       )}

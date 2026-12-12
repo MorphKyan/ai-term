@@ -485,6 +485,13 @@ test('takeover shows remote directories and file counts beside the terminal', as
     await panel.getByText('logs').click();
     await expect(panel).toContainText('1 个文件');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    const filter = panel.getByLabel('筛选当前目录文件');
+    await filter.fill('not-found.txt');
+    await expect(panel.getByText('没有匹配的文件或目录')).toBeVisible();
+    await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
+    await filter.fill('DEMO');
+    await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
+    await filter.clear();
     await panel.getByTitle('上级目录').click();
     await expect(panel).toContainText('1 个目录');
   } finally {
