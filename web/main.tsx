@@ -748,6 +748,12 @@ function App() {
             role="dialog"
             aria-modal="true"
             aria-label="配置与连接"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing || busy) return;
+              event.preventDefault();
+              if (modal === 'config') setCloseRequest((n) => n + 1);
+              else setModal(undefined);
+            }}
             className={`modal ${modal === 'config' ? 'wide' : ''}`}
           >
             <div className="section-top">

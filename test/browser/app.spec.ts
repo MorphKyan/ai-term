@@ -409,6 +409,8 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户用户名')).toHaveValue('tester');
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
+  await modal.getByLabel('门户密码').press('Escape');
+  await expect(modal).toBeHidden();
 });
 
 test('asset switches control access from the sidebar and the header', async ({ page, request }) => {
