@@ -203,6 +203,31 @@ test('identical history entries expose their operation IDs before opening a resu
   await expect(page.locator('.result')).toHaveCount(0);
 });
 
+test('history day filter follows browser time and clears without opening a result', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const midnight = await page.evaluate(() => new Date(2026, 0, 1).getTime());
+  const [, first, second] = operations(3);
+  state.operations = [
+    { ...first, createdAt: midnight, finishedAt: midnight + 5 },
+    { ...second, createdAt: midnight - 1000, finishedAt: midnight - 995 },
+  ];
+  await page.goto('/');
+  await page.getByText('最近操作 (2)', { exact: true }).click();
+  const rows = page.locator('.history > button');
+  const day = page.getByLabel('开始日期（本地时间）');
+  await day.fill('2025-12-31');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('2025-12-31 23:59:59');
+  await expect(rows).toContainText(second.id);
+  await page.getByRole('button', { name: '清除操作筛选' }).click();
+  await expect(day).toHaveValue('');
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('.result')).toHaveCount(0);
+});
+
 test('history execution environment, status and text filters work together', async ({
   page,
   request,

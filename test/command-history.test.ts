@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '../src/shared.js';
-import { filterHistory, mergeSnapshot } from '../web/command-history.js';
+import { filterHistory, historyTime, mergeSnapshot } from '../web/command-history.js';
 
 test('history distinguishes identical commands by requested directory alongside exit status', () => {
   const base: Operation = {
@@ -59,4 +59,28 @@ test('late reads cannot erase a running operation’s confirmed output loss', ()
   assert.equal(merged.truncated, true);
   assert.deepEqual(mergeSnapshot(delayedPage, poll), merged);
   assert.equal(mergeSnapshot(early, delayedPage).outputDropped, false);
+});
+
+test('history dates use local midnight and narrow other filters without dropping undated rows by default', () => {
+  const midnight = new Date(2026, 0, 1).getTime();
+  const row: Operation = {
+    id: 'first',
+    asset: 'example',
+    command: 'pwd',
+    status: 'completed',
+    exitCode: 1,
+    createdAt: midnight - 1,
+    outputDropped: false,
+    executionMode: 'session',
+  };
+  const later = { ...row, id: 'second', createdAt: midnight };
+  const invalid = { ...row, id: 'third', createdAt: 1e20 };
+  const rows = [later, row, invalid];
+  assert.equal(historyTime(row.createdAt), '2025-12-31 23:59:59');
+  assert.equal(historyTime(midnight), '2026-01-01 00:00:00');
+  assert.equal(historyTime(invalid.createdAt), '');
+  assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'session', '2025-12-31'), [row]);
+  assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'subshell', '2026-01-01'), []);
+  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2026-01-01'), [later]);
+  assert.deepEqual(filterHistory(rows, '', 'all'), rows);
 });

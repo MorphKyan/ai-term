@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolError, type Operation, type OperationResult } from '../src/shared';
-import { executionLabel, filterHistory, mergeSnapshot } from './command-history';
+import { executionLabel, filterHistory, historyTime, mergeSnapshot } from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -50,13 +50,14 @@ export function CommandPanel({
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
   const [historyMode, setHistoryMode] = useState('all');
+  const [historyDay, setHistoryDay] = useState('');
   const [historyLimit, setHistoryLimit] = useState(historyPageSize);
   const firstNewRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (historyLimit > historyPageSize) firstNewRow.current?.focus();
   }, [historyLimit]);
-  const filtering = historyQuery || historyStatus !== 'all' || historyMode !== 'all';
-  const history = filterHistory(operations, historyQuery, historyStatus, historyMode);
+  const filtering = historyQuery || historyDay || historyStatus !== 'all' || historyMode !== 'all';
+  const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
@@ -402,6 +403,19 @@ export function CommandPanel({
             <option value="unspecified">未记录执行环境</option>
           </select>
         )}
+        {operations.length > 0 && (
+          <label>
+            开始日期（本地时间）
+            <input
+              type="date"
+              value={historyDay}
+              onChange={(e) => {
+                setHistoryLimit(historyPageSize);
+                setHistoryDay(e.target.value);
+              }}
+            />
+          </label>
+        )}
         {operations.length > 0 && filtering && (
           <p>
             匹配 {history.length} / {operations.length} 条{' '}
@@ -411,6 +425,7 @@ export function CommandPanel({
                 setHistoryQuery('');
                 setHistoryStatus('all');
                 setHistoryMode('all');
+                setHistoryDay('');
                 setHistoryLimit(historyPageSize);
                 historySearch.current?.focus();
               }}
@@ -455,7 +470,7 @@ export function CommandPanel({
               {o.outputDropped && ' · 部分输出未保存'}
             </span>
             <small className="history-id">
-              操作编号：<span>{o.id}</span>
+              {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
             </small>
           </button>
         ))}

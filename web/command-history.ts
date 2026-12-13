@@ -6,15 +6,31 @@ export function executionLabel(operation: Operation) {
   return '';
 }
 
+// Use the browser's local calendar for both display and the date picker.
+export function historyTime(createdAt: number) {
+  const date = new Date(createdAt);
+  if (!Number.isFinite(date.getTime())) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const day = [
+    String(date.getFullYear()).padStart(4, '0'),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ];
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()];
+  return day.join('-') + ' ' + time.map(pad).join(':');
+}
+
 export function filterHistory(
   operations: Operation[],
   historyQuery: string,
   historyStatus: string,
   historyMode = 'all',
+  historyDay = '',
 ) {
   const historyTerm = historyQuery.trim().toLowerCase();
   return operations.filter(
     (operation) =>
+      (!historyDay || historyTime(operation.createdAt).startsWith(historyDay + ' ')) &&
       (historyMode === 'all' || (operation.executionMode ?? 'unspecified') === historyMode) &&
       (historyStatus === 'all' ||
         operation.status === historyStatus ||
