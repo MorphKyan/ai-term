@@ -1,6 +1,10 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import { setImmediate } from 'node:timers/promises';
+import { registerWebTerminal } from '../src/web-terminal.js';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +24,58 @@ function fixture(t: TestContext, saved: Operation[] = []) {
   });
   return { store, manager };
 }
+
+test(
+  'terminal observes one connection and discards superseded captures',
+  { timeout: 5000 },
+  async (t) => {
+    const { manager, store } = fixture(t);
+    store.saveConfig({
+      ...store.config(),
+      assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+      bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    });
+    const asset = 'demo~logs';
+    manager.sessions.set(asset, {
+      asset,
+      status: 'ready',
+      output: '',
+      cursor: 0,
+      extraSecrets: [],
+      binding: { asset, socket: 'mock', name: 'mock', pane: '%0' },
+      redactor: new Redactor(() => []),
+    });
+    const first = Promise.withResolvers<string>();
+    const capture = t.mock.method(manager.terminal, 'capture', () => first.promise);
+    const list = t.mock.method(manager, 'list');
+    const app = Fastify();
+    await app.register(websocket);
+    registerWebTerminal(app, manager);
+    await app.ready();
+    const frames: string[] = [];
+    const socket = await app.injectWS('/terminal/' + asset);
+    t.after(async () => {
+      socket.terminate();
+      await app.close();
+    });
+    socket.on('message', (data) => frames.push(JSON.parse(String(data)).text));
+    const session = manager.sessions.get(asset)!;
+    manager.emit('change', { asset, status: 'ready' });
+    session.status = 'disconnected';
+    manager.emit('change', { asset, status: session.status });
+    await setImmediate();
+    first.resolve('old screen');
+    await setImmediate();
+    assert.deepEqual(frames, ['等待连接']);
+    assert.equal(capture.mock.callCount(), 1);
+    assert.equal(list.mock.callCount(), 0);
+
+    session.status = 'ready';
+    const stale = manager.snapshot(asset);
+    session.binding = { ...session.binding!, pane: '%1' };
+    await assert.rejects(stale, { code: 'NOT_CONNECTED' });
+  },
+);
 
 test('each file guard sees one fresh asset and gateway snapshot without renewing a lease', (t) => {
   const { manager, store } = fixture(t);

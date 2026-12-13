@@ -11,13 +11,18 @@ export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
     let leaseToken: string | undefined;
     let renewAfter = 0;
     let awaitingPong = false;
-    const initial = manager.list().find((s) => s.asset === asset);
-    let wasVisible = terminalVisible(initial?.status);
+    let wasVisible = false;
+    let snapshotVersion = 0;
     const send = (value: unknown) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(value));
     };
-    const sendSnapshot = async () =>
-      send({ type: 'snapshot', text: await manager.snapshot(asset) });
+    const sendSnapshot = async () => {
+      const version = ++snapshotVersion;
+      const text = await manager.snapshot(asset, (visible) => {
+        wasVisible = visible;
+      });
+      if (version === snapshotVersion) send({ type: 'snapshot', text });
+    };
     const output = (name: string, text: string) => {
       if (name !== asset) return;
       if (socket.bufferedAmount > 1024 * 1024 || pending > 512 * 1024) {

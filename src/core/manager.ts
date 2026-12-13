@@ -749,10 +749,16 @@ export class Manager extends EventEmitter {
       return { resized: true };
     });
   }
-  async snapshot(name: string): Promise<string> {
+  async snapshot(name: string, observeVisibility?: (visible: boolean) => void): Promise<string> {
     const s = this.session(name);
-    if (!s.binding || !terminalVisible(s.status)) return s.message ?? '等待连接';
-    const screen = await this.terminal.capture(s.binding);
+    const visible = terminalVisible(s.status);
+    // Observe the validated session before capture yields, not via a second inventory read.
+    observeVisibility?.(visible);
+    if (!s.binding || !visible) return s.message ?? '等待连接';
+    const binding = s.binding;
+    const screen = await this.terminal.capture(binding);
+    if (this.sessions.get(name) !== s || s.binding !== binding)
+      throw new ToolError('NOT_CONNECTED', '连接已变更。');
     return this.safe(s, screen);
   }
   read(name: string, token: string, cursor?: number) {
