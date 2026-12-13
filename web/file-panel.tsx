@@ -121,7 +121,8 @@ export function FilePanel({
 }) {
   const [dir, setDir] = useState('/');
   const listedDir = useRef('/');
-  const [previousDir, setPreviousDir] = useState<string>();
+  const [recentDirs, setRecentDirs] = useState<string[]>([]);
+  const previousDir = recentDirs[0];
   const [path, setPath] = useState('/');
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -298,7 +299,10 @@ export function FilePanel({
         setFilter('');
         setEntryType('all');
         setRowLimit(100);
-        setPreviousDir(listedDir.current);
+        const previous = listedDir.current;
+        setRecentDirs((recent) =>
+          [previous, ...recent.filter((item) => item !== normalized)].slice(0, 10),
+        );
       }
       listedDir.current = normalized;
       setDir(normalized);
@@ -555,6 +559,23 @@ export function FilePanel({
               >
                 返回上一目录
               </button>
+            )}
+            {recentDirs.length > 1 && (
+              <select
+                aria-label="最近访问的目录"
+                value=""
+                disabled={!!busy}
+                onChange={(event) => visit(event.target.value)}
+              >
+                <option value="" disabled>
+                  最近目录
+                </option>
+                {recentDirs.map((item) => (
+                  <option key={item} value={item}>
+                    {item.split('/').map(fileLabel).join('/')}
+                  </option>
+                ))}
+              </select>
             )}
             <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
               根目录

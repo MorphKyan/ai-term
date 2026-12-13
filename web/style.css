@@ -990,6 +990,9 @@ select:focus-visible {
   overflow: auto;
   flex-shrink: 0;
 }
+.file-path select {
+  width: 7em;
+}
 .file-path button {
   max-width: 100%;
   white-space: nowrap;

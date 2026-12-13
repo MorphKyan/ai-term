@@ -78,6 +78,34 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
 });
 
+test('recent directories track only successful visits and reopen fresh listings', async ({
+  page,
+  request,
+}) => {
+  const reads: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    reads.push(path);
+    if (path === '/missing')
+      return route.fulfill({ status: 404, json: { error: { message: '目录不存在' } } });
+  });
+  const input = panel.getByLabel('远程目录');
+  const recent = panel.getByLabel('最近访问的目录');
+  for (const path of ['/first', '/second', '/third']) {
+    await input.fill(path);
+    await input.press('Enter');
+    await expect(panel.locator('[aria-current="location"]')).toHaveText(path.slice(1));
+  }
+  await input.fill('/missing');
+  await input.press('Enter');
+  await expect(panel.getByRole('alert')).toContainText('目录不存在');
+  await expect(recent.locator('option')).toHaveText(['最近目录', '/second', '/first', '/']);
+  await recent.selectOption('/first');
+  await expect(input).toHaveValue('/first');
+  await expect(recent.locator('option')).toHaveText(['最近目录', '/third', '/second', '/']);
+  expect(reads.slice(-2)).toEqual(['/missing', '/first']);
+});
+
 test('a delayed listing updates the confirmed directory without replacing newer typing', async ({
   page,
   request,
