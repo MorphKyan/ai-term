@@ -323,10 +323,13 @@ for (const confirmed of [true, false]) {
       try {
         await start(['first', 'second', 'third']);
         await expect.poll(() => uploads.length).toBe(2);
+        const progress = panel.getByRole('status').filter({ hasText: '正在上传第' });
+        await expect(progress).toHaveText('正在上传第 2/3 个文件：second.txt（6 B）');
         await panel.getByRole('button', { name: '当前文件结束后停止上传' }).click();
         await expect(
           panel.getByText('正在等待当前文件的上传结果，不再上传剩余文件。'),
         ).toBeVisible();
+        await expect(progress).toHaveCount(0);
         await expect(panel.getByRole('button', { name: '选择上传文件' })).toBeDisabled();
       } finally {
         finish();

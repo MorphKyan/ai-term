@@ -365,6 +365,9 @@ export function FilePanel({
                       for (const file of files) {
                         try {
                           controller.signal.throwIfAborted();
+                          setBusy(
+                            `正在上传第 ${completed + 1}/${files.length} 个文件：${file.name}（${size(file.size)}）`,
+                          );
                           setCanStopBatch(completed + 1 < files.length);
                           const uploaded = await request(
                             'upload',
