@@ -889,9 +889,15 @@ function App() {
                   Boolean(current?.lease) ||
                   current?.status === 'disconnected'
                 }
-                onClick={() =>
-                  portal?.status === 'logged_in' ? sessionAction('reconnect') : setModal('portal')
-                }
+                onClick={() => {
+                  if (portal?.status !== 'logged_in') return setModal('portal');
+                  if (
+                    window.confirm(
+                      `重连 ${asset} 的 SSH 连接？此操作会结束当前 Shell，未保存的工作可能丢失。`,
+                    )
+                  )
+                    void sessionAction('reconnect');
+                }}
                 title="结束当前连接并通过门户重新登录"
               >
                 重连

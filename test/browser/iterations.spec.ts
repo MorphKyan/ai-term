@@ -1361,3 +1361,32 @@ test('oversized commands and directories stay intact and block execution until c
   await expect(run).toBeEnabled();
   await expect(page.getByText(/草稿未截断/)).toHaveCount(0);
 });
+
+test('reconnecting SSH requires confirmation for the selected shell', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.portal[state.config.assets[0].bastion] = {
+    status: 'logged_in',
+    url: 'https://example.invalid',
+  };
+  await page.routeWebSocket(/.*/, () => {});
+  const reconnects: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    if (action === 'reconnect') reconnects.push(args.asset);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/?asset=demo~scratch');
+  const reconnect = page.getByRole('button', { name: '重连', exact: true });
+  let warning = '';
+  page.once('dialog', (dialog) => {
+    warning = dialog.message();
+    return dialog.dismiss();
+  });
+  await reconnect.click();
+  expect(warning).toContain('demo~scratch');
+  expect(warning).toContain('结束当前 Shell');
+  expect(reconnects).toEqual([]);
+  page.once('dialog', (dialog) => dialog.accept());
+  await reconnect.click();
+  await expect.poll(() => reconnects).toEqual(['demo~scratch']);
+});
