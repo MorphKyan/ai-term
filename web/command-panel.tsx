@@ -323,13 +323,7 @@ export function CommandPanel({
   function refreshOperation(id: string, cursor?: number) {
     return perform(async () => {
       const next = await readOperation(id, cursor);
-      setResult((current) => {
-        if (current?.id !== id) return current;
-        if (cursor === undefined) return mergeSnapshot(current, next);
-        // A concurrent poll may have advanced the prefix this page belongs to.
-        if (current.cursor !== cursor) return current;
-        return mergeSnapshot(current, { ...next, output: current.output + next.output });
-      });
+      setResult((current) => (current?.id === id ? mergeSnapshot(current, next, cursor) : current));
       if (cursor === undefined) setPollIssue(undefined);
     });
   }

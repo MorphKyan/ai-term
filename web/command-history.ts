@@ -127,7 +127,13 @@ export function filterHistory(
   return rows;
 }
 
-export function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
+export function mergeSnapshot(
+  previous: OperationResult,
+  next: OperationResult,
+  pageStart?: number,
+): OperationResult {
+  // A poll may have advanced the prefix while this page was in flight.
+  if (pageStart !== undefined && previous.cursor !== pageStart) return previous;
   // Status, loaded prefix and file size can advance independently when reads race a poll.
   const status = previous.status !== 'running' && next.status === 'running' ? previous : next;
   const prefix =
@@ -139,7 +145,8 @@ export function mergeSnapshot(previous: OperationResult, next: OperationResult):
     ...status,
     // Once the cap drops bytes, an earlier page cannot restore them.
     outputDropped: previous.outputDropped || next.outputDropped,
-    output: prefix.output,
+    output:
+      prefix === next && pageStart !== undefined ? previous.output + next.output : prefix.output,
     cursor: prefix.cursor,
     totalBytes,
     truncated: prefix.truncated || totalBytes > prefix.cursor,

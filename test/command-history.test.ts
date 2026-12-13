@@ -110,6 +110,13 @@ test('late reads cannot erase a running operation’s confirmed output loss', ()
   assert.equal(merged.truncated, true);
   assert.deepEqual(mergeSnapshot(delayedPage, poll), merged);
   assert.equal(mergeSnapshot(early, delayedPage).outputDropped, false);
+  const page = { ...delayedPage, output: 'suffix' };
+  assert.deepEqual(mergeSnapshot(poll, page, 6), merged);
+  assert.equal(mergeSnapshot(merged, page, 6), merged);
+  // A page may contain only cleaned control bytes, but its cursor still advances.
+  const cleaned = mergeSnapshot(early, { ...page, output: '' }, 6);
+  assert.equal(cleaned.output, 'prefix');
+  assert.equal(cleaned.cursor, 12);
 });
 
 test('history dates use local midnight and narrow other filters without dropping undated rows by default', () => {
