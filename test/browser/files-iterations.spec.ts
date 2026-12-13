@@ -54,11 +54,11 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await panel.getByLabel('远程目录').fill('/nested/deep');
   await panel.getByRole('button', { name: '打开', exact: true }).click();
   const nav = panel.getByRole('navigation', { name: '目录导航' });
-  await expect(nav.getByRole('button', { name: 'deep' })).toHaveAttribute(
+  await expect(nav.getByRole('button', { name: 'deep', exact: true })).toHaveAttribute(
     'aria-current',
     'location',
   );
-  await nav.getByRole('button', { name: 'nested' }).click();
+  await nav.getByRole('button', { name: 'nested', exact: true }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
   await panel.getByLabel('远程目录').fill('./other');
   await panel.getByLabel('远程目录').press('Enter');
@@ -94,10 +94,11 @@ test('a delayed listing updates the confirmed directory without replacing newer 
     finish();
   }
   await expect(panel.getByText('空目录')).toBeVisible();
-  await expect(panel.getByRole('button', { name: 'nested' })).toHaveAttribute(
-    'aria-current',
-    'location',
-  );
+  await expect(
+    panel
+      .getByRole('navigation', { name: '目录导航' })
+      .getByRole('button', { name: 'nested', exact: true }),
+  ).toHaveAttribute('aria-current', 'location');
   await expect(path).toHaveValue('./nested');
   expect(paths).toEqual(['/', '/nested']);
   await path.press('Enter');
@@ -198,10 +199,11 @@ for (const next of ['navigation', 'a newer file copy']) {
     if (next === 'navigation') {
       await panel.getByLabel('远程目录').fill('/nested');
       await panel.getByLabel('远程目录').press('Enter');
-      await expect(panel.getByRole('button', { name: 'nested' })).toHaveAttribute(
-        'aria-current',
-        'location',
-      );
+      await expect(
+        panel
+          .getByRole('navigation', { name: '目录导航' })
+          .getByRole('button', { name: 'nested', exact: true }),
+      ).toHaveAttribute('aria-current', 'location');
     } else {
       await panel.getByRole('button', { name: '复制路径 alpha.txt' }).click();
       await expect(fileNotice).toBeVisible();
@@ -502,10 +504,11 @@ for (const pending of ['list', 'edit'] as const) {
       const panel = page.getByLabel('SFTP 文件');
       await panel.getByLabel('远程目录').fill('/restored');
       await panel.getByRole('button', { name: '打开', exact: true }).click();
-      await expect(panel.getByRole('button', { name: 'restored' })).toHaveAttribute(
-        'aria-current',
-        'location',
-      );
+      await expect(
+        panel
+          .getByRole('navigation', { name: '目录导航' })
+          .getByRole('button', { name: 'restored', exact: true }),
+      ).toHaveAttribute('aria-current', 'location');
 
       await panel.getByLabel('文件类型').selectOption('file');
       await panel.getByLabel('筛选当前目录文件').fill('.txt');
@@ -606,7 +609,7 @@ for (const confirmed of [true, false]) {
       await panel.getByLabel('远程目录').fill('/nested');
       await panel.getByRole('button', { name: '打开', exact: true }).click();
       const nav = panel.getByRole('navigation', { name: '目录导航' });
-      await expect(nav.getByRole('button', { name: 'nested' })).toHaveAttribute(
+      await expect(nav.getByRole('button', { name: 'nested', exact: true })).toHaveAttribute(
         'aria-current',
         'location',
       );
