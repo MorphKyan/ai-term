@@ -112,3 +112,33 @@ test('CLI session actions require one unambiguous connection before daemon start
     args: { asset: 'web~logs' },
   });
 });
+
+test('CLI key sends one supported control key or rejects the whole request locally', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-key-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const leaseToken = '00000000-0000-4000-8000-000000000001';
+  for (const [code, ...keys] of [
+    ['INVALID_REQUEST', 'Ctrl-C', 'trailing'],
+    ['INVALID_REQUEST'],
+    ['INVALID_KEY', 'constructor'],
+    ['INVALID_KEY', 'Enter Tab'],
+  ]) {
+    await assert.rejects(
+      run(root, 'key', 'web~logs', ...keys, '--lease', leaseToken),
+      (e: Error & { stderr: string }) => {
+        const { error } = JSON.parse(e.stderr);
+        assert.equal(error.code, code);
+        assert.match(error.message, /KEY/);
+        assert.doesNotMatch(e.stderr, /trailing|constructor|Enter Tab|00000000/);
+        return true;
+      },
+    );
+    assert.deepEqual(readdirSync(root), []);
+  }
+  const { stdout } = await run(root, 'key', 'web~logs', 'Enter', '--lease', leaseToken);
+  assert.deepEqual(JSON.parse(stdout), {
+    action: 'key',
+    owner: 'CLI',
+    args: { asset: 'web~logs', key: 'Enter', leaseToken },
+  });
+});

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { rpc, ensureDaemon, stopDaemon, streamRpc } from './client.js';
 import { startServer } from './server.js';
 import { actions, isStreamAction } from './actions.js';
+import { controlKeys } from './core/tmux.js';
 import { configSchema } from './core/store.js';
 import { ToolError } from './shared.js';
 
@@ -18,7 +19,8 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge watch ASSET[~LABEL]
   bastion-bridge connect | reconnect | takeover | release | renew | close | confirm ASSET [--lease TOKEN]
   bastion-bridge send ASSET 'TEXT' --lease TOKEN [--submit]
-  bastion-bridge key ASSET Ctrl-C --lease TOKEN
+  bastion-bridge key ASSET KEY --lease TOKEN
+    KEY: ${controlKeys.join(', ')}
   bastion-bridge read ASSET --lease TOKEN [--cursor N]
   bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
   bastion-bridge result OPERATION [--cursor N]
@@ -234,8 +236,19 @@ async function main() {
     action = 'send';
     args = { asset, leaseToken, text: p[2], submit: v.submit };
   } else if (command === 'key') {
+    if (!leaseToken) throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
+    if (p.length !== 3)
+      throw new ToolError(
+        'INVALID_REQUEST',
+        'key 需要一个 ASSET 和一个 KEY，每次只能发送一个按键。',
+      );
+    if (!controlKeys.includes(p[2]))
+      throw new ToolError('INVALID_KEY', `可用的 KEY：${controlKeys.join('、')}。`);
+    const parsed = actions.key.safeParse({ asset, leaseToken, key: p[2] });
+    if (!parsed.success)
+      throw new ToolError('INVALID_REQUEST', '请检查 key 的 ASSET 和 --lease TOKEN。');
     action = 'key';
-    args = { asset, leaseToken, key: p[2] };
+    args = parsed.data;
   } else if (command === 'read') {
     action = 'read';
     args = { asset, leaseToken, cursor };
