@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ToolError, type Operation, type OperationResult } from '../src/shared';
+import {
+  commandLimit,
+  commandCwdLimit,
+  ToolError,
+  type Operation,
+  type OperationResult,
+} from '../src/shared';
 import { executionLabel, filterHistory, historyTime, mergeSnapshot } from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
@@ -39,6 +45,8 @@ export function CommandPanel({
 }) {
   const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
   const { command, cwd, subshell } = draft;
+  const commandTooLong = command.length > commandLimit;
+  const cwdTooLong = cwd.length > commandCwdLimit;
   function updateDraft(update: Partial<CommandDraft>) {
     const next = { ...draft, ...update };
     rememberDraft(drafts, draftKey, next);
@@ -162,6 +170,8 @@ export function CommandPanel({
         <textarea
           ref={commandInput}
           aria-label="命令"
+          aria-invalid={commandTooLong}
+          aria-describedby={commandTooLong ? 'command-length-error' : undefined}
           value={command}
           onChange={(e) => updateDraft({ command: e.target.value })}
           placeholder="输入前台命令，例如 hostname 或 tail -n 30 /path/to/log"
@@ -170,18 +180,37 @@ export function CommandPanel({
         <div className="command-controls">
           <input
             aria-label="工作目录"
+            aria-invalid={cwdTooLong}
+            aria-describedby={cwdTooLong ? 'cwd-length-error' : undefined}
             value={cwd}
             onChange={(e) => updateDraft({ cwd: e.target.value })}
             placeholder={subshell ? '工作目录（仅本次有效）' : '工作目录（修改后持续保留）'}
           />
           <button
             className="primary"
-            disabled={busy || !command.trim() || !ready || (!subshell && !token)}
+            disabled={
+              busy ||
+              commandTooLong ||
+              cwdTooLong ||
+              !command.trim() ||
+              !ready ||
+              (!subshell && !token)
+            }
             onClick={run}
           >
             {busy ? '等待结果…' : '执行并获取结果'}
           </button>
         </div>
+        {commandTooLong && (
+          <p role="status" id="command-length-error">
+            命令过长（{command.length} / {commandLimit}），请缩短后执行。草稿未截断。
+          </p>
+        )}
+        {cwdTooLong && (
+          <p role="status" id="cwd-length-error">
+            工作目录过长（{cwd.length} / {commandCwdLimit}），请缩短后执行。草稿未截断。
+          </p>
+        )}
         <button
           type="button"
           disabled={busy || (!command && !cwd && !subshell)}

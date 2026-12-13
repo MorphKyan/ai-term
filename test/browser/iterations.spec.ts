@@ -1298,3 +1298,32 @@ test('paging moves focus by a screen of matches without opening or selecting ass
   await expect(page.locator('h1')).toHaveText('demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
 });
+
+test('oversized commands and directories stay intact and block execution until corrected', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/?asset=demo');
+  await page.getByText('高级选项', { exact: true }).click();
+  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
+  const command = page.getByLabel('命令', { exact: true });
+  const cwd = page.getByLabel('工作目录', { exact: true });
+  const run = page.getByRole('button', { name: '执行并获取结果' });
+  const script = '#'.repeat(65534) + '🌲';
+  const path = '/' + 'a'.repeat(4095);
+  await command.fill(script + 'x');
+  await expect(command).toHaveValue(script + 'x');
+  await expect(command).toHaveAccessibleDescription(/命令过长（65537 \/ 65536）/);
+  await expect(run).toBeDisabled();
+  await cwd.fill(path + 'x');
+  await command.fill(script);
+  await expect(command).toHaveAttribute('aria-invalid', 'false');
+  await expect(cwd).toHaveValue(path + 'x');
+  await expect(cwd).toHaveAccessibleDescription(/工作目录过长（4097 \/ 4096）/);
+  await expect(run).toBeDisabled();
+  await cwd.fill(path);
+  await expect(run).toBeEnabled();
+  await expect(page.getByText(/草稿未截断/)).toHaveCount(0);
+});

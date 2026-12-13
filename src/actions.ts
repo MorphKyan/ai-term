@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   accountNamePattern,
+  commandLimit,
+  commandCwdLimit,
   identifierPattern,
   connectionPattern,
   portalCodePattern,
@@ -40,14 +42,14 @@ const remoteFilePath = z
 const command = z
   .string()
   .min(1)
-  .max(65536)
+  .max(commandLimit)
   .regex(/^[^\x00]*$/)
   .describe('完整 Bash 脚本，保留换行和 heredoc，一次提交');
 const execution = {
   asset,
   cwd: z
     .string()
-    .max(4096)
+    .max(commandCwdLimit)
     .regex(/^[^\x00]*$/)
     .optional(),
   requestId,

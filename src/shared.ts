@@ -8,6 +8,10 @@ export function assetOf(key: string) {
 export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
+// RPC string limits count UTF-16 code units, not bytes.
+export const commandLimit = 65536;
+export const commandCwdLimit = 4096;
+
 export interface Bastion {
   id: string;
   name: string;
