@@ -181,3 +181,27 @@ test('bastion filter scopes search and batch selection without switching session
   await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'replica']);
   await expect(page.getByRole('button', { name: '串行登录 (2)' })).toBeEnabled();
 });
+
+test('clear matching filters restores the inventory and focus without losing selection or sort', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo', 'demo~logs'], {}, true);
+  await page.goto('/?asset=demo~logs');
+  const search = page.getByLabel('搜索资产');
+  const reset = page.getByRole('button', { name: '清除筛选' });
+  const sort = page.getByRole('button', { name: '按名称排序' });
+  await sort.click();
+  await expect(reset).toHaveCount(0);
+  await page.getByLabel('选择 replica', { exact: true }).check();
+  await page.getByLabel('按堡垒机筛选资产').selectOption('fixture');
+  await search.fill('demo');
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
+  await reset.press('Enter');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(reset).toHaveCount(0);
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'replica']);
+  await expect(page.getByLabel('选择 replica', { exact: true })).toBeChecked();
+  await expect(sort).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('h1')).toHaveText('demo~logs');
+});

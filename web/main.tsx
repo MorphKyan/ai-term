@@ -547,7 +547,7 @@ function App() {
           <div className="section-top">
             <h2>
               资产会话{' '}
-              <span className="asset-count">
+              <span className="asset-count" aria-live="polite" aria-atomic="true">
                 {filtering && visibleAssets.length + '/'}
                 {state.config.assets.length}
               </span>
@@ -649,6 +649,17 @@ function App() {
             >
               串行登录 ({visibleSelection.length})
             </button>
+            {filtering && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearAssetFilters();
+                  searchInput.current?.focus();
+                }}
+              >
+                清除筛选
+              </button>
+            )}
           </div>
           {filtering &&
             configAsset &&
@@ -693,17 +704,7 @@ function App() {
             <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
           )}
           {state.config.assets.length > 0 && filtering && !visibleAssets.length && (
-            <p className="asset-empty">
-              没有匹配的资产。
-              <button
-                onClick={() => {
-                  clearAssetFilters();
-                  searchInput.current?.focus();
-                }}
-              >
-                清除筛选
-              </button>
-            </p>
+            <p className="asset-empty">没有匹配的资产。</p>
           )}
           <div className="assets" ref={assetList}>
             {visibleAssets.map(({ a, index, s, stats }) => {
