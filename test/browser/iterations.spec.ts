@@ -204,6 +204,35 @@ function operations(count: number) {
   }));
 }
 
+test('scope history search without confusing paths in commands with working directories', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const [a, b] = operations(2);
+  state.operations = [
+    { ...a, command: 'ls /srv/web' },
+    { ...b, cwd: '/srv/web' },
+  ];
+  await page.goto('/');
+  await page.getByText('最近操作 (2)', { exact: true }).click();
+  const scope = page.getByLabel('最近操作搜索范围');
+  const search = page.getByLabel('筛选最近操作');
+  const rows = page.locator('.history > button');
+  await search.fill('/srv/web');
+  await expect(rows).toHaveCount(2);
+  await scope.selectOption('cwd');
+  await expect(rows).toContainText(b.id);
+  await scope.selectOption('command');
+  await expect(rows).toContainText(a.id);
+  await scope.selectOption('id');
+  await expect(rows).toHaveCount(0);
+  await page.getByRole('button', { name: '清除操作筛选' }).click();
+  await expect(scope).toHaveValue('all');
+  await expect(search).toBeFocused();
+  await expect(rows).toHaveCount(2);
+});
+
 test('narrow history rows wrap command previews and working directories without clipping', async ({
   page,
   request,

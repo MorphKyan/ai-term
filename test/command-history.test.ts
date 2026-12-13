@@ -28,6 +28,15 @@ test('history distinguishes identical commands by requested directory alongside 
   assert.deepEqual(filterHistory(rows, 'PWD', 'all'), rows);
   assert.deepEqual(filterHistory(rows, 'FIRST', 'all'), [base]);
 
+  const overlap = [success, { ...base, command: 'ls /srv/Web' }, { ...failure, id: 'web' }];
+  const scoped = (field: 'command' | 'cwd' | 'id', term = ' WEB ', status = 'all') =>
+    filterHistory(overlap, term, status, 'all', '', field);
+  assert.deepEqual(scoped('command'), [overlap[1]]);
+  assert.deepEqual(scoped('cwd'), [success, overlap[2]]);
+  assert.deepEqual(scoped('cwd', 'web', 'nonzero'), [overlap[2]]);
+  assert.deepEqual(scoped('id'), [overlap[2]]);
+  assert.deepEqual(scoped('cwd', '  '), overlap);
+
   const session = { ...success, executionMode: 'session' as const };
   const subshell = { ...failure, executionMode: 'subshell' as const };
   const mixed = [session, subshell, base];

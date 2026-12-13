@@ -13,6 +13,7 @@ import {
   executionLabel,
   filterHistory,
   historyExitCodes,
+  type HistoryField,
   historyTime,
   longestFirst,
   mergeSnapshot,
@@ -129,6 +130,7 @@ export function CommandPanel({
   const historyPanel = useRef<HTMLDetailsElement>(null);
   const historySearch = useRef<HTMLInputElement>(null);
   const [historyQuery, setHistoryQuery] = useState('');
+  const [historyField, setHistoryField] = useState<HistoryField>('all');
   const [historyStatus, setHistoryStatus] = useState('all');
   const [historyMode, setHistoryMode] = useState('all');
   const [historyDay, setHistoryDay] = useState('');
@@ -138,8 +140,20 @@ export function CommandPanel({
   useLayoutEffect(() => {
     if (historyLimit > historyPageSize) firstNewRow.current?.focus();
   }, [historyLimit]);
-  const filtering = historyQuery || historyDay || historyStatus !== 'all' || historyMode !== 'all';
-  const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
+  const filtering =
+    historyField !== 'all' ||
+    historyQuery ||
+    historyDay ||
+    historyStatus !== 'all' ||
+    historyMode !== 'all';
+  const history = filterHistory(
+    operations,
+    historyQuery,
+    historyStatus,
+    historyMode,
+    historyDay,
+    historyField,
+  );
   if (historySort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
   if (historySort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
@@ -464,17 +478,32 @@ export function CommandPanel({
       <details ref={historyPanel} className="history">
         <summary>最近操作 ({operations.length})</summary>
         {operations.length > 0 && (
-          <input
-            type="search"
-            ref={historySearch}
-            aria-label="筛选最近操作"
-            placeholder="按命令、工作目录或操作编号筛选"
-            value={historyQuery}
-            onChange={(event) => {
-              setHistoryLimit(historyPageSize);
-              setHistoryQuery(event.target.value);
-            }}
-          />
+          <>
+            <select
+              aria-label="最近操作搜索范围"
+              value={historyField}
+              onChange={(e) => {
+                setHistoryLimit(historyPageSize);
+                setHistoryField(e.target.value as HistoryField);
+              }}
+            >
+              <option value="all">全部字段</option>
+              <option value="command">仅命令</option>
+              <option value="cwd">仅工作目录</option>
+              <option value="id">仅操作编号</option>
+            </select>
+            <input
+              type="search"
+              ref={historySearch}
+              aria-label="筛选最近操作"
+              placeholder={historyField === 'all' ? '按命令、工作目录或操作编号筛选' : '输入关键词'}
+              value={historyQuery}
+              onChange={(event) => {
+                setHistoryLimit(historyPageSize);
+                setHistoryQuery(event.target.value);
+              }}
+            />
+          </>
         )}
         {operations.length > 0 && (
           <select
@@ -548,6 +577,7 @@ export function CommandPanel({
               type="button"
               onClick={() => {
                 setHistoryQuery('');
+                setHistoryField('all');
                 setHistoryStatus('all');
                 setHistoryMode('all');
                 setHistoryDay('');
@@ -580,7 +610,12 @@ export function CommandPanel({
               )}
             </span>
             <code>
-              <span className="history-command">{commandPreview(o.command, historyQuery)}</span>
+              <span className="history-command">
+                {commandPreview(
+                  o.command,
+                  historyField === 'all' || historyField === 'command' ? historyQuery : '',
+                )}
+              </span>
               {o.cwd && (
                 <small title={o.cwd}>
                   <br />

@@ -76,12 +76,15 @@ export function historyExitCodes(operations: Operation[], status: string) {
   return [...codes].sort((a, b) => a - b);
 }
 
+export type HistoryField = 'all' | 'command' | 'cwd' | 'id';
+
 export function filterHistory(
   operations: Operation[],
   historyQuery: string,
   historyStatus: string,
   historyMode = 'all',
   historyDay = '',
+  field: HistoryField = 'all',
 ) {
   const historyTerm = historyQuery.trim().toLowerCase();
   return operations.filter(
@@ -96,9 +99,12 @@ export function filterHistory(
           (historyStatus === 'nonzero'
             ? operation.exitCode !== 0
             : historyStatus === `exit:${operation.exitCode}`))) &&
-      (operation.command.toLowerCase().includes(historyTerm) ||
-        operation.id.toLowerCase().includes(historyTerm) ||
-        operation.cwd?.toLowerCase().includes(historyTerm)),
+      (!historyTerm ||
+        (field === 'all'
+          ? operation.command.toLowerCase().includes(historyTerm) ||
+            operation.id.toLowerCase().includes(historyTerm) ||
+            operation.cwd?.toLowerCase().includes(historyTerm)
+          : operation[field]?.toLowerCase().includes(historyTerm))),
   );
 }
 
