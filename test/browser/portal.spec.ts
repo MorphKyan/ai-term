@@ -89,6 +89,7 @@ for (const scenario of [
     if (scenario === 'validate and trim') expect(receivedCode).toBe('mOck-7');
     if (scenario === 'rejected' || scenario === 'validate and trim') {
       await expect(input).toHaveValue('');
+      await expect(input).toBeFocused();
       await expect(submit).toBeDisabled();
     } else {
       await expect(input).toHaveValue(

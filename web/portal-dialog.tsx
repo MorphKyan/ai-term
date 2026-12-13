@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ToolError, portalCodePattern, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
 
@@ -22,6 +22,7 @@ export function PortalDialog({
   const [username, setUsername] = useState(portal?.username ?? bastion.username ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  const codeInput = useRef<HTMLInputElement>(null);
   const trimmedCode = code.trim();
   const validCode = portalCodePattern.test(trimmedCode);
   const showCodeError = code.length > 0 && !validCode;
@@ -52,8 +53,12 @@ export function PortalDialog({
       try {
         return await call('portal_code', { bastion: bastion.id, code: trimmedCode });
       } catch (error) {
-        if (error instanceof ToolError && error.code === 'PORTAL_CODE_FAILED')
+        if (error instanceof ToolError && error.code === 'PORTAL_CODE_FAILED') {
+          // Disabling the clicked submit button can leave focus outside the dialog.
+          const input = codeInput.current;
+          if (input?.value === code && document.activeElement === document.body) input.focus();
           setCode((current) => (current === code ? '' : current));
+        }
         throw error;
       }
     });
@@ -99,6 +104,7 @@ export function PortalDialog({
           <label>
             短信验证码
             <input
+              ref={codeInput}
               value={code}
               onChange={(event) => setCode(event.target.value)}
               aria-invalid={showCodeError}
