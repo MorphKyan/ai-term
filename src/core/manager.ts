@@ -200,31 +200,30 @@ export class Manager extends EventEmitter {
   private listAssets({ query = '', enabled, occupied }: ActionArgs<'list'>) {
     const { assets, bastions, maxSshConnections } = this.store.config();
     const portals = this.portalFiles.state(bastions);
-    const groups = groupSessions(this.list(assets));
+    const selected =
+      enabled === undefined ? assets : assets.filter((a) => (a.enabled !== false) === enabled);
+    const groups = groupSessions(this.list(selected));
     const search = sessionMatcher(query);
-    return assets.flatMap((asset) => {
+    const listed = [];
+    for (const asset of selected) {
       const { rows: sessions, stats } = groups.get(asset.name)!;
-      const session = sessions[0];
-      const active = asset.enabled !== false;
       if (
-        (enabled !== undefined && active !== enabled) ||
         (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) ||
         !sessions.some(search.forAsset(asset))
       )
-        return [];
-      return [
-        {
-          ...session,
-          ...stats,
-          maxSshConnections,
-          connections: sessions.filter((s) => s.status !== 'disconnected'),
-          enabled: active,
-          bastion: asset.bastion,
-          username: asset.username,
-          portalStatus: portals[asset.bastion].status,
-        },
-      ];
-    });
+        continue;
+      listed.push({
+        ...sessions[0],
+        ...stats,
+        maxSshConnections,
+        connections: sessions.filter((s) => s.status !== 'disconnected'),
+        enabled: asset.enabled !== false,
+        bastion: asset.bastion,
+        username: asset.username,
+        portalStatus: portals[asset.bastion].status,
+      });
+    }
+    return listed;
   }
   private resolveConnection(key: string) {
     if (key.includes('~')) {
