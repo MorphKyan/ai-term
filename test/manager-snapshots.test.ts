@@ -77,6 +77,53 @@ test(
   },
 );
 
+test('renew and cursor reads use one fresh config and keep public views token-free', (t) => {
+  const { store, manager } = fixture(t);
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'test' };
+  const config = store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Demo', host: 'example.test' }],
+    assets: [asset],
+    leaseSeconds: 120,
+  });
+  const lease = {
+    owner: 'test',
+    token: 'fixture',
+    kind: 'human' as const,
+    expiresAt: Date.now() + 10000,
+  };
+  const key = 'demo~second';
+  manager.sessions.set(key, {
+    asset: key,
+    status: 'ready',
+    lease,
+    output: 'hello',
+    cursor: 9,
+    extraSecrets: [],
+    redactor: new Redactor(() => []),
+  });
+  const reads = t.mock.method(store, 'config');
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const events = t.mock.fn();
+  manager.on('change', events);
+  assert.equal(manager.renew(key, lease.token, 'human').expiresAt, now + 120000);
+  const event = events.mock.calls[0].arguments[0];
+  assert.equal(event.ip, asset.ip);
+  assert.ok(!('token' in event.lease));
+  store.saveConfig({ ...config, assets: [{ ...asset, ip: '192.0.2.2' }], leaseSeconds: 300 });
+  const { output, session } = manager.read(key, lease.token, 6);
+  assert.equal(output, 'llo');
+  assert.equal(session.ip, '192.0.2.2');
+  assert.equal(session.lease?.expiresAt, now + 300000);
+  assert.ok(!('token' in session.lease!));
+  assert.equal(reads.mock.callCount(), 2);
+  assert.throws(() => manager.renew(key, lease.token, 'agent'), { code: 'LEASE_INVALID' });
+  lease.expiresAt = now;
+  assert.throws(() => manager.read(key, lease.token), { code: 'LEASE_INVALID' });
+  assert.equal(events.mock.callCount(), 1);
+});
+
 test('each file guard sees one fresh asset and gateway snapshot without renewing a lease', (t) => {
   const { manager, store } = fixture(t);
   const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'test' };

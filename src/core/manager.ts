@@ -162,8 +162,8 @@ export class Manager extends EventEmitter {
   private safe(s: Session, text: string) {
     return redact(text, this.secrets(s));
   }
-  private change(s?: Session) {
-    this.emit('change', s ? this.view(s) : undefined);
+  private change(s?: Session, ip?: string) {
+    this.emit('change', s ? this.view(s, ip) : undefined);
   }
   private view(s: Session, ip = this.asset(s.asset).ip): SessionView {
     const { token: _token, ...lease } = s.lease ?? ({} as Lease);
@@ -634,7 +634,13 @@ export class Manager extends EventEmitter {
       }),
     );
   }
-  private checkLease(s: Session, token: string, kind?: Lease['kind'], touch = true) {
+  private checkLease(
+    s: Session,
+    token: string,
+    kind?: Lease['kind'],
+    touch = true,
+    config?: Config,
+  ) {
     if (
       !s.lease ||
       s.lease.token !== token ||
@@ -642,7 +648,7 @@ export class Manager extends EventEmitter {
       (kind && s.lease.kind !== kind)
     )
       throw new ToolError('LEASE_INVALID', '占用凭证已失效，请重新申请。');
-    if (touch) s.lease.expiresAt = Date.now() + this.store.config().leaseSeconds * 1000;
+    if (touch) s.lease.expiresAt = Date.now() + (config ?? this.store.config()).leaseSeconds * 1000;
     return s.lease;
   }
   private grant(s: Session, owner: string, kind: Lease['kind'], purpose?: string): Lease {
@@ -678,10 +684,16 @@ export class Manager extends EventEmitter {
       };
     });
   }
+  private touchSession(name: string, token: string, kind?: Lease['kind']) {
+    const config = this.store.config();
+    const { ip } = this.asset(name, config);
+    const s = this.registeredSession(name);
+    const lease = this.checkLease(s, token, kind, true, config);
+    return { s, lease, ip };
+  }
   renew(name: string, token: string, kind?: Lease['kind']) {
-    const s = this.session(name);
-    const lease = this.checkLease(s, token, kind);
-    this.change(s);
+    const { s, lease, ip } = this.touchSession(name, token, kind);
+    this.change(s, ip);
     return { ...lease };
   }
   async release(name: string, token: string) {
@@ -762,15 +774,14 @@ export class Manager extends EventEmitter {
     return this.safe(s, screen);
   }
   read(name: string, token: string, cursor?: number) {
-    const s = this.session(name);
-    this.checkLease(s, token);
+    const { s, ip } = this.touchSession(name, token);
     const base = s.cursor - s.output.length;
     const requested = cursor ?? base;
     return {
       output: cleanOutput(s.output.slice(Math.max(0, requested - base))),
       cursor: s.cursor,
       gap: requested < base,
-      session: this.view(s),
+      session: this.view(s, ip),
     };
   }
   async confirm(name: string, token?: string) {
