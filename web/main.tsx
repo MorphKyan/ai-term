@@ -978,7 +978,7 @@ function App() {
           <div className="terminal-split">
             <div className="terminal-shell">
               <div className="terminal-title">
-                <span>● ● ●</span>
+                <span aria-hidden="true">● ● ●</span>
                 <label>
                   字号{' '}
                   <select
@@ -993,7 +993,7 @@ function App() {
                     ))}
                   </select>
                 </label>
-                <span>
+                <span role="status" aria-label="终端状态" aria-atomic="true">
                   {asset && !terminalOnline
                     ? '终端重连中…'
                     : token

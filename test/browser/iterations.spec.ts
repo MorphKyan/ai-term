@@ -774,13 +774,15 @@ test('a stalled terminal handshake retries without waiting for a close event', a
   });
   await page.goto('/');
   const body = page.locator('body');
+  const status = page.getByRole('status', { name: '终端状态' });
+  await expect(status).toHaveText('终端重连中…');
   await expect(body).toHaveAttribute('data-attempts', '1');
   await page.clock.fastForward(15100);
   expect(await body.getAttribute('data-cancelled')).toBe('yes');
   expect(await body.getAttribute('data-attempts')).toBe('1');
   await page.clock.fastForward(1100);
   await expect(page.getByTestId('terminal')).toContainText('monitor resumed');
-  await expect(page.locator('.terminal-title')).toContainText('只读监控');
+  await expect(status).toHaveText('只读监控 · 接管后可输入');
   await page.clock.fastForward(16000);
   expect(await body.getAttribute('data-attempts')).toBe('2');
 });
