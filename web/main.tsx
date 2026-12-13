@@ -1,3 +1,4 @@
+import { matchingSession } from './asset-filter';
 import { batchSelection } from './batch-selection';
 import { FilePanel } from './file-panel';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -5,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
-import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from '../src/shared';
+import { ToolError, assetOf, connectionStats, groupSessions } from '../src/shared';
 import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog } from './portal-dialog';
@@ -82,6 +83,7 @@ function App() {
     setSelection((current) => (current === selection ? { asset: next } : current));
   }
   const [query, setQuery] = useState('');
+  const [connectedOnly, setConnectedOnly] = useState(false);
   const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [runningOnly, setRunningOnly] = useState(false);
   const [assetAvailability, setAssetAvailability] = useState('all');
@@ -421,17 +423,7 @@ function App() {
       { asset: a.name, ip: a.ip, status: 'disconnected' },
     ];
     const stats = connectionStats(rows);
-    const matching = rows.filter(
-      (row) =>
-        (!occupiedOnly || row.lease) &&
-        (!runningOnly || row.activeOperation) &&
-        matchesAsset(a, row, query),
-    );
-    const s =
-      matching.find((row) => row.activeOperation) ??
-      matching.find((row) => row.lease) ??
-      matching.find((row) => row.connected) ??
-      matching[0];
+    const s = matchingSession(a, rows, { connectedOnly, occupiedOnly, runningOnly, query });
     return s ? [{ a, index, s, stats }] : [];
   });
   if (sortAssets)
@@ -439,10 +431,16 @@ function App() {
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   const { checked, visibleSelection, hiddenSelection } = batchSelection(enabledNames, selected);
   const filtering = Boolean(
-    query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
+    query.trim() ||
+    connectedOnly ||
+    occupiedOnly ||
+    runningOnly ||
+    favoriteOnly ||
+    assetAvailability !== 'all',
   );
   function clearAssetFilters() {
     setQuery('');
+    setConnectedOnly(false);
     setOccupiedOnly(false);
     setAssetAvailability('all');
     setFavoriteOnly(false);
@@ -533,6 +531,13 @@ function App() {
               onClick={() => setFavoriteOnly(!favoriteOnly)}
             >
               只看收藏
+            </button>
+            <button
+              type="button"
+              aria-pressed={connectedOnly}
+              onClick={() => setConnectedOnly(!connectedOnly)}
+            >
+              已连接
             </button>
             <button
               type="button"

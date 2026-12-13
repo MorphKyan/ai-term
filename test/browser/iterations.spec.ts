@@ -1095,3 +1095,23 @@ test('discard hidden checks without losing the visible batch or changing the fil
   await expect(other).toBeChecked();
   await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
 });
+
+test('connected filter opens a live sibling and excludes offline batch selections', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.sessions[0].connected = false;
+  state.sessions[0].status = 'disconnected';
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/');
+  await page.getByRole('checkbox', { name: '选择 fixture-2' }).check();
+  await page.getByRole('button', { name: '已连接', exact: true }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
+  await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
+  await page.locator('.asset-body').click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await page.getByLabel('搜索资产').fill('fixture-2');
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await expect(page.getByRole('checkbox', { name: '选择 fixture-2' })).toBeChecked();
+});
