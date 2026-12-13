@@ -40,6 +40,10 @@ list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占�
 高级操作：subshell-exec/subshell-batch 使用独立子 Shell，可自动申请和释放占用。
 BASTION_BRIDGE_HOME 可指定独立配置/状态目录；默认使用 XDG 目录。`;
 
+function writeJson(value: unknown, space?: number) {
+  process.stdout.write(JSON.stringify(value, null, space) + '\n');
+}
+
 function invalidRequest(message: string): never {
   throw new ToolError('INVALID_REQUEST', message);
 }
@@ -211,9 +215,41 @@ async function main() {
     process.on('SIGTERM', () => void server.close());
     return;
   }
-  if (command === 'stop') {
-    process.stdout.write(JSON.stringify(await stopDaemon()) + '\n');
-    return;
+  if (command === 'stop') return writeJson(await stopDaemon());
+  if (command === 'config') {
+    const file = v['config-file'];
+    const revision = v['config-revision'];
+    if (p.length > 1 || (file !== undefined && !file.trim()))
+      invalidRequest('导入配置请使用 config --config-file FILE，文件路径不能为空。');
+    if (v.snapshot && file) invalidRequest('--snapshot 仅用于导出配置。');
+    if (
+      revision !== undefined &&
+      (!file || !actions.config_save.shape.expectedRevision.safeParse(revision).success)
+    )
+      invalidRequest('--config-revision 必须随 --config-file 提供有效版本。');
+    const input = file ? configImport(file, revision) : undefined;
+    if (input && v.check) {
+      const parsed = configSchema.safeParse(input.config);
+      if (!parsed.success) {
+        const field = parsed.error.issues[0]?.path.join('.');
+        throw new ToolError(
+          'INVALID_CONFIG',
+          field
+            ? `配置字段无效：${field}。`
+            : '配置无效，请检查名称和连接是否重复、堡垒机引用、门户地址及提示符正则。',
+        );
+      }
+      const { assets, bastions } = parsed.data;
+      return writeJson({ valid: true, assets: assets.length, bastions: bastions.length });
+    }
+    const call = await connectDaemon();
+    if (!input) {
+      const { config, configRevision } = await call('state');
+      return writeJson(v.snapshot ? { config, configRevision } : config, 2);
+    }
+    // Without a revision this is an explicit full replacement, not a patch.
+    input.expectedRevision ??= (await call('state')).configRevision;
+    return writeJson(await call('config_save', input), 2);
   }
   const operation =
     command === 'wait' ? 'operation_wait' : command === 'result' ? 'operation_read' : undefined;
@@ -269,10 +305,7 @@ async function main() {
       invalidRequest(`${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`);
     if (v.check) {
       if (!('commands' in parsed.data)) invalidRequest('缺少命令数组。');
-      process.stdout.write(
-        JSON.stringify({ valid: true, commands: parsed.data.commands.length }) + '\n',
-      );
-      return;
+      return writeJson({ valid: true, commands: parsed.data.commands.length });
     }
     action = execution;
     args = parsed.data;
@@ -327,37 +360,6 @@ async function main() {
     }
     action = direct;
     args = parsed.data;
-  } else if (command === 'config') {
-    if (p.length > 1 || (v['config-file'] !== undefined && !v['config-file'].trim()))
-      invalidRequest('导入配置请使用 config --config-file FILE，文件路径不能为空。');
-    if (v.snapshot && v['config-file']) invalidRequest('--snapshot 仅用于导出配置。');
-    const revision = v['config-revision'];
-    if (
-      revision !== undefined &&
-      (!v['config-file'] || !actions.config_save.shape.expectedRevision.safeParse(revision).success)
-    )
-      invalidRequest('--config-revision 必须随 --config-file 提供有效版本。');
-    action = v['config-file'] ? 'config_save' : 'state';
-    if (v['config-file']) {
-      args = configImport(v['config-file'], revision);
-      if (v.check) {
-        const parsed = configSchema.safeParse(args.config);
-        if (!parsed.success) {
-          const field = parsed.error.issues[0]?.path.join('.');
-          throw new ToolError(
-            'INVALID_CONFIG',
-            field
-              ? `配置字段无效：${field}。`
-              : '配置无效，请检查名称和连接是否重复、堡垒机引用、门户地址及提示符正则。',
-          );
-        }
-        const { assets, bastions } = parsed.data;
-        process.stdout.write(
-          JSON.stringify({ valid: true, assets: assets.length, bastions: bastions.length }) + '\n',
-        );
-        return;
-      }
-    }
   } else if (command === 'call') {
     if (!p[1]?.trim()) invalidRequest('call 需要指定 ACTION。');
     action = p[1];
@@ -371,18 +373,9 @@ async function main() {
     }
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
   const call = await connectDaemon();
-  if (command === 'config' && v['config-file']) {
-    // Without a revision, this command explicitly imports a full replacement, not a patch.
-    args.expectedRevision ??= (await call('state')).configRevision;
-  }
   const result = await call(action, args);
-  if (command === 'start') process.stdout.write(JSON.stringify({ webUrl: result.webUrl }) + '\n');
-  else if (command === 'config' && !v['config-file']) {
-    const { config, configRevision } = result;
-    process.stdout.write(
-      JSON.stringify(v.snapshot ? { config, configRevision } : config, null, 2) + '\n',
-    );
-  } else process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  if (command === 'start') return writeJson({ webUrl: result.webUrl });
+  writeJson(result, 2);
 }
 main().catch((e) => {
   const error = publicError(e, 'CLI_ERROR', '参数、私有文件或本机配置无效，请使用 --help 检查。');
