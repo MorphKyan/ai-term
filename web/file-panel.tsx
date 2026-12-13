@@ -106,11 +106,12 @@ const listingDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', time
 function unsigned(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
-export function fileDetails({ mtime, mode, uid, gid }: Entry) {
+export function fileDetails({ mtime, mode, uid, gid, type, size }: Entry) {
   const modified = knownTime(mtime) ? listingDate.format(mtime) : '未知';
   const permissions =
     unsigned(mode) && mode <= 0xffff ? (mode & 0o7777).toString(8).padStart(4, '0') : '未知';
-  return `修改 ${modified} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}`;
+  const bytes = type === 'file' && unsigned(size) && size >= 1024 ? ` · ${size} 字节` : '';
+  return `修改 ${modified} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}${bytes}`;
 }
 export function fileSizeSummary(entries: readonly Entry[]) {
   let bytes: number | null = null;

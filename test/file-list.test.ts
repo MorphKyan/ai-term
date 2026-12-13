@@ -62,3 +62,17 @@ test('SFTP labels distinguish whitespace without changing the remote path', () =
     names.map((name) => '/' + name),
   );
 });
+
+test('SFTP details distinguish files with the same rounded size without claiming unsafe byte counts', () => {
+  for (const size of [2048, 2049, Number.MAX_SAFE_INTEGER]) {
+    const row = { ...file, size };
+    if (size < 2050) assert.equal(fileSizeSummary([row]), '2.0 KiB');
+    assert.ok(fileDetails(row).endsWith(' · ' + size + ' 字节'));
+  }
+  for (const size of [-1, 1023, 2048.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.doesNotMatch(fileDetails({ ...file, size }), /字节/);
+  }
+  for (const type of ['link', 'directory', 'other']) {
+    assert.doesNotMatch(fileDetails({ ...file, type, size: 4096 }), /字节/);
+  }
+});

@@ -189,8 +189,10 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   await expect(metadata).toHaveCount(0);
   await details.check();
   await expect(metadata).toBeVisible();
+  await expect(panel.getByText(/2048 字节/)).toBeVisible();
   await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
   await details.uncheck();
+  await expect(panel.getByText(/2048 字节/)).toHaveCount(0);
   await expect(metadata).toHaveCount(0);
   expect(lists).toBe(1);
 });
