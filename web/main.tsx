@@ -4,7 +4,6 @@ import { FilePanel } from './file-panel';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,7 +16,7 @@ import { ConfigEditor } from './config-editor';
 import { assetOf, emptySessionGroup, groupSessions } from '../src/shared';
 import { call, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
-import { PortalDialog, portalDraftKey } from './portal-dialog';
+import { PortalDialog } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
@@ -415,15 +414,6 @@ function App() {
     portalBastion?.portalUrl,
   ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
-  const portalKey =
-    modal?.kind === 'portal' && portalBastion ? portalDraftKey(portalBastion, portal) : undefined;
-  const activePortal = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    activePortal.current = portalKey;
-    return () => {
-      activePortal.current = undefined;
-    };
-  }, [portalKey]);
   const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
   const perform = useCallback(
     async <T,>(fn: () => Promise<T>, errors: 'notice' | 'propagate' = 'notice') => {
@@ -1201,8 +1191,6 @@ function App() {
             </div>
             {modal.kind === 'portal' && portalBastion && (
               <PortalDialog
-                key={portalKey}
-                activePortal={activePortal}
                 bastion={portalBastion}
                 portal={portal}
                 saved={Boolean(state.portalCredentials[portalBastion.id])}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ToolError, portalCodePattern, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
 import { isPortalState } from './snapshot';
@@ -15,10 +15,12 @@ export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
   ]);
 }
 
+type ActivePortal = { readonly current: string | undefined };
+
 // A snapshot may arrive before the RPC. Allow the expected account transition
 // (login or logout), but never apply a late response to a replacement target.
 export async function portalReply(
-  active: { readonly current: string | undefined },
+  active: ActivePortal,
   bastion: Bastion,
   portal: PortalState | undefined,
   expectedUsername: string | undefined,
@@ -37,7 +39,30 @@ export async function portalReply(
   }
 }
 
-export function PortalDialog({
+interface PortalProps {
+  bastion: Bastion;
+  portal?: PortalState;
+  saved: boolean;
+  busy: boolean;
+  perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
+  close: () => void;
+  notice: (message: string) => void;
+}
+
+export function PortalDialog(props: PortalProps) {
+  // Keep account transitions within one dialog, never across a close and reopen.
+  const key = portalDraftKey(props.bastion, props.portal);
+  const active = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    active.current = key;
+    return () => {
+      active.current = undefined;
+    };
+  }, [key]);
+  return <PortalForm key={key} activePortal={active} {...props} />;
+}
+
+function PortalForm({
   activePortal,
   bastion,
   portal,
@@ -46,16 +71,7 @@ export function PortalDialog({
   perform,
   close,
   notice,
-}: {
-  activePortal: { readonly current: string | undefined };
-  bastion: Bastion;
-  portal?: PortalState;
-  saved: boolean;
-  busy: boolean;
-  perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
-  close: () => void;
-  notice: (message: string) => void;
-}) {
+}: PortalProps & { activePortal: ActivePortal }) {
   const [username, setUsername] = useState(portal?.username ?? bastion.username ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -71,9 +87,18 @@ export function PortalDialog({
     return portalReply(activePortal, bastion, portal, account, request);
   }
 
+  async function authenticate(request: () => Promise<PortalState | undefined>) {
+    const result = await perform(request);
+    if (result?.status === 'logged_in') {
+      close();
+      notice('门户已登录。');
+    }
+    return result;
+  }
+
   async function login() {
     if (!canLogin) return;
-    const result: PortalState | undefined = await perform(() =>
+    const result = await authenticate(() =>
       reply(
         username.trim(),
         call('portal_login', {
@@ -85,15 +110,11 @@ export function PortalDialog({
       ),
     );
     if (result) setPassword('');
-    if (result?.status === 'logged_in') {
-      close();
-      notice('门户已登录。');
-    }
   }
 
-  async function submitCode() {
+  function submitCode() {
     if (busy || !validCode) return;
-    const result: PortalState | undefined = await perform(async () => {
+    return authenticate(async () => {
       try {
         return await reply(
           portal?.username,
@@ -109,10 +130,6 @@ export function PortalDialog({
         throw error;
       }
     });
-    if (result?.status === 'logged_in') {
-      close();
-      notice('门户已登录。');
-    }
   }
 
   function logout(dismiss: boolean) {

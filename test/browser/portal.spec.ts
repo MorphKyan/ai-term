@@ -190,3 +190,39 @@ test('an incomplete login reply does not confirm login or dismiss the form', asy
   await expect(username).toHaveValue('fixture');
   await expect(page.getByRole('button', { name: '登录门户' })).toBeEnabled();
 });
+
+for (const success of [true, false]) {
+  test(`a reopened form ignores the previous portal request (success=${success})`, async ({
+    page,
+  }) => {
+    await mockPortal(page, 'logged_out', true);
+    const pending = Promise.withResolvers<void>();
+    await page.route('**/api/rpc', async (route) => {
+      await pending.promise;
+      await route.fulfill({
+        status: success ? 200 : 400,
+        json: success
+          ? { ok: true, result: { status: 'logged_in', url: 'https://portal.example.test' } }
+          : { ok: false, error: { code: 'BUSY', message: '旧请求失败' } },
+      });
+    });
+    await page.goto('/');
+    const open = page.getByRole('button', { name: '门户未登录' });
+    const username = page.getByLabel('门户用户名');
+    const login = page.getByRole('button', { name: '登录门户' });
+    try {
+      await open.click();
+      await username.fill('first');
+      await login.click();
+      await expect(login).toBeDisabled();
+      await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+      await open.click();
+      await username.fill('replacement');
+    } finally {
+      pending.resolve();
+    }
+    await expect(login).toBeEnabled();
+    await expect(username).toHaveValue('replacement');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+}
