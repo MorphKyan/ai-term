@@ -11,6 +11,7 @@ export default [
       'no-restricted-imports': [
         'error',
         {
+          paths: [{ name: 'zod', message: 'Use zod/mini to keep the browser bundle small.' }],
           patterns: [
             {
               group: ['../src/**', '!../src/shared', '!../src/shared.js'],

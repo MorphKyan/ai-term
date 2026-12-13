@@ -1,8 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { z } from 'zod';
+import { assetIp } from './snapshot';
 import { identifierPattern, type Asset, type Config } from '../src/shared';
-
-const assetIp = z.ipv4();
 
 function leaseDuration(seconds: number) {
   if (!Number.isInteger(seconds) || seconds < 10 || seconds > 86400) return;

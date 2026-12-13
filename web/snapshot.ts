@@ -19,6 +19,7 @@ type Snapshot = {
   portalCredentials: Record<string, boolean>;
 };
 
+export const assetIp = z.ipv4();
 const text = z.string();
 const name = text.check(z.regex(identifierPattern));
 const connection = text.check(z.regex(connectionPattern));
@@ -39,7 +40,7 @@ const config = z.object({
   assets: z.array(
     z.object({
       name,
-      ip: z.ipv4(),
+      ip: assetIp,
       bastion: name,
       username: optionalText,
       promptPattern: optionalText,
@@ -52,7 +53,7 @@ const config = z.object({
 });
 const session = z.object({
   asset: connection,
-  ip: z.ipv4(),
+  ip: assetIp,
   status: z.enum([
     'connecting',
     'needs_host_verification',
