@@ -58,7 +58,13 @@ function CopyResult({ text, label, feedback }: { text: string; label: string; fe
   );
 }
 
-function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
+const LoadedOutput = memo(function LoadedOutput({
+  output,
+  wrap,
+}: {
+  output: string;
+  wrap: boolean;
+}) {
   const region = useRef<HTMLPreElement>(null);
   const highlight = useRef<HTMLElement>(null);
   const [query, setQuery] = useState('');
@@ -157,13 +163,82 @@ function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
       </pre>
     </>
   );
-}
+});
 
 function elapsed(operation: Operation) {
   const ms = elapsedMs(operation);
   if (ms === undefined) return '';
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
 }
+
+// Draft edits and workspace changes must not re-slice a highlighted log or
+// reformat the same timestamps and byte counts.
+const ResultContent = memo(function ResultContent({
+  result,
+  resultStatus,
+  wrapOutput,
+  setWrapOutput,
+}: {
+  result: OperationResult;
+  resultStatus: RefObject<HTMLElement | null>;
+  wrapOutput: boolean;
+  setWrapOutput: (wrap: boolean) => void;
+}) {
+  const duration = elapsed(result);
+  const endTime =
+    duration && result.finishedAt !== undefined
+      ? historyTime(result.finishedAt, 'milliseconds')
+      : '';
+  return (
+    <>
+      <div>
+        <strong ref={resultStatus} tabIndex={-1}>
+          {labels[result.status]}
+          {executionLabel(result) && ' · ' + executionLabel(result)}
+          {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
+        </strong>
+        <small>{result.id}</small>
+        <CopyResult text={result.id} label="操作编号" />
+      </div>
+      <p className="result-time">
+        开始时间（本地）：{historyTime(result.createdAt, 'milliseconds') || '未知'}
+        {endTime && ' · 记录结束（本地）：' + endTime}
+        {duration && ' · 耗时 ' + duration}
+      </p>
+      <details className="result-command">
+        <summary>查看本次操作的完整命令</summary>
+        {result.cwd && (
+          <div>
+            工作目录：<span style={{ whiteSpace: 'break-spaces' }}>{result.cwd}</span>
+            <CopyResult text={result.cwd} label="工作目录" feedback="已复制工作目录。" />
+          </div>
+        )}
+        <code>{result.command}</code>
+        <CopyResult text={result.command} label="完整命令" feedback="已复制完整命令。" />
+      </details>
+      <button type="button" aria-pressed={wrapOutput} onClick={() => setWrapOutput(!wrapOutput)}>
+        输出自动换行
+      </button>
+      {result.truncated && (
+        <p role="status">
+          已读取 {result.cursor.toLocaleString('zh-CN')}
+          {result.totalBytes !== undefined && result.totalBytes > result.cursor
+            ? ` / ${result.totalBytes.toLocaleString('zh-CN')}`
+            : ''}{' '}
+          字节，仍有后续输出未加载。
+        </p>
+      )}
+      <CopyResult
+        key={result.cursor}
+        text={result.output}
+        label="已加载输出"
+        feedback="已复制当前已加载的输出。"
+      />
+      <LoadedOutput output={result.output} wrap={wrapOutput} />
+      {result.message && <p>{result.message}</p>}
+    </>
+  );
+});
 
 export type { CommandDraft } from './command-drafts';
 const historyPageSize = 20;
@@ -213,11 +288,6 @@ export function CommandPanel({
       resultStatus.current?.focus();
     }
   }, [result]);
-  const duration = result ? elapsed(result) : '';
-  const endTime =
-    duration && result?.finishedAt !== undefined
-      ? historyTime(result.finishedAt, 'milliseconds')
-      : '';
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
@@ -398,55 +468,12 @@ export function CommandPanel({
         )}
         {result && (
           <div key={result.id} className="result">
-            <div>
-              <strong ref={resultStatus} tabIndex={-1}>
-                {labels[result.status]}
-                {executionLabel(result) && ' · ' + executionLabel(result)}
-                {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
-              </strong>
-              <small>{result.id}</small>
-              <CopyResult text={result.id} label="操作编号" />
-            </div>
-            <p className="result-time">
-              开始时间（本地）：{historyTime(result.createdAt, 'milliseconds') || '未知'}
-              {endTime && ' · 记录结束（本地）：' + endTime}
-              {duration && ' · 耗时 ' + duration}
-            </p>
-            <details className="result-command">
-              <summary>查看本次操作的完整命令</summary>
-              {result.cwd && (
-                <div>
-                  工作目录：<span style={{ whiteSpace: 'break-spaces' }}>{result.cwd}</span>
-                  <CopyResult text={result.cwd} label="工作目录" feedback="已复制工作目录。" />
-                </div>
-              )}
-              <code>{result.command}</code>
-              <CopyResult text={result.command} label="完整命令" feedback="已复制完整命令。" />
-            </details>
-            <button
-              type="button"
-              aria-pressed={wrapOutput}
-              onClick={() => setWrapOutput(!wrapOutput)}
-            >
-              输出自动换行
-            </button>
-            {result.truncated && (
-              <p role="status">
-                已读取 {result.cursor.toLocaleString('zh-CN')}
-                {result.totalBytes !== undefined && result.totalBytes > result.cursor
-                  ? ` / ${result.totalBytes.toLocaleString('zh-CN')}`
-                  : ''}{' '}
-                字节，仍有后续输出未加载。
-              </p>
-            )}
-            <CopyResult
-              key={result.cursor}
-              text={result.output}
-              label="已加载输出"
-              feedback="已复制当前已加载的输出。"
+            <ResultContent
+              result={result}
+              resultStatus={resultStatus}
+              wrapOutput={wrapOutput}
+              setWrapOutput={setWrapOutput}
             />
-            <LoadedOutput output={result.output} wrap={wrapOutput} />
-            {result.message && <p>{result.message}</p>}
             <button
               type="button"
               disabled={busy}
