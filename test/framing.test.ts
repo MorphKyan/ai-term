@@ -110,3 +110,11 @@ test('snapshot redaction orders overlaps once; streaming still refreshes secrets
   assert.equal(stream.push('nal fixture') + stream.flush(), '[REDACTED] fixture');
   assert.equal(snapshot('fixture-long final'), '[REDACTED] final');
 });
+
+test('plain chunks preserve Unicode and only resume after an unfinished escape ends', () => {
+  const cleaner = new OutputCleaner();
+  assert.equal(cleaner.push('正文\x1b]title'), '正文');
+  assert.equal(cleaner.push('hidden'.repeat(1000)), '');
+  assert.equal(cleaner.push('remaining\x07visible'), 'visible');
+  assert.equal(cleaner.push('中\u009b42m😀\r\n\t\x7f'), '中\u009b42m😀\n\t');
+});

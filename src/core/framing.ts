@@ -5,13 +5,19 @@ import type { ExecutionMode } from '../shared.js';
 export function shellQuote(s: string): string {
   return "'" + s.replaceAll("'", "'\\''") + "'";
 }
-export function cleanOutput(s: string): string {
+function stripControls(s: string) {
   // Preserve only tabs and line feeds among ASCII controls, including for CRLF.
-  return stripVTControlCharacters(s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+  return s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+}
+export function cleanOutput(s: string): string {
+  return stripControls(stripVTControlCharacters(s));
 }
 export class OutputCleaner {
   private state: 'text' | 'esc' | 'csi' | 'string' | 'stringEsc' | 'charset' = 'text';
   push(text: string) {
+    // A chunk without ESC may still be part of an earlier control sequence.
+    if (text.length >= 16 && this.state === 'text' && !text.includes('\x1b'))
+      return stripControls(text);
     let output = '';
     for (const char of text) {
       if (this.state === 'text') {
