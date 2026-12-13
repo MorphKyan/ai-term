@@ -56,9 +56,20 @@ export function ConfigEditor({
   );
   // Match the store's z.ipv4() rule; leave empty addresses to native required validation.
   const invalidIp = Boolean(asset?.ip && !assetIp.safeParse(asset.ip).success);
+  const duplicateConnection =
+    asset &&
+    config.assets.find(
+      (other, index) =>
+        index !== assetIndex &&
+        other.bastion === asset.bastion &&
+        other.ip === asset.ip &&
+        (other.username ?? '') === (asset.username ?? ''),
+    );
+  const connectionHint = duplicateConnection ? 'duplicate-connection' : undefined;
   const fieldHints: Partial<Record<keyof Asset, string>> = {
     name: duplicateName ? 'duplicate-asset' : undefined,
-    ip: invalidIp ? 'invalid-asset-ip' : undefined,
+    ip: invalidIp ? 'invalid-asset-ip' : connectionHint,
+    username: connectionHint,
   };
   const conflicts =
     assetIndex === undefined
@@ -66,7 +77,12 @@ export function ConfigEditor({
           id ? config.bastions.findIndex((other, i) => i !== index && other.id === id) : -1,
         )
       : [];
-  const cannotSave = busy || stale || invalidIp || conflicts.some((index) => index >= 0);
+  const cannotSave =
+    busy ||
+    stale ||
+    invalidIp ||
+    Boolean(duplicateConnection) ||
+    conflicts.some((index) => index >= 0);
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -254,6 +270,8 @@ export function ConfigEditor({
                 所属堡垒机
                 <select
                   required
+                  aria-invalid={connectionHint ? true : undefined}
+                  aria-describedby={connectionHint}
                   value={asset.bastion}
                   onChange={(event) => updateAsset({ bastion: event.target.value })}
                 >
@@ -265,6 +283,12 @@ export function ConfigEditor({
                   ))}
                 </select>
               </label>
+              {duplicateConnection && (
+                <p id={connectionHint} role="alert">
+                  与资产「{duplicateConnection.name}」的连接重复。请修改堡垒机、IP
+                  地址或服务器用户名。
+                </p>
+              )}
             </div>
             <button
               type="button"

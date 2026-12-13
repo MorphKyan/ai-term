@@ -364,3 +364,26 @@ test('invalid IPv4 drafts block both saves until corrected, without blocking rem
   await expect(ip).toHaveAccessibleDescription('');
   await expect(save).toBeEnabled();
 });
+
+test('duplicate connections identify the conflicting asset but allow a shared IP for different users', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const ip = page.getByLabel('IP 地址');
+  const username = page.getByLabel('服务器用户名');
+  const save = page.getByRole('button', { name: '保存配置' });
+  await ip.fill(state.config.assets[0].ip);
+  for (const field of [ip, username, page.getByLabel('所属堡垒机')]) {
+    await expect(field).toHaveAccessibleDescription(/「demo」的连接重复/);
+  }
+  await expect(save).toBeDisabled();
+  await ip.press('Escape');
+  await expect(page.getByRole('button', { name: '保存并关闭' })).toBeDisabled();
+  await page.getByRole('button', { name: '继续编辑' }).click();
+  await username.fill('other-user');
+  await expect(ip).toHaveAccessibleDescription('');
+  await expect(save).toBeEnabled();
+});
