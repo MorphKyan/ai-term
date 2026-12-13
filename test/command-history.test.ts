@@ -5,6 +5,7 @@ import {
   historyExitCodes,
   filterHistory,
   historyTime,
+  longestFirst,
   mergeSnapshot,
 } from '../web/command-history.js';
 
@@ -117,4 +118,31 @@ test('history dates use local midnight and narrow other filters without dropping
   assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'subshell', '2026-01-01'), []);
   assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2026-01-01'), [later]);
   assert.deepEqual(filterHistory(rows, '', 'all'), rows);
+});
+
+test('slowest first ranks measured durations, not end times, without reordering ties or the source', () => {
+  const row: Operation = {
+    id: 'first',
+    asset: 'demo',
+    command: 'pwd',
+    createdAt: 10,
+    status: 'completed',
+    exitCode: 0,
+    outputDropped: false,
+  };
+  const rows = [
+    row,
+    { ...row, id: 'zero', finishedAt: 10 },
+    { ...row, id: 'invalid', finishedAt: 8 },
+    { ...row, id: 'a', finishedAt: 30 },
+    { ...row, id: 'b', createdAt: 20, finishedAt: 40 },
+    { ...row, id: 'running', status: 'running' as const, finishedAt: 900 },
+    { ...row, id: 'slow', createdAt: 1, finishedAt: 25 },
+  ];
+  const sorted = filterHistory(rows, '', 'all').sort(longestFirst);
+  assert.deepEqual(
+    sorted.map((o) => o.id),
+    ['slow', 'a', 'b', 'zero', 'first', 'invalid', 'running'],
+  );
+  assert.equal(rows[0], row);
 });

@@ -20,6 +20,17 @@ export function historyTime(createdAt: number) {
   return day.join('-') + ' ' + time.map(pad).join(':');
 }
 
+export function elapsedMs(operation: Operation) {
+  if (operation.status === 'running' || operation.finishedAt === undefined) return;
+  const ms = operation.finishedAt - operation.createdAt;
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+}
+
+// Preserve snapshot order for ties and leave unmeasured operations at the end.
+export function longestFirst(a: Operation, b: Operation) {
+  return (elapsedMs(b) ?? -1) - (elapsedMs(a) ?? -1);
+}
+
 export function historyExitCodes(operations: Operation[], status: string) {
   const codes = new Set<number>();
   for (const op of operations) {

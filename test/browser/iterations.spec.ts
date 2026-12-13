@@ -203,6 +203,29 @@ test('identical history entries expose their operation IDs before opening a resu
   await expect(page.locator('.result')).toHaveCount(0);
 });
 
+test('slowest first ranks all matching pages without opening a command', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(25);
+  state.operations[24].finishedAt += 5000;
+  await page.goto('/');
+  await page.getByText('最近操作 (25)', { exact: true }).click();
+  const rows = page.locator('.history > button');
+  const sort = page.getByLabel('操作排序');
+  await page.getByRole('button', { name: '显示更多操作' }).click();
+  await expect(rows).toHaveCount(25);
+  await sort.selectOption('duration');
+  await expect(rows).toHaveCount(20);
+  await expect(rows.first()).toContainText('fixture-op-24');
+  await page.getByLabel('操作状态').selectOption('completed');
+  await expect(rows.first()).toContainText('fixture-op-24');
+  await sort.selectOption('recent');
+  await expect(rows.first()).toContainText('fixture-op-1');
+  await expect(page.locator('.result')).toHaveCount(0);
+});
+
 test('history day filter follows browser time and clears without opening a result', async ({
   page,
   request,

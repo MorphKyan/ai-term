@@ -8,10 +8,12 @@ import {
   type OperationResult,
 } from '../src/shared';
 import {
+  elapsedMs,
   executionLabel,
   filterHistory,
   historyExitCodes,
   historyTime,
+  longestFirst,
   mergeSnapshot,
 } from './command-history';
 import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
@@ -42,8 +44,8 @@ function CopyResult({ text, label, feedback }: { text: string; label: string; fe
 }
 
 function elapsed(operation: Operation) {
-  const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
-  if (!Number.isFinite(ms) || ms < 0) return '';
+  const ms = elapsedMs(operation);
+  if (ms === undefined) return '';
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
 }
 
@@ -89,6 +91,7 @@ export function CommandPanel({
   const [historyStatus, setHistoryStatus] = useState('all');
   const [historyMode, setHistoryMode] = useState('all');
   const [historyDay, setHistoryDay] = useState('');
+  const [historySort, setHistorySort] = useState('recent');
   const [historyLimit, setHistoryLimit] = useState(historyPageSize);
   const firstNewRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -96,8 +99,9 @@ export function CommandPanel({
   }, [historyLimit]);
   const filtering = historyQuery || historyDay || historyStatus !== 'all' || historyMode !== 'all';
   const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
+  if (historySort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
-  const duration = result && result.status !== 'running' ? elapsed(result) : '';
+  const duration = result ? elapsed(result) : '';
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
@@ -461,6 +465,19 @@ export function CommandPanel({
               }}
             />
           </label>
+        )}
+        {operations.length > 0 && (
+          <select
+            aria-label="操作排序"
+            value={historySort}
+            onChange={(e) => {
+              setHistoryLimit(historyPageSize);
+              setHistorySort(e.target.value);
+            }}
+          >
+            <option value="recent">最近操作优先</option>
+            <option value="duration">耗时最长优先（无耗时置后）</option>
+          </select>
         )}
         {operations.length > 0 && filtering && (
           <p>
