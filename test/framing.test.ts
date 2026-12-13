@@ -8,7 +8,7 @@ import {
   shellQuote,
   OutputCleaner,
 } from '../src/core/framing.js';
-import { Redactor } from '../src/core/redactor.js';
+import { Redactor, snapshotRedactor } from '../src/core/redactor.js';
 
 for (const mode of ['session', 'subshell'] as const) {
   test(`frames exclude history and echoed source in ${mode} mode, including every split position`, () => {
@@ -98,4 +98,15 @@ test('streamed titles and charset selectors can span single-character chunks', (
 test('tmux decoding leaves partial and non-octal escapes intact', () => {
   const data = Buffer.from('\\078\\x00\\00\\134\\');
   assert.equal(decodeTmuxBytes(data).toString(), '\\078\\x00\\00\\\\');
+});
+
+test('snapshot redaction orders overlaps once; streaming still refreshes secrets on every push', () => {
+  const secrets = ['fixture', '', 'fixture-long', 'fixture'];
+  const snapshot = snapshotRedactor(secrets);
+  assert.equal(snapshot('fixture-long fixture'), '[REDACTED] [REDACTED]');
+  const stream = new Redactor(() => secrets);
+  assert.equal(stream.push('fixture-long fi'), '[REDACTED] ');
+  secrets.splice(0, secrets.length, 'final', 'final');
+  assert.equal(stream.push('nal fixture') + stream.flush(), '[REDACTED] fixture');
+  assert.equal(snapshot('fixture-long final'), '[REDACTED] final');
 });

@@ -35,7 +35,7 @@ import type { ActionArgs, SftpArgs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
 import { Tmux, type Terminal, type TerminalBridge, scanHost, saveTrustedKeys } from './tmux.js';
 import { CommandFrame, makeCommand, cleanOutput, shellQuote, OutputCleaner } from './framing.js';
-import { Redactor, redact } from './redactor.js';
+import { Redactor, redact, snapshotRedactor } from './redactor.js';
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const TMUX_SOCKET = 'bastion-bridge';
@@ -1036,7 +1036,7 @@ export class Manager extends EventEmitter {
     id: string,
     cursor: number,
     maxBytes: number,
-    context: { scratch?: Buffer; secrets?: string[] } = {},
+    context: { scratch?: Buffer; redact?: (text: string) => string } = {},
   ): OperationResult {
     const o = this.operation(id);
     const file = this.store.outputPath(id);
@@ -1067,10 +1067,12 @@ export class Manager extends EventEmitter {
       }
     }
     // A batch is one synchronous read. Neither buffer nor secrets survive this request.
-    context.secrets ??= Object.values(this.store.credentials()).map((c) => c.password);
+    context.redact ??= snapshotRedactor(
+      Object.values(this.store.credentials()).map((c) => c.password),
+    );
     const result: OperationResult = {
       ...publicOperation(o),
-      output: cleanOutput(redact(output, context.secrets)),
+      output: cleanOutput(context.redact(output)),
       cursor: cursor + bytes,
       totalBytes: total,
       truncated: cursor + bytes < total,
