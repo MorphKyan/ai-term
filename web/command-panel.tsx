@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Operation, OperationResult } from '../src/shared';
+import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
@@ -26,7 +27,7 @@ function elapsed(operation: Operation) {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
 }
 
-export type CommandDraft = { command: string; cwd: string; subshell: boolean };
+export type { CommandDraft } from './command-drafts';
 const historyPageSize = 20;
 const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
@@ -55,9 +56,7 @@ export function CommandPanel({
   const { command, cwd, subshell } = draft;
   function updateDraft(update: Partial<CommandDraft>) {
     const next = { ...draft, ...update };
-    drafts.delete(draftKey);
-    drafts.set(draftKey, next);
-    if (drafts.size > 30) drafts.delete(drafts.keys().next().value!);
+    rememberDraft(drafts, draftKey, next);
     setDraft(next);
   }
   const [historyQuery, setHistoryQuery] = useState('');
