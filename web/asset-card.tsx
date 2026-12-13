@@ -47,7 +47,7 @@ type Controls = {
   setAsset: (asset: string) => void;
   navigateAssets: (event: KeyboardEvent<HTMLButtonElement>) => void;
   setEnabled: ConnectionSwitchProps['setEnabled'];
-  toggleFavorite: (name: string) => void;
+  toggleFavorite: (name: string, marked: boolean) => void;
   openConfig: (index: number) => void;
 };
 
@@ -120,7 +120,7 @@ function AssetCard({
         type="button"
         aria-label={`收藏 ${a.name}`}
         aria-pressed={favorite}
-        onClick={() => toggleFavorite(a.name)}
+        onClick={() => toggleFavorite(a.name, favorite)}
       >
         {favorite ? '★' : '☆'}
       </button>

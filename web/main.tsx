@@ -100,6 +100,16 @@ function skipAssetShortcut(event: KeyboardEvent) {
 
 const assetSortKey = 'aiterm:assetSort';
 const favoritesKey = 'aiterm:favorites';
+const noFavorites = new Set<string>();
+
+// Stable handlers must observe the committed rows, never a pending render.
+function useDisplayed<T>(value: T) {
+  const ref = useRef(value);
+  useLayoutEffect(() => {
+    ref.current = value;
+  }, [value]);
+  return ref;
+}
 
 function readPreference<T>(key: string, parse: (value: string | null) => T, fallback: T) {
   try {
@@ -235,6 +245,7 @@ function App() {
     writePreference(assetSortKey, sortAssets ? null : 'name');
   }
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
+  const displayedFavorites = useDisplayed(favorites);
   const favoriteNames = useMemo(() => new Set(favorites), [favorites]);
   const localOnly = useRef(false);
   useEffect(() => {
@@ -246,17 +257,18 @@ function App() {
     return () => window.removeEventListener('storage', syncFavorites);
   }, []);
   const toggleFavorite = useCallback(
-    (name: string) => {
-      // A storage event from another tab may still be queued when we click.
-      const saved = localOnly.current ? favorites : readFavorites(favorites);
-      const next = favoriteNames.has(name)
+    (name: string, marked: boolean) => {
+      // Merge pending cross-tab edits, but toggle what the user actually saw.
+      const local = displayedFavorites.current;
+      const saved = localOnly.current ? local : readFavorites(local);
+      const next = marked
         ? saved.filter((entry) => entry !== name)
         : [...new Set([...saved, name])];
       setFavorites(next);
       if (!localOnly.current && !writePreference(favoritesKey, JSON.stringify(next)))
         localOnly.current = true;
     },
-    [favorites, favoriteNames],
+    [displayedFavorites],
   );
   const [selected, setSelected] = useState<string[]>([]);
   const checkAsset = useCallback((name: string, checked: boolean) => {
@@ -395,13 +407,7 @@ function App() {
     return perform(() => call('batch_action', { id, action, expectedIndex: index }));
   }
   const config = state?.config;
-  const configRevision = state?.configRevision;
-  // Card actions capture the displayed config and its revision together at click time.
-  // A pending render must never advance this pair ahead of the committed rows.
-  const displayedConfig = useRef({ config, configRevision });
-  useLayoutEffect(() => {
-    displayedConfig.current = { config, configRevision };
-  }, [config, configRevision]);
+  const displayed = useDisplayed(state);
   const leaseSeconds = config?.leaseSeconds ?? 300;
   const assets = config?.assets;
   const assetName = assetOf(asset);
@@ -502,11 +508,14 @@ function App() {
     },
     [],
   );
-  const openConfig = useCallback((index?: number | 'new') => {
-    const { config, configRevision } = displayedConfig.current;
-    if (!config || !configRevision) return;
-    setModal({ kind: 'config', initial: config, revision: configRevision, index });
-  }, []);
+  const openConfig = useCallback(
+    (index?: number | 'new') => {
+      if (!displayed.current) return;
+      const { config, configRevision } = displayed.current;
+      setModal({ kind: 'config', initial: config, revision: configRevision, index });
+    },
+    [displayed],
+  );
   const saveAndRefresh = useCallback(
     async (config: Config, expectedRevision: string) => {
       await call('config_save', { config, expectedRevision });
@@ -522,14 +531,14 @@ function App() {
   );
   const setEnabled = useCallback(
     (enabled: boolean, name?: string) => {
-      const { config, configRevision } = displayedConfig.current;
-      if (!config || !configRevision) return;
+      if (!displayed.current) return;
+      const { config, configRevision } = displayed.current;
       const assets = config.assets.map((a) =>
         name === undefined || a.name === name ? { ...a, enabled } : a,
       );
       return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
     },
-    [perform, saveAndRefresh],
+    [displayed, perform, saveAndRefresh],
   );
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
@@ -546,9 +555,10 @@ function App() {
     return perform(() => leaseAction(action, asset, token, forgetToken));
   }
   const order = useMemo(() => inventoryOrder(assets ?? [], sortAssets), [assets, sortAssets]);
+  const requiredFavorites = filters.favoriteOnly ? favoriteNames : noFavorites;
   const { visibleAssets, enabledNames } = useMemo(
-    () => selectInventory(order, groups, filters, favoriteNames),
-    [order, groups, filters, favoriteNames],
+    () => selectInventory(order, groups, filters, requiredFavorites),
+    [order, groups, filters, requiredFavorites],
   );
   const { checked, visibleSelection, hiddenSelection } = useMemo(
     () => batchSelection(enabledNames, selected),
