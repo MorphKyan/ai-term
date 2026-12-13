@@ -138,7 +138,11 @@ export async function startServer(store = new Store()) {
       return;
     }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(await rpc(body)));
+    const reply = await rpc(body);
+    // A readiness check still exercises the complete list action and returns all errors.
+    if (reply.ok && body.action === 'list' && req.headers.prefer === 'return=minimal')
+      reply.result = null;
+    res.end(JSON.stringify(reply));
   });
   const origins = new Set([
     `http://127.0.0.1:${port}`,

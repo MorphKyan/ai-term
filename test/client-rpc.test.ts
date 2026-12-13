@@ -182,24 +182,30 @@ for (const statusCode of [200, 206, 400, 409, 413]) {
 }
 
 test('a typed daemon error does not prove the socket closed after shutdown', async (t) => {
-  const actions: string[] = [];
+  const actions: [string, string | undefined][] = [];
   const error = { code: 'DAEMON_UNAVAILABLE', message: 'typed error' };
-  t.mock.method(http, 'request', (_options: unknown, receive: (response: EventEmitter) => void) =>
-    Object.assign(new EventEmitter(), {
-      setTimeout() {},
-      end(body: string) {
-        const { action } = JSON.parse(body);
-        actions.push(action);
-        const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {} });
-        receive(response);
-        response.emit(
-          'data',
-          JSON.stringify(action === 'shutdown' ? { ok: true, result: {} } : { ok: false, error }),
-        );
-        response.emit('end');
-      },
-    }),
+  t.mock.method(
+    http,
+    'request',
+    (options: { headers: { Prefer?: string } }, receive: (response: EventEmitter) => void) =>
+      Object.assign(new EventEmitter(), {
+        setTimeout() {},
+        end(body: string) {
+          const { action } = JSON.parse(body);
+          actions.push([action, options.headers.Prefer]);
+          const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {} });
+          receive(response);
+          response.emit(
+            'data',
+            JSON.stringify(action === 'shutdown' ? { ok: true, result: {} } : { ok: false, error }),
+          );
+          response.emit('end');
+        },
+      }),
   );
   await assert.rejects(stopDaemon({ socketPath: 'mock' } as Store), error);
-  assert.deepEqual(actions, ['shutdown', 'list']);
+  assert.deepEqual(actions, [
+    ['shutdown', undefined],
+    ['list', 'return=minimal'],
+  ]);
 });

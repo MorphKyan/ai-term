@@ -76,7 +76,14 @@ export function streamRpc(
 }
 
 // Both transports submit once and settle once. Only the stream accepts progress frames.
-function post(action: string, args: unknown, owner: string, store: Store, options?: StreamOptions) {
+function post(
+  action: string,
+  args: unknown,
+  owner: string,
+  store: Store,
+  mode?: StreamOptions | 'probe',
+) {
+  const options = mode === 'probe' ? undefined : mode;
   return new Promise<unknown>((resolve, reject) => {
     let settled = false;
     let submitted = false;
@@ -114,7 +121,10 @@ function post(action: string, args: unknown, owner: string, store: Store, option
         socketPath: store.socketPath,
         path: options ? '/stream' : '/rpc',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(mode === 'probe' ? { Prefer: 'return=minimal' } : {}),
+        },
         signal: options?.signal,
       },
       (res) => {
@@ -198,7 +208,8 @@ function post(action: string, args: unknown, owner: string, store: Store, option
 
 async function daemonReady(store: Store) {
   try {
-    await rpc('list', {}, 'CLI', store);
+    // Older daemons ignore the hint and return their full list as before.
+    await post('list', {}, 'CLI', store, 'probe');
     return true;
   } catch (error) {
     if (error instanceof DaemonUnavailable) return false;
