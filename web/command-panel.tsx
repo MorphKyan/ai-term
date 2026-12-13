@@ -3,6 +3,7 @@ import {
   commandLimit,
   commandCwdLimit,
   ToolError,
+  type SessionView,
   type Operation,
   type OperationResult,
 } from '../src/shared';
@@ -13,7 +14,7 @@ import {
   historyTime,
   mergeSnapshot,
 } from './command-history';
-import { rememberDraft, type CommandDraft } from './command-drafts';
+import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
@@ -30,7 +31,7 @@ const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
 export function CommandPanel({
   asset,
-  ready,
+  session,
   token,
   busy,
   operations,
@@ -40,7 +41,7 @@ export function CommandPanel({
   notice,
 }: {
   asset: string;
-  ready: boolean;
+  session?: SessionView;
   token?: string;
   busy: boolean;
   operations: Operation[];
@@ -51,6 +52,7 @@ export function CommandPanel({
 }) {
   const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
   const { command, cwd, subshell } = draft;
+  const blocker = commandBlocker(session, Boolean(token), subshell);
   const commandTooLong = command.length > commandLimit;
   const cwdTooLong = cwd.length > commandCwdLimit;
   function updateDraft(update: Partial<CommandDraft>) {
@@ -194,14 +196,8 @@ export function CommandPanel({
           />
           <button
             className="primary"
-            disabled={
-              busy ||
-              commandTooLong ||
-              cwdTooLong ||
-              !command.trim() ||
-              !ready ||
-              (!subshell && !token)
-            }
+            disabled={busy || commandTooLong || cwdTooLong || !command.trim() || Boolean(blocker)}
+            aria-describedby={blocker ? 'command-blocker' : undefined}
             onClick={run}
           >
             {busy ? '等待结果…' : '执行并获取结果'}
@@ -238,7 +234,11 @@ export function CommandPanel({
             独立子 Shell
           </label>
         </details>
-        {!subshell && !token && <p>请先接管终端取得占用，再执行命令。</p>}
+        {blocker && (
+          <p role="status" id="command-blocker">
+            {blocker}
+          </p>
+        )}
         {unconfirmed && (
           <p role="status">
             {recovered ? (

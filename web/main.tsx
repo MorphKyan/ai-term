@@ -1048,7 +1048,7 @@ function App() {
           <CommandPanel
             key={draftKey}
             asset={asset}
-            ready={!occupiedByOther && current?.status === 'ready'}
+            session={current}
             token={token}
             busy={busy}
             operations={recent}

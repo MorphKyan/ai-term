@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { rememberDraft, type CommandDraft } from '../web/command-drafts.js';
+import { commandBlocker, rememberDraft, type CommandDraft } from '../web/command-drafts.js';
 
 const blank = { command: '', cwd: '', subshell: false };
 
@@ -31,4 +31,21 @@ test('directory-only and mode-only drafts count toward the 30 most recently edit
   assert.equal(drafts.has('0'), false);
   assert.deepEqual(drafts.get('directory'), directory);
   assert.deepEqual(drafts.get('mode'), mode);
+});
+
+test('command hints distinguish connection readiness from ownership in both shell modes', () => {
+  const ready = { status: 'ready' } as const;
+  const occupied = {
+    ...ready,
+    lease: { owner: 'example', kind: 'human', expiresAt: 100 },
+  } as const;
+  for (const subshell of [false, true]) {
+    assert.match(commandBlocker(undefined, false, subshell)!, /先连接/);
+    assert.match(commandBlocker({ status: 'needs_host_verification' }, false, subshell)!, /指纹/);
+    assert.match(commandBlocker({ status: 'recovering' }, true, subshell)!, /中断确认中/);
+    assert.match(commandBlocker(occupied, false, subshell)!, /等待释放/);
+    assert.equal(commandBlocker(occupied, true, subshell), undefined);
+  }
+  assert.match(commandBlocker(ready, false, false)!, /接管终端/);
+  assert.equal(commandBlocker(ready, false, true), undefined);
 });
