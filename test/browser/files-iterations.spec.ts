@@ -285,6 +285,40 @@ test('an upload is not reported as failed just because the directory refresh fai
   expect(sent).toBe(1);
 });
 
+test('an empty listing is stale after an upload until a read confirms the contents', async ({
+  page,
+  request,
+}) => {
+  let reads = 0;
+  let uploads = 0;
+  const panel = await files(
+    page,
+    request,
+    (route, action) => {
+      if (action === 'upload') uploads++;
+      if (action !== 'list') return;
+      reads++;
+      if (reads === 1) return route.fulfill({ json: [] });
+      if (reads === 2) return route.fulfill({ status: 502 });
+    },
+    0,
+  );
+  const empty = panel.getByText('空目录', { exact: true });
+  await expect(empty).toBeVisible();
+  await panel
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'alpha.txt', mimeType: 'text/plain', buffer: Buffer.from('a') });
+  await panel.getByRole('button', { name: '确认上传' }).click();
+  const retry = panel.getByRole('button', { name: '重试读取目录：/' });
+  await expect(retry).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(panel.getByText('共 0 项')).toHaveCount(0);
+  await retry.click();
+  await expect(panel.getByRole('button', { name: '下载 alpha.txt' })).toBeVisible();
+  await expect(panel.getByText('共 3 项')).toBeVisible();
+  expect(uploads).toBe(1);
+});
+
 test('opening a remote editor requires the explicit Edit button', async ({ page, request }) => {
   let editRequests = 0;
   let statusAfterEdit = 0;

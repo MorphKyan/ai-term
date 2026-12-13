@@ -125,6 +125,7 @@ export function FilePanel({
   const [path, setPath] = useState('/');
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [listingConfirmed, setListingConfirmed] = useState(false);
   const [filter, setFilter] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [sortOrder, setSortOrder] = useState('name');
@@ -279,6 +280,7 @@ export function FilePanel({
         // Keep failed destinations editable. A cancelled visit instead resumes the
         // last confirmed directory on reconnect, unless the user typed a newer draft.
         if (!signal.aborted) {
+          if (normalized === listedDir.current) setListingConfirmed(false);
           setFailedList({ target: normalized, draft: submittedDraft });
           throw error;
         }
@@ -286,6 +288,7 @@ export function FilePanel({
       if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
       if (signal.aborted || !items) return;
       setEntries(items);
+      setListingConfirmed(true);
       setUploadResult((result) =>
         result?.refreshWarning && result.destination === normalized
           ? { destination: normalized, message: result.message }
@@ -478,6 +481,8 @@ export function FilePanel({
                   setUploadDraft(undefined);
                   void perform('正在上传…', async () => {
                     setUploadResult(undefined);
+                    // Even an unacknowledged upload may have changed this directory.
+                    if (destination === listedDir.current) setListingConfirmed(false);
                     const reportUpload = (message: string) =>
                       setUploadResult({ destination, message });
                     const controller = new AbortController();
@@ -578,11 +583,21 @@ export function FilePanel({
                 );
               })}
           </nav>
-          <small>
-            {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
-            {isFiltered && ` · 匹配 ${visible.length} 项`}
-            {totalSize && ` · ${isFiltered ? '匹配' : ''}文件合计 ${totalSize}`}
-          </small>
+          {listingConfirmed ? (
+            <small>
+              {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
+              {isFiltered && ` · 匹配 ${visible.length} 项`}
+              {totalSize && ` · ${isFiltered ? '匹配' : ''}文件合计 ${totalSize}`}
+            </small>
+          ) : (
+            !busy && (
+              <small role="status">
+                {entries.length
+                  ? '目录内容待确认，显示上次读取的列表。'
+                  : '目录内容待确认，请刷新。'}
+              </small>
+            )
+          )}
           {busy && <small role="status">{busy}</small>}
           {downloading && (
             <button type="button" onClick={() => downloadController.current?.abort()}>
@@ -755,10 +770,13 @@ export function FilePanel({
                 显示更多文件（{rowLimit}/{visible.length}）
               </button>
             )}
-            {!busy && !error && !entries.length && <p>空目录</p>}
-            {!busy && !error && isFiltered && entries.length > 0 && !visible.length && (
-              <p role="status">没有匹配的文件或目录</p>
-            )}
+            {listingConfirmed && !busy && !error && !entries.length && <p>空目录</p>}
+            {listingConfirmed &&
+              !busy &&
+              !error &&
+              isFiltered &&
+              entries.length > 0 &&
+              !visible.length && <p role="status">没有匹配的文件或目录</p>}
           </div>
         </>
       )}
