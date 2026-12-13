@@ -38,18 +38,22 @@ export function executionLabel(operation: Operation) {
   return '';
 }
 
-// Use the browser's local calendar for both display and the date picker.
+function pad(value: number) {
+  return String(value).padStart(2, '0');
+}
+
+// Display and filtering use the same local calendar, including DST boundaries.
+function localDay(date: Date) {
+  if (!Number.isFinite(date.getTime())) return '';
+  const year = String(date.getFullYear()).padStart(4, '0');
+  return `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function historyTime(createdAt: number, precision: 'seconds' | 'milliseconds' = 'seconds') {
   const date = new Date(createdAt);
-  if (!Number.isFinite(date.getTime())) return '';
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const day = [
-    String(date.getFullYear()).padStart(4, '0'),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-  ];
-  const time = [date.getHours(), date.getMinutes(), date.getSeconds()];
-  const stamp = day.join('-') + ' ' + time.map(pad).join(':');
+  const day = localDay(date);
+  if (!day) return '';
+  const stamp = `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   return precision === 'milliseconds'
     ? stamp + '.' + String(date.getMilliseconds()).padStart(3, '0')
     : stamp;
@@ -101,7 +105,6 @@ export function filterHistory(
   }
   return operations.filter(
     (operation) =>
-      (!historyDay || historyTime(operation.createdAt).startsWith(historyDay + ' ')) &&
       (historyMode === 'all' || (operation.executionMode ?? 'unspecified') === historyMode) &&
       (historyStatus === 'all' ||
         operation.status === historyStatus ||
@@ -111,6 +114,7 @@ export function filterHistory(
           (historyStatus === 'nonzero'
             ? operation.exitCode !== 0
             : historyStatus === `exit:${operation.exitCode}`))) &&
+      (!historyDay || localDay(new Date(operation.createdAt)) === historyDay) &&
       matches(operation),
   );
 }

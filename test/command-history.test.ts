@@ -134,6 +134,22 @@ test('history dates use local midnight and narrow other filters without dropping
   assert.deepEqual(filterHistory(rows, '', 'all'), rows);
 });
 
+test('day matching follows the exact displayed date at local leap-day boundaries', () => {
+  const start = new Date(2024, 1, 29).getTime();
+  const end = new Date(2024, 2, 1).getTime();
+  const rows = [start - 1, start, end - 1, end].map((createdAt, i): Operation => ({
+    id: String(i),
+    asset: 'demo',
+    command: 'fixture',
+    status: 'completed',
+    exitCode: 0,
+    createdAt,
+    outputDropped: false,
+  }));
+  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2024-02-29'), rows.slice(1, 3));
+  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2024-2-29'), []);
+});
+
 test('slowest first ranks measured durations, not end times, without reordering ties or the source', () => {
   const row: Operation = {
     id: 'first',
