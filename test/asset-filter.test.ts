@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accountLabel } from '../web/status-labels.js';
-import { initialFilters, matchingSession, selectInventory } from '../web/asset-filter.js';
+import {
+  initialFilters,
+  inventoryOrder,
+  matchingSession,
+  selectInventory,
+} from '../web/asset-filter.js';
 import { groupSessions, type SessionView } from '../src/shared.js';
 
 test('connected search opens the matching live sibling and never combines sessions', () => {
@@ -167,7 +172,8 @@ test('inventory keeps config indices, natural order and independent enabled batc
   ]);
   const favorites = new Set(['host2', 'host3', 'host10']);
   const filters = { ...initialFilters, favoriteOnly: true };
-  const sorted = selectInventory(assets, groups, filters, favorites, true);
+  const order = inventoryOrder(assets, true);
+  const sorted = selectInventory(order, groups, filters, favorites);
   assert.deepEqual(
     sorted.visibleAssets.map(({ index }) => index),
     [2, 1, 0],
@@ -175,6 +181,9 @@ test('inventory keeps config indices, natural order and independent enabled batc
   assert.deepEqual(sorted.enabledNames, ['host2', 'host10']);
   assert.equal(sorted.visibleAssets[0].s.asset, 'host2~log');
   assert.equal(sorted.visibleAssets[2].s.status, 'disconnected');
-  const original = selectInventory(assets, groups, filters, favorites, false);
+  const narrowed = selectInventory(order, groups, { ...filters, query: 'host1' }, favorites);
+  assert.deepEqual(narrowed.enabledNames, ['host10']);
+  assert.equal(narrowed.visibleAssets[0].index, 0);
+  const original = selectInventory(inventoryOrder(assets, false), groups, filters, favorites);
   assert.deepEqual(original.enabledNames, ['host10', 'host2']);
 });

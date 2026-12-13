@@ -22,17 +22,27 @@ type Filters = Pick<
 
 const nameOrder = new Intl.Collator(undefined, { numeric: true });
 
+// The configuration owns display order. Filters and live sessions cannot change it.
+export function inventoryOrder(assets: readonly Asset[], sortByName: boolean) {
+  const indices = sortByName
+    ? Array.from(assets.keys()).sort((a, b) => nameOrder.compare(assets[a].name, assets[b].name))
+    : undefined;
+  return { assets, indices };
+}
+
 export function selectInventory(
-  assets: readonly Asset[],
+  { assets, indices }: ReturnType<typeof inventoryOrder>,
   groups: ReturnType<typeof groupSessions>,
   filters: typeof initialFilters,
   favorites: ReadonlySet<string>,
-  sortByName: boolean,
 ) {
   const { bastionFilter, favoriteOnly, assetAvailability } = filters;
   const search = sessionMatcher(filters.query);
   const visibleAssets = [];
-  for (const [index, a] of assets.entries()) {
+  const enabledNames: string[] = [];
+  for (let i = 0; i < assets.length; i++) {
+    const index = indices?.[i] ?? i;
+    const a = assets[index];
     if (bastionFilter && a.bastion !== bastionFilter) continue;
     if (favoriteOnly && !favorites.has(a.name)) continue;
     if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
@@ -44,10 +54,10 @@ export function selectInventory(
       filters,
       search,
     );
-    if (s) visibleAssets.push({ a, index, s, stats });
+    if (!s) continue;
+    visibleAssets.push({ a, index, s, stats });
+    if (a.enabled !== false) enabledNames.push(a.name);
   }
-  if (sortByName) visibleAssets.sort((x, y) => nameOrder.compare(x.a.name, y.a.name));
-  const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
   return { visibleAssets, enabledNames };
 }
 

@@ -1,7 +1,7 @@
 import { dequal } from 'dequal/lite';
 import { isImeKey } from './keyboard';
 import { onVisibleResume } from './resume';
-import { initialFilters, selectInventory } from './asset-filter';
+import { initialFilters, inventoryOrder, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import { AssetCards, ConnectionSwitch } from './asset-card';
@@ -521,9 +521,10 @@ function App() {
   function inputAction(action: 'release' | 'confirm' | 'interrupt') {
     return perform(() => leaseAction(action, asset, token, forgetToken));
   }
+  const order = useMemo(() => inventoryOrder(assets ?? [], sortAssets), [assets, sortAssets]);
   const { visibleAssets, enabledNames } = useMemo(
-    () => selectInventory(assets ?? [], groups, filters, favoriteNames, sortAssets),
-    [assets, groups, filters, favoriteNames, sortAssets],
+    () => selectInventory(order, groups, filters, favoriteNames),
+    [order, groups, filters, favoriteNames],
   );
   const { checked, visibleSelection, hiddenSelection } = useMemo(
     () => batchSelection(enabledNames, selected),
