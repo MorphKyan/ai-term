@@ -1395,3 +1395,28 @@ test('reconnecting SSH requires confirmation for the selected shell', async ({ p
   await reconnect.click();
   await expect.poll(() => reconnects).toEqual(['demo~scratch']);
 });
+
+test('late clipboard feedback stays with the original connection', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const result = { ...state.operations[0], output: '', truncated: false, cursor: 0 };
+  await page.route('**/api/rpc', (route) => route.fulfill({ json: { ok: true, result } }));
+  await page.goto('/');
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () =>
+      new Promise<void>((resolve) =>
+        window.addEventListener('finish-copy', () => resolve(), { once: true }),
+      );
+  });
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByText('查看本次操作的完整命令').click();
+  await page.getByRole('button', { name: '复制完整命令' }).click();
+  await page.locator('.connections button[title="demo~scratch"]').click();
+  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('finish-copy'));
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(page.getByText('已复制完整命令。')).toHaveCount(0);
+});

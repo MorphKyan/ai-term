@@ -19,6 +19,28 @@ import { call } from './rpc';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
 
+function CopyResult({ text, label, feedback }: { text: string; label: string; feedback?: string }) {
+  const [status, setStatus] = useState<'pending' | 'done' | 'failed'>();
+  async function copy() {
+    setStatus('pending');
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('done');
+    } catch {
+      setStatus('failed');
+    }
+  }
+  return (
+    <>
+      <button type="button" disabled={!text || status === 'pending'} onClick={copy}>
+        {!feedback && status === 'done' ? '已复制编号' : '复制' + label}
+      </button>
+      {status === 'failed' && <span role="status">无法访问剪贴板，请手动选择并复制{label}。</span>}
+      {status === 'done' && feedback && <span role="status">{feedback}</span>}
+    </>
+  );
+}
+
 function elapsed(operation: Operation) {
   const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
   if (!Number.isFinite(ms) || ms < 0) return '';
@@ -76,7 +98,6 @@ export function CommandPanel({
   const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
   const [result, setResult] = useState<OperationResult>();
   const duration = result && result.status !== 'running' ? elapsed(result) : '';
-  const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
@@ -252,7 +273,7 @@ export function CommandPanel({
           </p>
         )}
         {result && (
-          <div className="result">
+          <div key={result.id} className="result">
             <div>
               <strong>
                 {labels[result.status]}
@@ -260,43 +281,17 @@ export function CommandPanel({
                 {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
               </strong>
               <small>{result.id}</small>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result.id);
-                    setCopiedId(result.id);
-                  } catch {
-                    setCopiedId(undefined);
-                    notice('无法访问剪贴板，请手动选择并复制操作编号。');
-                  }
-                }}
-              >
-                {copiedId === result.id ? '已复制编号' : '复制操作编号'}
-              </button>
+              <CopyResult text={result.id} label="操作编号" />
             </div>
             <p className="result-time">
               开始时间（本地）：{historyTime(result.createdAt) || '未知'}
               {duration && ' · 耗时 ' + duration}
             </p>
-            <details key={result.id} className="result-command">
+            <details className="result-command">
               <summary>查看本次操作的完整命令</summary>
               {result.cwd && <div>工作目录：{result.cwd}</div>}
               <code>{result.command}</code>
-              <button
-                type="button"
-                disabled={!result.command}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result.command);
-                    notice('已复制完整命令。');
-                  } catch {
-                    notice('无法访问剪贴板，请手动选择并复制命令。');
-                  }
-                }}
-              >
-                复制完整命令
-              </button>
+              <CopyResult text={result.command} label="完整命令" feedback="已复制完整命令。" />
             </details>
             <button
               type="button"
@@ -314,20 +309,12 @@ export function CommandPanel({
                 字节，仍有后续输出未加载。
               </p>
             )}
-            <button
-              type="button"
-              disabled={!result.output}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(result.output);
-                  notice('已复制当前已加载的输出。');
-                } catch {
-                  notice('无法访问剪贴板，请手动选择并复制输出。');
-                }
-              }}
-            >
-              复制已加载输出
-            </button>
+            <CopyResult
+              key={result.cursor}
+              text={result.output}
+              label="已加载输出"
+              feedback="已复制当前已加载的输出。"
+            />
             <pre className={wrapOutput ? 'wrap-output' : undefined}>
               {result.output || '（暂无输出）'}
             </pre>
