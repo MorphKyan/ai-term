@@ -313,3 +313,19 @@ test('skipping a connecting login does not reconnect the skipped asset', async (
     { asset: 'two', outcome: '已连接' },
   ]);
 });
+
+test('a skip finishing during the queued batch pass still advances the next asset', async (t) => {
+  const { manager } = await fixture(t, false);
+  const failed = await manager.ensure('one');
+  await manager.ensure('two');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.method(manager, 'close', async () => ({ ...failed, status: 'disconnected' }));
+  const starting = manager.startBatch(['one', 'two']);
+  const { id } = manager.state().batches[0];
+  await manager.batchAction(id, 'skip', 0);
+  const batch = await starting;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(batch.index, 1);
+  assert.equal(batch.status, 'paused');
+  assert.deepEqual(batch.results, [{ asset: 'one', outcome: '已跳过' }]);
+});

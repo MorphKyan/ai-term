@@ -1295,8 +1295,8 @@ export class Manager extends EventEmitter {
   private advanceBatches() {
     if (this.batchAdvancing || this.batchActionPending) return;
     this.batchAdvancing = true;
-    queueMicrotask(() => {
-      void (async () => {
+    queueMicrotask(async () => {
+      try {
         for (const b of this.batches.values()) {
           if (b.status !== 'running' || this.batchActionPending) continue;
           while (b.index < b.assets.length) {
@@ -1328,14 +1328,13 @@ export class Manager extends EventEmitter {
           }
           if (b.index === b.assets.length) b.status = 'completed';
         }
-      })()
-        .catch(() => {
-          for (const b of this.batches.values()) if (b.status === 'running') b.status = 'paused';
-        })
-        .finally(() => {
-          this.batchAdvancing = false;
-          this.change();
-        });
+      } catch {
+        for (const b of this.batches.values()) if (b.status === 'running') b.status = 'paused';
+      } finally {
+        // Release before yielding: a completing batch action may already be queued.
+        this.batchAdvancing = false;
+        this.change();
+      }
     });
   }
   async batchAction(id: string, action: 'retry' | 'skip' | 'cancel', expectedIndex?: number) {
