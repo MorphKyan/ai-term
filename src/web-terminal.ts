@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { actions } from './actions.js';
-import { terminalVisible, type Manager } from './core/manager.js';
-import { ToolError, type SessionView } from './shared.js';
+import type { Manager } from './core/manager.js';
+import { terminalVisible, ToolError, type SessionView } from './shared.js';
 
 export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
   app.get<{ Params: { asset: string } }>('/terminal/:asset', { websocket: true }, (socket, req) => {

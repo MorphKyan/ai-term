@@ -150,6 +150,25 @@ test('an open terminal stream only suggests takeover on eligible SSH sessions', 
   await expect(takeover).toBeEnabled();
 });
 
+test('recovering terminal can be taken over but never promises immediate text input', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.sessions[0].status = 'recovering';
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'test' } } } }),
+  );
+  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
+  await page.goto('/');
+  const status = page.getByRole('status', { name: '终端状态' });
+  await expect(status).toHaveText('只读监控 · 中断确认中');
+  await page.getByRole('button', { name: '接管终端' }).click();
+  await expect(status).toHaveText('中断确认中，暂不可输入');
+  await expect(page.getByRole('button', { name: '确认终端可复用' })).toBeDisabled();
+});
+
 test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
   await workspace(page, request);
   await page.goto('/');

@@ -19,7 +19,13 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
-import { assetOf, emptySessionGroup, groupSessions } from '../src/shared';
+import {
+  acceptsTerminalText,
+  assetOf,
+  emptySessionGroup,
+  groupSessions,
+  terminalVisible,
+} from '../src/shared';
 import { call, localRequest, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalTargetKey } from './portal-dialog';
@@ -543,17 +549,16 @@ function App() {
     );
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
-  const canTakeOver =
-    !current?.lease && ['ready', 'needs_attention', 'recovering'].includes(current?.status ?? '');
+  const canTakeOver = !current?.lease && terminalVisible(current?.status);
+  const acceptsText = acceptsTerminalText(current?.status);
   function terminalStatus() {
     if (!asset) return '请选择资产';
     if (!terminalOnline) return '终端重连中…';
-    if (token) return '你已获得输入权';
+    const status = labels[current?.status ?? 'disconnected'];
+    if (token) return acceptsText ? '你已获得输入权' : status + '，暂不可输入';
     if (current?.lease) return `只读监控 · ${current.lease.owner} 占用中`;
     if (!assetEnabled) return '只读监控 · 资产已停用';
-    return canTakeOver
-      ? '只读监控 · 接管后可输入'
-      : `只读监控 · ${labels[current?.status ?? 'disconnected']}`;
+    return acceptsText ? '只读监控 · 接管后可输入' : `只读监控 · ${status}`;
   }
   function addConnection() {
     if (!configAsset) return;
@@ -1019,11 +1024,7 @@ function App() {
             </span>
             <div>
               <button
-                disabled={
-                  busy ||
-                  occupiedByOther ||
-                  !['needs_attention', 'ready'].includes(current?.status ?? '')
-                }
+                disabled={busy || occupiedByOther || !acceptsText}
                 onClick={() => inputAction('confirm')}
               >
                 确认终端可复用

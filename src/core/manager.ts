@@ -17,6 +17,8 @@ import type {
 } from '../shared.js';
 import {
   ToolError,
+  acceptsTerminalText,
+  terminalVisible,
   identifierPattern,
   sessionMatcher,
   assetOf,
@@ -36,9 +38,6 @@ import { Redactor, redact } from './redactor.js';
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const TMUX_SOCKET = 'bastion-bridge';
-export function terminalVisible(status?: SessionStatus) {
-  return status === 'ready' || status === 'recovering' || status === 'needs_attention';
-}
 
 type BatchArgs = ActionArgs<'subshell_batch'>;
 type Job = {
@@ -734,7 +733,7 @@ export class Manager extends EventEmitter {
     return this.queue.run(name, async () => {
       const s = this.session(name);
       const lease = this.checkLease(s, token);
-      if (!s.binding || !['ready', 'needs_attention'].includes(s.status))
+      if (!s.binding || !acceptsTerminalText(s.status))
         throw new ToolError('NOT_READY', '终端当前不可输入。');
       if (s.activeJob && lease.kind !== 'human')
         throw new ToolError('OPERATION_RUNNING', '请等待或中断当前命令。');

@@ -78,6 +78,12 @@ export const sessionStatuses = [
   'error',
 ] as const;
 export type SessionStatus = (typeof sessionStatuses)[number];
+export function acceptsTerminalText(status?: SessionStatus) {
+  return status === 'ready' || status === 'needs_attention';
+}
+export function terminalVisible(status?: SessionStatus) {
+  return acceptsTerminalText(status) || status === 'recovering';
+}
 export const portalStatuses = ['logged_out', 'awaiting_code', 'logged_in', 'expired'] as const;
 export interface PortalState {
   url: string;
