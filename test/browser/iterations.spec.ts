@@ -1278,8 +1278,15 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
   );
 });
 
-for (const button of ['刷新操作结果', '读取后续输出']) {
-  test(`a delayed running read cannot undo completion: ${button}`, async ({ page, request }) => {
+for (const [button, prefix, expected] of [
+  ['刷新操作结果', 'hello', 'hello'],
+  ['读取后续输出', 'hello', 'hello world'],
+  ['读取后续输出', 'hello w', 'hello w'],
+]) {
+  test(`a delayed running read cannot undo completion: ${button} at ${prefix.length}`, async ({
+    page,
+    request,
+  }) => {
     const state = await workspace(page, request);
     state.operations = operations(1);
     const first = {
@@ -1300,7 +1307,7 @@ for (const button of ['刷新操作结果', '读取后续输出']) {
       if (actions.length === 2) await delayed;
       const result =
         action === 'operation_wait'
-          ? { ...first, status: 'completed', exitCode: 7 }
+          ? { ...first, status: 'completed', exitCode: 7, output: prefix, cursor: prefix.length }
           : args.cursor === 5
             ? { ...first, output: ' world', cursor: 11, truncated: false }
             : first;
@@ -1328,9 +1335,7 @@ for (const button of ['刷新操作结果', '读取后续输出']) {
     await expect(timing).toContainText(
       /开始时间（本地）：[^·]+\.000 · 记录结束（本地）：[^·]+\.250/,
     );
-    await expect(page.locator('.result pre')).toHaveText(
-      button === '刷新操作结果' ? 'hello' : 'hello world',
-    );
+    await expect(page.locator('.result pre')).toHaveText(expected);
     await page.clock.fastForward(2200);
     expect(actions).toEqual(['operation_read', 'operation_read', 'operation_wait']);
   });

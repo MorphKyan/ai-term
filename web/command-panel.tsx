@@ -264,6 +264,19 @@ export function CommandPanel({
     },
     [perform, readOperation, unconfirmed],
   );
+  function refreshOperation(id: string, cursor?: number) {
+    return perform(async () => {
+      const next = await readOperation(id, cursor);
+      setResult((current) => {
+        if (current?.id !== id) return current;
+        if (cursor === undefined) return mergeSnapshot(current, next);
+        // A concurrent poll may have advanced the prefix this page belongs to.
+        if (current.cursor !== cursor) return current;
+        return mergeSnapshot(current, { ...next, output: current.output + next.output });
+      });
+      if (cursor === undefined) setPollIssue(undefined);
+    });
+  }
   async function run() {
     await perform(async () => {
       const requestId = crypto.randomUUID();
@@ -458,35 +471,11 @@ export function CommandPanel({
                 暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
               </p>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                perform(async () => {
-                  const next = await readOperation(result.id);
-                  setResult((current) =>
-                    current?.id === next.id ? mergeSnapshot(current, next) : current,
-                  );
-                  setPollIssue(undefined);
-                })
-              }
-            >
+            <button type="button" disabled={busy} onClick={() => refreshOperation(result.id)}>
               刷新操作结果
             </button>
             {result.truncated && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  perform(async () => {
-                    const next = await readOperation(result.id, result.cursor);
-                    setResult((current) =>
-                      current?.id === result.id && current.cursor === result.cursor
-                        ? mergeSnapshot(current, { ...next, output: current.output + next.output })
-                        : current,
-                    );
-                  })
-                }
-              >
+              <button disabled={busy} onClick={() => refreshOperation(result.id, result.cursor)}>
                 读取后续输出
               </button>
             )}
