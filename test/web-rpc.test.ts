@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readResult } from '../web/snapshot.js';
+import { readImportChoices, readResult } from '../web/snapshot.js';
 import { call, leaseAction } from '../web/rpc.js';
 
 test('web RPC does not report ambiguous or pending operations as confirmed', async (t) => {
@@ -95,4 +95,30 @@ test('page reads reject stalls even at cursor zero but accept cleaned output and
   assert.throws(() => read({}, 1), /输出分页异常/);
   assert.equal(read({ cursor: 1, truncated: true }).cursor, 1);
   assert.equal(read({}).truncated, false);
+});
+
+test('discovery presents each importable session once, not one choice per pane', () => {
+  const first = { socket: 'fixture', name: 'demo~logs', pane: '%0' };
+  const second = { ...first, socket: 'other' };
+  const choices = readImportChoices([
+    first,
+    { ...first, pane: '%1' },
+    { ...first, name: 'not an importable name', pane: '%2' },
+    second,
+  ]);
+  assert.deepEqual(choices, [
+    { socket: 'fixture', name: 'demo~logs' },
+    { socket: 'other', name: 'demo~logs' },
+  ]);
+  assert.deepEqual(readImportChoices([]), []);
+  for (const invalid of [
+    null,
+    undefined,
+    {},
+    [null],
+    [first, { ...first, name: {} }],
+    [{ ...first, pane: '' }],
+    [{ ...first, socket: 'invalid socket' }],
+  ])
+    assert.throws(() => readImportChoices(invalid), /无法读取已有连接列表/);
 });

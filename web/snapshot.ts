@@ -2,6 +2,7 @@ import * as z from 'zod/mini';
 import { connectionPattern, identifierPattern } from '../src/shared';
 import type {
   Batch,
+  Binding,
   Config,
   Operation,
   OperationResult,
@@ -79,6 +80,21 @@ const session = z.object({
   connected: z.optional(z.boolean()),
   fingerprint: optionalText,
 });
+export type ImportChoice = Pick<Binding, 'socket' | 'name'>;
+const nonempty = text.check(z.minLength(1));
+const discovered = z.array(z.object({ socket: name, name: nonempty, pane: nonempty }));
+
+export function readImportChoices(value: unknown): ImportChoice[] {
+  const parsed = discovered.safeParse(value);
+  if (!parsed.success) throw new Error('无法读取已有连接列表，请重试。');
+  // Discovery lists panes, but import addresses a session by socket and name.
+  const choices = new Map<string, ImportChoice>();
+  for (const { socket, name } of parsed.data) {
+    if (connectionPattern.test(name)) choices.set(socket + ':' + name, { socket, name });
+  }
+  return [...choices.values()];
+}
+
 const pendingExecution = z.object({ status: text, session });
 
 export function pendingConnection(value: unknown, asset: string) {

@@ -20,8 +20,8 @@ import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
-import type { Batch, Config, Binding, PortalState } from '../src/shared';
-import { parseSnapshot, type Snapshot } from './snapshot';
+import type { Batch, Config, PortalState } from '../src/shared';
+import { parseSnapshot, readImportChoices, type ImportChoice, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -133,7 +133,7 @@ function revealConnection(card: HTMLButtonElement | null) {
 type Modal =
   | { kind: 'portal' }
   | { kind: 'config'; initial: Config; revision: string; index?: number; closeRequest: number }
-  | { kind: 'import'; choices: Binding[]; index: number };
+  | { kind: 'import'; choices: ImportChoice[]; index: number };
 
 function App() {
   const [state, setState] = useState<Snapshot>();
@@ -1007,7 +1007,7 @@ function App() {
                 disabled={busy || !assetEnabled}
                 onClick={() =>
                   perform(async () => {
-                    const choices = await call('discover');
+                    const choices = readImportChoices(await call('discover'));
                     setModal((open) => open ?? { kind: 'import', choices, index: 0 });
                   })
                 }
@@ -1251,7 +1251,7 @@ function App() {
                   onChange={(e) => setModal({ ...modal, index: Number(e.target.value) })}
                 >
                   {modal.choices.map((b, i) => (
-                    <option value={i} key={`${b.socket}:${b.pane}`}>
+                    <option value={i} key={`${b.socket}:${b.name}`}>
                       {b.name} · {b.socket}
                     </option>
                   ))}

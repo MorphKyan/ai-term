@@ -457,18 +457,46 @@ test('removing a new asset leaves nothing to save but still allows undo', async 
   await expect(page.getByRole('dialog')).toBeHidden();
 });
 
+test('malformed discovery keeps the workspace usable for a second read', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    actions.push(route.request().postDataJSON().action);
+    const result = actions.length === 1 ? [null] : [];
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '导入已有连接' });
+  await open.click();
+  await expect(page.getByRole('alert')).toContainText('无法读取已有连接列表');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('h1')).toHaveText('demo');
+  await open.click();
+  await expect(page.getByText('没有发现可导入的连接。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '导入连接', exact: true })).toBeDisabled();
+  expect(actions).toEqual(['discover', 'discover']);
+});
+
 test('import choices and focus belong only to the open dialog', async ({ page, request }) => {
   await fixture(page, request);
   const actions: string[] = [];
   await page.route('**/api/rpc', (route) => {
     actions.push(route.request().postDataJSON().action);
-    const result = ['first', 'second'].map((name) => ({ name, socket: 'fixture', pane: name }));
+    const result = ['first', 'first', 'second'].map((name, i) => ({
+      name,
+      socket: 'fixture',
+      pane: '%' + i,
+    }));
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
   const open = page.getByRole('button', { name: '导入已有连接' });
   const choices = page.getByRole('combobox', { name: '已有连接' });
   await open.click();
+  await expect(choices.locator('option')).toHaveText(['first · fixture', 'second · fixture']);
   await choices.focus();
   await choices.selectOption('1');
   await expect(choices).toBeFocused();
