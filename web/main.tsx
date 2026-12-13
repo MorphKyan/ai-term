@@ -316,7 +316,7 @@ function App() {
     portalBastion?.portalUrl,
   ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
-  const token = tokens[asset];
+  const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
   async function perform<T>(fn: () => Promise<T>) {
     if (requestPending.current) return;
     requestPending.current = true;

@@ -5,7 +5,7 @@ async function mockSessions(page: Page, keys: string[], accounts: Record<string,
   const state = {
     config: {
       bastions: [{ id: 'fixture', name: 'Fixture', host: ip }],
-      assets: [{ name: 'demo', ip, bastion: 'fixture' }],
+      assets: [{ name: keys[0], ip, bastion: 'fixture' }],
       leaseSeconds: 300,
       maxSshConnections: 4,
       port: 8766,
@@ -16,7 +16,7 @@ async function mockSessions(page: Page, keys: string[], accounts: Record<string,
       ip,
       status: 'ready',
       connected: true,
-      connectedUsername: accounts[asset],
+      connectedUsername: Object.hasOwn(accounts, asset) ? accounts[asset] : undefined,
     })),
     operations: [],
     batches: [],
@@ -85,4 +85,21 @@ test('SSH cards distinguish the observed account from other shells before switch
   await expect(cards.locator('button[title="demo~ops"]')).toContainText('账号：operator');
   await expect(cards.locator('button[title="demo~unknown"]')).not.toContainText('账号：');
   await expect(page.locator('h1')).toHaveText('demo');
+});
+
+test('a connection named constructor stays read-only before takeover and after release', async ({
+  page,
+}) => {
+  await mockSessions(page, ['constructor']);
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { lease: { token: 'fixture-only' } } } }),
+  );
+  await page.goto('/?asset=constructor');
+  const release = page.getByRole('button', { name: '释放', exact: true });
+  await expect(page.locator('h1')).toHaveText('constructor');
+  await expect(release).toBeDisabled();
+  await page.getByRole('button', { name: '接管终端' }).click();
+  await release.click();
+  await expect(release).toBeDisabled();
+  await expect(page.getByRole('button', { name: '接管终端' })).toBeEnabled();
 });
