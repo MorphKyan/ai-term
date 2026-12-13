@@ -658,3 +658,23 @@ test('refresh lists the confirmed directory without discarding a path draft', as
   await expect(path).toHaveValue('/nested');
   expect(paths).toEqual(['/', '/', '/nested']);
 });
+
+test('copy a child directory path without navigating or consuming a draft', async ({
+  page,
+  request,
+}) => {
+  const actions: string[] = [];
+  const panel = await files(page, request, (_, action) => {
+    if (action !== 'status') actions.push(action);
+    return undefined;
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const path = panel.getByLabel('远程目录');
+  await path.fill('./next');
+  await panel.getByRole('button', { name: '复制路径 nested', exact: true }).click();
+  await expect(panel.getByText('已复制目录路径。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/nested');
+  await expect(path).toHaveValue('./next');
+  await expect(panel.getByRole('button', { name: 'nested', exact: true })).toBeEnabled();
+  expect(actions).toEqual(['list']);
+});

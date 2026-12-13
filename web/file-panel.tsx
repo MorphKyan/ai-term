@@ -571,17 +571,25 @@ export function FilePanel({
                     {e.name}
                   </div>
                 )}
+                {e.type === 'file' && <small>{size(e.size)}</small>}
+                {(e.type === 'file' || e.type === 'directory') && (
+                  <button
+                    type="button"
+                    aria-label={'复制路径 ' + e.name}
+                    title="复制完整远程路径"
+                    onClick={() =>
+                      copyPath(
+                        e.path,
+                        e.type === 'directory' ? '已复制目录路径。' : '已复制文件路径。',
+                        '无法访问剪贴板。',
+                      )
+                    }
+                  >
+                    路径
+                  </button>
+                )}
                 {e.type === 'file' && (
                   <>
-                    <small>{size(e.size)}</small>
-                    <button
-                      type="button"
-                      aria-label={'复制路径 ' + e.name}
-                      title="复制完整远程路径"
-                      onClick={() => copyPath(e.path, '已复制文件路径。', '无法访问剪贴板。')}
-                    >
-                      路径
-                    </button>
                     <button
                       type="button"
                       disabled={!!busy}
