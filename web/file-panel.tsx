@@ -142,7 +142,15 @@ export function FilePanel({
   const pendingRefresh = useRef<() => Promise<void>>(undefined);
   const listing = useRef<AbortController>(undefined);
   const uploadController = useRef<AbortController>(undefined);
-  useEffect(() => () => uploadController.current?.abort(), [online]);
+  const downloadController = useRef<AbortController>(undefined);
+  const [downloading, setDownloading] = useState(false);
+  useEffect(
+    () => () => {
+      uploadController.current?.abort();
+      downloadController.current?.abort();
+    },
+    [online],
+  );
   const request = useCallback(
     async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
@@ -175,8 +183,10 @@ export function FilePanel({
         ) {
           throw new Error('未收到有效文件，请检查连接后重试。');
         }
+        const blob = await res.blob();
+        signal?.throwIfAborted();
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(await res.blob());
+        a.href = URL.createObjectURL(blob);
         a.download = remotePath.split('/').pop()!;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -511,6 +521,11 @@ export function FilePanel({
             {isFiltered && ` · 匹配 ${visible.length} 项`}
           </small>
           {busy && <small role="status">{busy}</small>}
+          {downloading && (
+            <button type="button" onClick={() => downloadController.current?.abort()}>
+              取消下载
+            </button>
+          )}
           {canStopBatch && (
             <button
               type="button"
@@ -640,7 +655,21 @@ export function FilePanel({
                       disabled={!!busy}
                       aria-label={'下载 ' + e.name}
                       title="下载"
-                      onClick={() => perform('正在下载…', () => request('download', e.path))}
+                      onClick={() =>
+                        perform('正在下载：' + e.name, async () => {
+                          const controller = new AbortController();
+                          downloadController.current = controller;
+                          setDownloading(true);
+                          try {
+                            await request('download', e.path, undefined, controller.signal);
+                          } catch (error) {
+                            if (!controller.signal.aborted) throw error;
+                          } finally {
+                            downloadController.current = undefined;
+                            setDownloading(false);
+                          }
+                        })
+                      }
                     >
                       ↓
                     </button>

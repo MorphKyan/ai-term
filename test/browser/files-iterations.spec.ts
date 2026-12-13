@@ -821,3 +821,43 @@ test('failed status refresh cannot silently stop a previously clean edit', async
   await stop.click();
   await expect.poll(() => stops).toEqual(['/alpha.txt']);
 });
+
+for (const stop of ['取消下载', '释放'] as const) {
+  test('pending SFTP download is aborted by ' + stop, async ({ page, request }) => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const downloads: string[] = [];
+    const panel = await files(page, request, (route, action, path) => {
+      if (action !== 'download') return;
+      downloads.push(path);
+      const send = () => route.fulfill({ contentType: 'application/octet-stream', body: 'file' });
+      return path === '/alpha.txt' ? held.then(send).catch(() => undefined) : send();
+    });
+    try {
+      await panel.getByRole('button', { name: '下载 alpha.txt' }).click();
+      await expect.poll(() => downloads.length).toBe(1);
+      const failed = page.waitForEvent('requestfailed', {
+        predicate: (r) =>
+          r.url().endsWith('/api/files') &&
+          Boolean(r.headers()['x-file-request']?.includes('download')),
+      });
+      await page.getByRole('button', { name: stop, exact: true }).click();
+      await failed;
+      if (stop === '释放') {
+        await expect(panel).toBeHidden();
+        expect(downloads).toEqual(['/alpha.txt']);
+        return;
+      }
+      await expect(panel.getByRole('button', { name: stop })).toBeHidden();
+      await expect(panel.getByRole('alert')).toHaveCount(0);
+      const next = page.waitForEvent('download');
+      await panel.getByRole('button', { name: '下载 omega.txt' }).click();
+      expect((await next).suggestedFilename()).toBe('omega.txt');
+      expect(downloads).toEqual(['/alpha.txt', '/omega.txt']);
+    } finally {
+      finish();
+    }
+  });
+}
