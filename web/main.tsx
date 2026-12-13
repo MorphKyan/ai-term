@@ -19,6 +19,7 @@ import {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { Dialog } from './dialog';
 import { ConfigEditor } from './config-editor';
 import {
   acceptsTerminalText,
@@ -291,29 +292,8 @@ function App() {
     writePreference(terminalFontKey, String(size));
   }
   const [modal, setModal] = useState<Modal>();
-  const dismissEditor = useRef<() => void>(null);
-  function requestClose() {
-    if (modal?.kind === 'config') dismissEditor.current?.();
-    else setModal(undefined);
-  }
   const [busy, setBusy] = useState(false);
   const importLauncher = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const showDialog = useCallback(
-    (dialog: HTMLDialogElement | null) => {
-      if (!dialog) return;
-      // Discovery temporarily disables the import opener. Restore only lost focus.
-      if (modal?.kind === 'import' && document.activeElement === document.body)
-        importLauncher.current?.focus();
-      dialog.showModal();
-      return () => dialog.close();
-    },
-    [modal?.kind],
-  );
-  useLayoutEffect(() => {
-    // Disabling the submit button can leave Escape and Tab outside the dialog.
-    if (!busy && document.activeElement === document.body) panel.current?.focus();
-  }, [busy]);
   const requestPending = useRef(false);
   const batchRef = useRef('');
   const commandDrafts = useRef(new Map<string, CommandDraft>());
@@ -1095,144 +1075,91 @@ function App() {
           {report && <BatchHistory key={report.id} batch={report} />}
         </main>
       </div>
-      {modal && (
-        <dialog
-          ref={showDialog}
-          aria-label="配置与连接"
-          className="modal-backdrop"
-          onCancel={(event) => event.preventDefault()}
-          onClick={(event) => {
-            if (event.target === event.currentTarget && !busy) requestClose();
-          }}
+      {modal?.kind === 'portal' && (
+        <Dialog title="门户登录" busy={busy} dismiss={() => setModal(undefined)}>
+          {portalBastion && (
+            <PortalDialog
+              key={portalTargetKey(portalBastion, portal)}
+              bastion={portalBastion}
+              portal={portal}
+              saved={Boolean(state.portalCredentials[portalBastion.id])}
+              busy={busy}
+              perform={perform}
+              close={() => setModal(undefined)}
+              notice={setNotice}
+            />
+          )}
+        </Dialog>
+      )}
+      {modal?.kind === 'config' && (
+        <ConfigEditor
+          initial={modal.initial}
+          stale={modal.revision !== state.configRevision}
+          target={modal.index}
+          close={() => setModal(undefined)}
+          busy={busy}
+          save={(config) =>
+            perform(async () => {
+              if (modal.revision !== state.configRevision)
+                throw new Error('配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。');
+              const refreshed = await saveAndRefresh(config, modal.revision);
+              setModal(undefined);
+              if (refreshed && config.port !== state.config.port)
+                setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
+            }, 'propagate')
+          }
+        />
+      )}
+      {modal?.kind === 'import' && (
+        <Dialog
+          title="导入已有 tmux 连接"
+          opener={importLauncher}
+          busy={busy}
+          dismiss={() => setModal(undefined)}
         >
-          <div
-            ref={panel}
-            tabIndex={-1}
-            onKeyDown={(event) => {
-              if (event.key === 'Tab') {
-                const stops = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLElement>(
-                    'button, input, textarea, select, summary, a[href], [tabindex]',
-                  ),
-                ).filter(
-                  (element) =>
-                    element.tabIndex >= 0 &&
-                    !element.matches(':disabled') &&
-                    element.getClientRects().length,
-                );
-                const active = document.activeElement;
-                const index = stops.findIndex((element) => element === active);
-                if (
-                  !stops.length ||
-                  index === -1 ||
-                  (event.shiftKey ? index === 0 : index === stops.length - 1)
-                ) {
-                  event.preventDefault();
-                  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
-                }
-                return;
-              }
-              if (event.key !== 'Escape' || isImeKey(event.nativeEvent) || busy) return;
-              event.preventDefault();
-              requestClose();
-            }}
-            className={`modal ${modal.kind === 'config' ? 'wide' : ''}`}
+          <p>
+            登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有 SSH
+            连接。
+          </p>
+          <select
+            aria-label="已有连接"
+            disabled={busy}
+            value={modal.index}
+            onChange={(e) =>
+              setModal({ ...modal, index: Number(e.target.value), failure: undefined })
+            }
           >
-            <div className="section-top">
-              <h2>
-                {modal.kind === 'config'
-                  ? modal.index === undefined
-                    ? '系统配置'
-                    : '资产配置'
-                  : modal.kind === 'portal'
-                    ? '门户登录'
-                    : '导入已有 tmux 连接'}
-              </h2>
-              {modal.kind !== 'config' && <button onClick={() => setModal(undefined)}>关闭</button>}
+            {modal.choices.map((b, i) => (
+              <option value={i} key={`${b.socket}:${b.name}`}>
+                {b.name} · {b.socket}
+              </option>
+            ))}
+          </select>
+          {!modal.choices.length && <p>没有发现可导入的连接。</p>}
+          {!busy && modal.failure && (
+            <div className="notice" role="alert">
+              {modal.failure}
             </div>
-            {modal.kind === 'portal' && portalBastion && (
-              <PortalDialog
-                key={portalTargetKey(portalBastion, portal)}
-                bastion={portalBastion}
-                portal={portal}
-                saved={Boolean(state.portalCredentials[portalBastion.id])}
-                busy={busy}
-                perform={perform}
-                close={() => setModal(undefined)}
-                notice={setNotice}
-              />
-            )}
-            {modal.kind === 'config' && (
-              <ConfigEditor
-                initial={modal.initial}
-                stale={modal.revision !== state.configRevision}
-                target={modal.index}
-                ref={dismissEditor}
-                close={() => setModal(undefined)}
-                busy={busy}
-                save={(config) =>
-                  perform(async () => {
-                    if (modal.revision !== state.configRevision)
-                      throw new Error(
-                        '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
-                      );
-                    const refreshed = await saveAndRefresh(config, modal.revision);
-                    setModal(undefined);
-                    if (refreshed && config.port !== state.config.port)
-                      setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
-                  }, 'propagate')
-                }
-              />
-            )}
-            {modal.kind === 'import' && (
-              <>
-                <p>
-                  登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有
-                  SSH 连接。
-                </p>
-                <select
-                  aria-label="已有连接"
-                  disabled={busy}
-                  value={modal.index}
-                  onChange={(e) =>
-                    setModal({ ...modal, index: Number(e.target.value), failure: undefined })
-                  }
-                >
-                  {modal.choices.map((b, i) => (
-                    <option value={i} key={`${b.socket}:${b.name}`}>
-                      {b.name} · {b.socket}
-                    </option>
-                  ))}
-                </select>
-                {!modal.choices.length && <p>没有发现可导入的连接。</p>}
-                {!busy && modal.failure && (
-                  <div className="notice" role="alert">
-                    {modal.failure}
-                  </div>
-                )}
-                <div className="modal-actions">
-                  <button
-                    className="primary"
-                    disabled={busy || !modal.choices.length}
-                    onClick={() =>
-                      perform(
-                        async () => {
-                          const b = modal.choices[modal.index];
-                          await call('import', { asset, socket: b.socket, name: b.name });
-                          setModal((open) => (open === modal ? undefined : open));
-                        },
-                        (failure) =>
-                          setModal((open) => (open === modal ? { ...modal, failure } : open)),
-                      )
-                    }
-                  >
-                    导入连接
-                  </button>
-                </div>
-              </>
-            )}
+          )}
+          <div className="modal-actions">
+            <button
+              className="primary"
+              disabled={busy || !modal.choices.length}
+              onClick={() =>
+                perform(
+                  async () => {
+                    const b = modal.choices[modal.index];
+                    await call('import', { asset, socket: b.socket, name: b.name });
+                    setModal((open) => (open === modal ? undefined : open));
+                  },
+                  (failure) => setModal((open) => (open === modal ? { ...modal, failure } : open)),
+                )
+              }
+            >
+              导入连接
+            </button>
           </div>
-        </dialog>
+        </Dialog>
       )}
     </div>
   );

@@ -55,7 +55,7 @@ test('new asset defaults to disabled but can explicitly opt into connections', a
       { name: 'appended', ip: '192.0.2.11', bastion: config.bastions[0].id, enabled: active },
     ]);
   }
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: '资产配置' });
   await expect(dialog.getByRole('alert')).toHaveText('保存被拒绝');
   await page.keyboard.press('Escape');
   await expect(dialog.getByRole('button', { name: '继续编辑' })).toBeFocused();
@@ -760,7 +760,7 @@ test('a rejected import keeps its choice, reports in the dialog and restores key
   });
   await page.goto('/');
   const open = page.getByRole('button', { name: '导入已有连接' });
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: '导入已有 tmux 连接' });
   const choice = dialog.getByLabel('已有连接');
   await open.click();
   await choice.selectOption('1');

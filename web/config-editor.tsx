@@ -1,12 +1,5 @@
-import {
-  useState,
-  useMemo,
-  useRef,
-  useEffect,
-  useImperativeHandle,
-  type Ref,
-  type ChangeEvent,
-} from 'react';
+import { useState, useMemo, useRef, useEffect, type ChangeEvent } from 'react';
+import { Dialog } from './dialog';
 import { assetIp } from './snapshot';
 import {
   assetIdentity,
@@ -69,14 +62,12 @@ export function ConfigEditor({
   save,
   target,
   close,
-  ref,
 }: {
   initial: Config;
   stale: boolean;
   busy: boolean;
   target?: number | 'new';
   close: () => void;
-  ref: Ref<() => void>;
   save: (config: Config) => Promise<unknown>;
 }) {
   const { assets, ...settings } = initial;
@@ -191,8 +182,7 @@ export function ConfigEditor({
     if (!dirty) return close();
     setConfirmClose(true);
   }
-  useImperativeHandle(ref, () => dismiss);
-  return (
+  const fields = (
     <form
       ref={form}
       onFocus={({ target }) => {
@@ -485,5 +475,15 @@ export function ConfigEditor({
         </button>
       </div>
     </form>
+  );
+  return (
+    <Dialog
+      editor
+      title={target === undefined ? '系统配置' : '资产配置'}
+      busy={busy}
+      dismiss={dismiss}
+    >
+      {fields}
+    </Dialog>
   );
 }
