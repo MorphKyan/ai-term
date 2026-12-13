@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolError, type Operation, type OperationResult } from '../src/shared';
+import { filterHistory } from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -68,18 +69,7 @@ export function CommandPanel({
   useLayoutEffect(() => {
     if (historyLimit > historyPageSize) firstNewRow.current?.focus();
   }, [historyLimit]);
-  const historyTerm = historyQuery.trim().toLowerCase();
-  const history = operations.filter(
-    (operation) =>
-      (historyStatus === 'all' ||
-        operation.status === historyStatus ||
-        (historyStatus === 'nonzero' &&
-          operation.status === 'completed' &&
-          operation.exitCode !== null &&
-          operation.exitCode !== 0)) &&
-      (operation.command.toLowerCase().includes(historyTerm) ||
-        operation.id.toLowerCase().includes(historyTerm)),
-  );
+  const history = filterHistory(operations, historyQuery, historyStatus);
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
@@ -341,7 +331,7 @@ export function CommandPanel({
             type="search"
             ref={historySearch}
             aria-label="筛选最近操作"
-            placeholder="按命令或操作编号筛选"
+            placeholder="按命令、工作目录或操作编号筛选"
             value={historyQuery}
             onChange={(event) => {
               setHistoryLimit(historyPageSize);
@@ -406,7 +396,15 @@ export function CommandPanel({
             }
           >
             <span>{o.asset}</span>
-            <code>{o.command.slice(0, 100)}</code>
+            <code>
+              {o.command.slice(0, 100)}
+              {o.cwd && (
+                <small title={o.cwd}>
+                  <br />
+                  工作目录：{o.cwd}
+                </small>
+              )}
+            </code>
             <span>
               {labels[o.status]}
               {o.exitCode !== null ? ` (${o.exitCode})` : ''}
