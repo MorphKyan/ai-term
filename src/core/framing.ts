@@ -6,10 +6,8 @@ export function shellQuote(s: string): string {
   return "'" + s.replaceAll("'", "'\\''") + "'";
 }
 export function cleanOutput(s: string): string {
-  return stripVTControlCharacters(s)
-    .replaceAll('\r\n', '\n')
-    .replace(/\r/g, '')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+  // Preserve only tabs and line feeds among ASCII controls, including for CRLF.
+  return stripVTControlCharacters(s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 }
 export class OutputCleaner {
   private state: 'text' | 'esc' | 'csi' | 'string' | 'stringEsc' | 'charset' = 'text';
@@ -21,14 +19,10 @@ export class OutputCleaner {
         else if (char === '\n' || char === '\t' || (char.charCodeAt(0) >= 32 && char !== '\x7f'))
           output += char;
       } else if (this.state === 'esc') {
-        this.state =
-          char === '['
-            ? 'csi'
-            : [']', 'P', '^', '_'].includes(char)
-              ? 'string'
-              : ['(', ')', '*', '+', '-', '.', '/'].includes(char)
-                ? 'charset'
-                : 'text';
+        if (char === '[') this.state = 'csi';
+        else if (']P^_'.includes(char)) this.state = 'string';
+        else if ('()*+-./'.includes(char)) this.state = 'charset';
+        else this.state = 'text';
       } else if (this.state === 'csi') {
         if (char >= '@' && char <= '~') this.state = 'text';
       } else if (this.state === 'string') {
@@ -117,6 +111,10 @@ export class CommandFrame {
   }
 }
 
+function octalDigit(byte: number) {
+  return byte >= 48 && byte <= 55;
+}
+
 export function decodeTmuxBytes(data: Buffer): Buffer {
   const bytes = Buffer.allocUnsafe(data.length);
   let length = 0;
@@ -124,12 +122,9 @@ export function decodeTmuxBytes(data: Buffer): Buffer {
     if (
       data[i] === 92 &&
       i + 3 < data.length &&
-      data[i + 1] >= 48 &&
-      data[i + 1] <= 55 &&
-      data[i + 2] >= 48 &&
-      data[i + 2] <= 55 &&
-      data[i + 3] >= 48 &&
-      data[i + 3] <= 55
+      octalDigit(data[i + 1]) &&
+      octalDigit(data[i + 2]) &&
+      octalDigit(data[i + 3])
     ) {
       bytes[length++] = ((data[i + 1] - 48) << 6) | ((data[i + 2] - 48) << 3) | (data[i + 3] - 48);
       i += 3;

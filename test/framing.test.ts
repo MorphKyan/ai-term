@@ -79,3 +79,23 @@ test('frame buffering preserves UTF-8 output when the retained tail splits a sur
     assert.deepEqual(exits, [0]);
   }
 });
+
+test('screen and streaming cleaners keep only tab and LF from plain ASCII controls', () => {
+  const controls = Array.from({ length: 32 }, (_, i) => String.fromCharCode(i))
+    .filter((char) => char !== '\x1b')
+    .join('');
+  const input = controls + '\x7f中文🌍\r\r\n';
+  assert.equal(cleanOutput(input), '\t\n中文🌍\n');
+  assert.equal(new OutputCleaner().push(input), cleanOutput(input));
+});
+
+test('streamed titles and charset selectors can span single-character chunks', () => {
+  const cleaner = new OutputCleaner();
+  const input = '\x1b(BA\x1b]title\x1b\\B\x1bPtext\x07C\x1b[0m';
+  assert.equal(Array.from(input, (char) => cleaner.push(char)).join(''), 'ABC');
+});
+
+test('tmux decoding leaves partial and non-octal escapes intact', () => {
+  const data = Buffer.from('\\078\\x00\\00\\134\\');
+  assert.equal(decodeTmuxBytes(data).toString(), '\\078\\x00\\00\\\\');
+});
