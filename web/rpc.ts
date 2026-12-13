@@ -18,16 +18,19 @@ export async function call(action: string, args: unknown = {}, signal?: AbortSig
   }
   const result: unknown = await response.json().catch(() => undefined);
   if (result && typeof result === 'object' && 'ok' in result) {
-    if (result.ok === true && response.ok) return 'result' in result ? result.result : undefined;
-    if (result.ok === false && 'error' in result) {
+    if (result.ok === true && response.status === 200 && !('error' in result))
+      return 'result' in result ? result.result : undefined;
+    if (result.ok === false && !('result' in result) && 'error' in result) {
       const error = result.error;
       if (
         error &&
         typeof error === 'object' &&
         'code' in error &&
         typeof error.code === 'string' &&
+        error.code.trim() &&
         'message' in error &&
-        typeof error.message === 'string'
+        typeof error.message === 'string' &&
+        error.message.trim()
       )
         throw new ToolError(error.code, error.message);
     }
