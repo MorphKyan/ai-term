@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -24,7 +25,12 @@ import { PortalDialog, portalTargetKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
-import { parseSnapshot, readImportChoices, type ImportChoice, type Snapshot } from './snapshot';
+import {
+  parseSnapshot,
+  readImportChoices,
+  reconcileWorkspace,
+  type ImportChoice,
+} from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -145,7 +151,7 @@ type Modal =
   | { kind: 'import'; choices: ImportChoice[]; index: number };
 
 function useWorkspaceState() {
-  const [state, setState] = useState<Snapshot>();
+  const [state, setState] = useReducer(reconcileWorkspace, undefined);
   const streamVersion = useRef(0);
   const refresh = useCallback(async () => {
     const before = streamVersion.current;
@@ -373,8 +379,10 @@ function App() {
     const { id, index } = activeBatch;
     return perform(() => call('batch_action', { id, action, expectedIndex: index }));
   }
-  const leaseSeconds = state?.config.leaseSeconds ?? 300;
-  const assets = state?.config.assets;
+  const config = state?.config;
+  const configRevision = state?.configRevision;
+  const leaseSeconds = config?.leaseSeconds ?? 300;
+  const assets = config?.assets;
   const assetName = assetOf(asset);
   const configAsset = useMemo(() => assets?.find((a) => a.name === assetName), [assets, assetName]);
   useEffect(() => {
@@ -429,7 +437,7 @@ function App() {
     if (assets?.length && assets.every((a) => a.enabled !== false)) return 'all';
     return assets?.some((a) => a.enabled !== false) ? 'partial' : 'none';
   }, [assets]);
-  const bastions = state?.config.bastions;
+  const bastions = config?.bastions;
   const portalId = configAsset?.bastion ?? bastions?.[0]?.id;
   const portalBastion = useMemo(
     () => bastions?.find((b) => b.id === portalId),
@@ -472,16 +480,16 @@ function App() {
   );
   const openConfig = useCallback(
     (index?: number | 'new') => {
-      if (!state) return;
-      const initial = { ...state.config };
+      if (!config || !configRevision) return;
+      const initial = { ...config };
       if (index === 'new') {
         index = initial.assets.length;
         const blank = { name: '', ip: '', bastion: initial.bastions[0]?.id ?? '', enabled: false };
         initial.assets = [...initial.assets, blank];
       }
-      setModal({ kind: 'config', initial, revision: state.configRevision, index, closeRequest: 0 });
+      setModal({ kind: 'config', initial, revision: configRevision, index, closeRequest: 0 });
     },
-    [state],
+    [config, configRevision],
   );
   const saveAndRefresh = useCallback(
     async (config: Config, expectedRevision: string) => {
@@ -498,14 +506,13 @@ function App() {
   );
   const setEnabled = useCallback(
     (enabled: boolean, name?: string) => {
-      if (!state) return;
-      const { config, configRevision } = state;
+      if (!config || !configRevision) return;
       const assets = config.assets.map((a) =>
         name === undefined || a.name === name ? { ...a, enabled } : a,
       );
       return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
     },
-    [state, perform, saveAndRefresh],
+    [config, configRevision, perform, saveAndRefresh],
   );
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));

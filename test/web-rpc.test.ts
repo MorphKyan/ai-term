@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readImportChoices, readResult } from '../web/snapshot.js';
+import {
+  readImportChoices,
+  readResult,
+  reconcileWorkspace,
+  type Snapshot,
+} from '../web/snapshot.js';
 import { call, leaseAction, takeover } from '../web/rpc.js';
 
 test('web RPC does not report ambiguous or pending operations as confirmed', async (t) => {
@@ -165,4 +170,47 @@ test('web takeover accepts only a complete envelope with a nonblank token', asyn
   t.mock.method(globalThis, 'fetch', async () => replies.shift());
   for (let i = 0; i < 3; i++) await assert.rejects(takeover('demo'), { code: 'INVALID_RESPONSE' });
   assert.equal(await takeover('demo'), 'fixture');
+});
+
+test('fresh metadata reuses only unchanged workspace sections, never just a matching revision', () => {
+  const state: Snapshot = {
+    config: { bastions: [], assets: [], leaseSeconds: 300, maxSshConnections: 1, port: 8766 },
+    configRevision: '0'.repeat(64),
+    sessions: [
+      {
+        asset: 'demo',
+        ip: '192.0.2.1',
+        status: 'ready',
+        lease: { owner: 'fixture', kind: 'human', expiresAt: 1 },
+      },
+    ],
+    operations: [
+      {
+        asset: 'demo',
+        id: 'a',
+        command: 'fixture',
+        createdAt: 1,
+        status: 'completed',
+        exitCode: 0,
+        outputDropped: false,
+        steps: ['1', '2'],
+      },
+    ],
+    batches: [],
+    portal: {},
+    portalCredentials: {},
+  };
+  const refreshed = structuredClone(state);
+  refreshed.configRevision = '1'.repeat(64);
+  refreshed.portalCredentials.test = true;
+  const shared = reconcileWorkspace(state, refreshed);
+  assert.deepEqual(shared, refreshed);
+  for (const key of ['config', 'sessions', 'operations'] as const)
+    assert.equal(shared[key], state[key]);
+  const changed = structuredClone(state);
+  changed.config.leaseSeconds++;
+  changed.sessions[0].lease!.expiresAt++;
+  changed.operations[0].steps!.reverse();
+  assert.deepEqual(reconcileWorkspace(state, changed), changed);
+  assert.deepEqual(reconcileWorkspace(changed, state), state);
 });

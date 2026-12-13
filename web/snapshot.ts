@@ -1,3 +1,4 @@
+import { dequal } from 'dequal/lite';
 import * as z from 'zod/mini';
 import {
   batchStatuses,
@@ -191,4 +192,16 @@ export type { Snapshot };
 export function parseSnapshot(value: unknown): Snapshot | undefined {
   const parsed = snapshot.safeParse(value);
   return parsed.success ? parsed.data : undefined;
+}
+
+// Keep validated metadata stable across unrelated events. A revision alone says
+// nothing about sessions, and even the config must match before we reuse it.
+export function reconcileWorkspace(current: Snapshot | undefined, next: Snapshot) {
+  if (!current) return next;
+  return {
+    ...next,
+    config: dequal(current.config, next.config) ? current.config : next.config,
+    sessions: dequal(current.sessions, next.sessions) ? current.sessions : next.sessions,
+    operations: dequal(current.operations, next.operations) ? current.operations : next.operations,
+  };
 }
