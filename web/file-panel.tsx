@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
@@ -227,6 +236,14 @@ const FileRow = memo(function FileRow({
   );
 });
 
+const noFilters = { filter: '', entryType: 'all' };
+const firstPage = { ...noFilters, sortOrder: 'name', rowLimit: 100 };
+function updateListing(view: typeof firstPage, change: Partial<typeof firstPage> | 'more') {
+  return change === 'more'
+    ? { ...view, rowLimit: view.rowLimit + firstPage.rowLimit }
+    : { ...view, ...change, rowLimit: firstPage.rowLimit };
+}
+
 export function FilePanel({
   asset,
   token,
@@ -247,11 +264,12 @@ export function FilePanel({
   const [entries, setEntries] = useState<Entry[]>([]);
   const [listingConfirmed, setListingConfirmed] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
-  const [filter, setFilter] = useState('');
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const [sortOrder, setSortOrder] = useState('name');
-  const [entryType, setEntryType] = useState('all');
-  const [rowLimit, setRowLimit] = useState(100);
+  const [{ filter, entryType, sortOrder, rowLimit }, changeView] = useReducer(
+    updateListing,
+    firstPage,
+  );
   const fileList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (fileList.current) fileList.current.scrollTop = 0;
@@ -407,11 +425,7 @@ export function FilePanel({
           ? { destination: normalized, message: result.message }
           : result,
       );
-      if (listedDir.current !== normalized) {
-        setFilter('');
-        setEntryType('all');
-        setRowLimit(100);
-      }
+      if (listedDir.current !== normalized) changeView(noFilters);
       // Include the current directory only after a successful read, even for the initial root.
       setVisitedDirs((recent) =>
         recent[0] === normalized
@@ -659,6 +673,7 @@ export function FilePanel({
             </button>
             <button
               type="button"
+              ref={refreshButton}
               disabled={!!busy}
               onClick={() => perform('正在读取目录…', () => list(dir))}
             >
@@ -821,57 +836,44 @@ export function FilePanel({
             </>
           )}
           {entries.length > 0 && (
-            <input
-              type="search"
-              ref={filterInput}
-              aria-label="筛选当前目录文件"
-              placeholder="按名称筛选当前目录"
-              value={filter}
-              onChange={(event) => {
-                setRowLimit(100);
-                setFilter(event.target.value);
-              }}
-            />
+            <>
+              <input
+                type="search"
+                ref={filterInput}
+                aria-label="筛选当前目录文件"
+                placeholder="按名称筛选当前目录"
+                value={filter}
+                onChange={(event) => changeView({ filter: event.target.value })}
+              />
+              <select
+                aria-label="文件排序"
+                value={sortOrder}
+                onChange={(event) => changeView({ sortOrder: event.target.value })}
+              >
+                <option value="name">名称</option>
+                <option value="size">大小（降序）</option>
+                <option value="mtime">修改时间（最新优先）</option>
+                <option value="oldest">修改时间（最早优先）</option>
+              </select>
+              <select
+                aria-label="文件类型"
+                value={entryType}
+                onChange={(event) => changeView({ entryType: event.target.value })}
+              >
+                <option value="all">所有类型</option>
+                <option value="directory">仅目录</option>
+                <option value="file">仅文件</option>
+                <option value="link">仅符号链接</option>
+                <option value="other">仅其他条目</option>
+              </select>
+            </>
           )}
-          {entries.length > 0 && (
-            <select
-              aria-label="文件排序"
-              value={sortOrder}
-              onChange={(event) => {
-                setRowLimit(100);
-                setSortOrder(event.target.value);
-              }}
-            >
-              <option value="name">名称</option>
-              <option value="size">大小（降序）</option>
-              <option value="mtime">修改时间（最新优先）</option>
-              <option value="oldest">修改时间（最早优先）</option>
-            </select>
-          )}
-          {entries.length > 0 && (
-            <select
-              aria-label="文件类型"
-              value={entryType}
-              onChange={(event) => {
-                setRowLimit(100);
-                setEntryType(event.target.value);
-              }}
-            >
-              <option value="all">所有类型</option>
-              <option value="directory">仅目录</option>
-              <option value="file">仅文件</option>
-              <option value="link">仅符号链接</option>
-              <option value="other">仅其他条目</option>
-            </select>
-          )}
-          {entries.length > 0 && isFiltered && (
+          {isFiltered && (
             <button
               type="button"
               onClick={() => {
-                setFilter('');
-                setEntryType('all');
-                setRowLimit(100);
-                filterInput.current?.focus();
+                changeView(noFilters);
+                (filterInput.current ?? refreshButton.current)?.focus();
               }}
             >
               清除文件筛选
@@ -895,7 +897,7 @@ export function FilePanel({
                 type="button"
                 onClick={(event) => {
                   if (event.detail === 0) focusRow.current = rowLimit;
-                  setRowLimit((n) => n + 100);
+                  changeView('more');
                 }}
               >
                 显示更多文件（{rowLimit}/{visible.length}）

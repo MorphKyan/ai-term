@@ -1144,6 +1144,31 @@ test('distinguish SFTP links from other read-only entries and combine type with 
   await expect(rows).toHaveText([/unknown其他条目/]);
 });
 
+test('an empty refresh does not hide active file filters or trap future listings', async ({
+  page,
+  request,
+}) => {
+  let empty = false;
+  const panel = await files(page, request, (route, action) =>
+    action === 'list' && empty ? route.fulfill({ json: [] }) : undefined,
+  );
+  const refresh = panel.getByRole('button', { name: '刷新', exact: true });
+  await panel.getByLabel('文件排序').selectOption('size');
+  await panel.getByLabel('文件类型').selectOption('file');
+  await panel.getByLabel('筛选当前目录文件').fill('alpha');
+  empty = true;
+  await refresh.click();
+  await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '清除文件筛选' }).click();
+  await expect(refresh).toBeFocused();
+  empty = false;
+  await refresh.click();
+  await expect(panel.locator('.file-list > div')).toHaveCount(3);
+  await expect(panel.getByLabel('文件排序')).toHaveValue('size');
+  await expect(panel.getByLabel('文件类型')).toHaveValue('all');
+  await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('');
+});
+
 test('clearing combined file filters restores the listing locally and keeps sorting', async ({
   page,
   request,
