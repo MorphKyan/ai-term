@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  batchReport,
-  batchSelection,
-  outcomeCategory,
-  retainEnabled,
-} from '../web/batch-selection.js';
+import { batchReport, batchSelection, retainEnabled } from '../web/batch-selection.js';
 
 test('keeping visible checks removes hidden selections even after clearing filters', () => {
   const selected = ['z', 'hidden', 'a'];
@@ -33,19 +28,16 @@ test('completed batches distinguish skipped and occupied targets without losing 
   ];
   const report = batchReport({ assets: ['a', 'b', 'c', 'd'], results });
   assert.equal(report.summary, '已连接 1 · 已跳过 2 · 复用连接（占用中） 1');
-  assert.deepEqual(report.rows, results);
+  assert.deepEqual(report.rows(), results);
   assert.equal(report.counts.get('已跳过'), 2);
-  assert.deepEqual(
-    report.rows.filter(({ outcome }) => outcomeCategory(outcome) === '已跳过'),
-    results.slice(1, 3),
-  );
+  assert.deepEqual(report.rows('已跳过'), results.slice(1, 3));
 });
 
 test('unrecorded and unfamiliar results never count as a success or skip', () => {
   const result = { asset: 'constructor', outcome: '新状态' };
   const report = batchReport({ assets: ['a', 'constructor', 'c'], results: [result] });
   assert.equal(report.summary, '无结果记录 2 · 其他结果 1');
-  assert.deepEqual(report.rows, [
+  assert.deepEqual(report.rows(), [
     { asset: 'a', outcome: '无结果记录' },
     result,
     { asset: 'c', outcome: '无结果记录' },
@@ -65,4 +57,26 @@ test('snapshots drop disabled and removed checks only, preserving order and unch
   assert.deepEqual(selected, ['hidden', 'disabled', 'removed', 'constructor']);
   assert.equal(retainEnabled(kept, assets), kept);
   assert.deepEqual(retainEnabled(kept, []), []);
+});
+
+test('filtered report rows preserve asset order and use the last recorded outcome', () => {
+  const report = batchReport({
+    assets: ['x', 'constructor', 'z', 'a'],
+    results: [
+      { asset: 'a', outcome: '已跳过' },
+      { asset: 'x', outcome: '已连接' },
+      { asset: 'x', outcome: '已跳过' },
+      { asset: 'unrelated', outcome: '已连接' },
+    ],
+  });
+  assert.equal(report.summary, '已跳过 2 · 无结果记录 2');
+  assert.deepEqual(
+    report.rows('已跳过').map((r) => r.asset),
+    ['x', 'a'],
+  );
+  assert.deepEqual(
+    report.rows('无结果记录').map((r) => r.asset),
+    ['constructor', 'z'],
+  );
+  assert.deepEqual(report.rows('已连接'), []);
 });

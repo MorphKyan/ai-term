@@ -31,23 +31,31 @@ const outcomeLabels = new Map([
   ['无结果记录', '无结果记录'],
 ]);
 
-export function outcomeCategory(outcome: string) {
+function outcomeCategory(outcome: string) {
   return outcomeLabels.get(outcome) ?? '其他结果';
 }
 
 // Cancellation can leave the current target and the rest of the queue without a result.
 export function batchReport({ assets, results }: Pick<Batch, 'assets' | 'results'>) {
-  const outcomes = new Map(results.map(({ asset, outcome }) => [asset, outcome]));
+  const outcomes = new Map<string, string>();
+  for (const { asset, outcome } of results) outcomes.set(asset, outcome);
+  const outcomeFor = (asset: string) => outcomes.get(asset) || '无结果记录';
   const counts = new Map<string, number>();
-  const rows = assets.map((asset) => {
-    const outcome = outcomes.get(asset) || '无结果记录';
-    const label = outcomeCategory(outcome);
+  for (const asset of assets) {
+    const label = outcomeCategory(outcomeFor(asset));
     counts.set(label, (counts.get(label) ?? 0) + 1);
-    return { asset, outcome };
-  });
+  }
   return {
-    rows,
     counts,
     summary: Array.from(counts, ([label, count]) => label + ' ' + count).join(' · '),
+    // A collapsed report needs only the counts. Materialize matching rows on demand.
+    rows(category = '') {
+      const rows = [];
+      for (const asset of assets) {
+        const outcome = outcomeFor(asset);
+        if (!category || outcomeCategory(outcome) === category) rows.push({ asset, outcome });
+      }
+      return rows;
+    },
   };
 }

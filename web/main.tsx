@@ -1,7 +1,8 @@
+import { dequal } from 'dequal/lite';
 import { isImeKey } from './keyboard';
 import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
-import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
+import { batchReport, batchSelection, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import { AssetCards, ConnectionSwitch } from './asset-card';
 import {
@@ -47,16 +48,12 @@ const terminalFontKey = 'aiterm:terminalFont';
 const terminalFontSizes = [11, 13, 15, 17, 19];
 const defaultTerminalFont = 13;
 
-const BatchHistory = memo(function BatchHistory({ batch }: { batch: Batch }) {
+function BatchReport({ batch }: { batch: Batch }) {
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('');
   const { rows, counts, summary } = useMemo(() => batchReport(batch), [batch]);
   const filter = counts.has(category) ? category : '';
-  const visible = !open
-    ? []
-    : filter
-      ? rows.filter((row) => outcomeCategory(row.outcome) === filter)
-      : rows;
+  const visible = open ? rows(filter) : [];
   return (
     <details className="history" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -70,7 +67,7 @@ const BatchHistory = memo(function BatchHistory({ batch }: { batch: Batch }) {
             value={filter}
             onChange={(event) => setCategory(event.target.value)}
           >
-            <option value="">全部（{rows.length}）</option>
+            <option value="">全部（{batch.assets.length}）</option>
             {Array.from(counts, ([label, count]) => (
               <option key={label} value={label}>
                 {label}（{count}）
@@ -86,7 +83,8 @@ const BatchHistory = memo(function BatchHistory({ batch }: { batch: Batch }) {
       ))}
     </details>
   );
-});
+}
+const BatchHistory = memo(BatchReport, dequal);
 
 function skipAssetShortcut(event: KeyboardEvent) {
   return event.altKey || event.ctrlKey || event.metaKey || isImeKey(event);
