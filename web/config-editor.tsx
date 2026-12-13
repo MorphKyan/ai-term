@@ -1,9 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { assetIp } from './snapshot';
 import {
   assetIdentity,
   identifierPattern,
   indexAssetIdentities,
+  settingLimits,
   type Asset,
   type Config,
 } from '../src/shared';
@@ -22,8 +23,9 @@ const assetFields = [
   ['promptPattern', 'Shell 提示符正则（可选）', false],
 ] as const;
 
+const { min: minLease, max: maxLease } = settingLimits.leaseSeconds;
 function leaseDuration(seconds: number) {
-  if (!Number.isInteger(seconds) || seconds < 10 || seconds > 86400) return;
+  if (!Number.isInteger(seconds) || seconds < minLease || seconds > maxLease) return;
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const remainder = seconds % 60;
@@ -149,6 +151,17 @@ export function ConfigEditor({
     invalidIp ||
     Boolean(duplicateConnection) ||
     idErrors.length > 0;
+  function numberField(field: keyof typeof settingLimits) {
+    return {
+      ...settingLimits[field],
+      type: 'number',
+      required: true,
+      step: 1,
+      value: config[field],
+      onChange: (event: ChangeEvent<HTMLInputElement>) =>
+        setConfig({ ...config, [field]: Number(event.target.value) }),
+    };
+  }
   function updateAsset(values: Partial<Asset>) {
     if (asset) setDraft({ ...asset, ...values });
   }
@@ -376,43 +389,22 @@ export function ConfigEditor({
                   id="lease-seconds"
                   aria-describedby="lease-preview"
                   aria-invalid={!duration || undefined}
-                  required
-                  type="number"
-                  min={10}
-                  max={86400}
-                  value={config.leaseSeconds}
-                  onChange={(event) =>
-                    setConfig({ ...config, leaseSeconds: Number(event.target.value) })
-                  }
+                  {...numberField('leaseSeconds')}
                 />
               </label>
               <p id="lease-preview" aria-live="polite">
-                {duration ? `占用时长：${duration}` : '请输入 10 至 86400 之间的整数秒。'}
+                {duration
+                  ? `占用时长：${duration}`
+                  : `请输入 ${minLease} 至 ${maxLease} 之间的整数秒。`}
               </p>
             </div>
             <label>
               每个资产的 SSH 并行上限
-              <input
-                type="number"
-                required
-                min={1}
-                step={1}
-                value={config.maxSshConnections}
-                onChange={(event) =>
-                  setConfig({ ...config, maxSshConnections: Number(event.target.value) })
-                }
-              />
+              <input {...numberField('maxSshConnections')} />
             </label>
             <label>
               网页端口
-              <input
-                required
-                type="number"
-                min={1024}
-                max={65535}
-                value={config.port}
-                onChange={(event) => setConfig({ ...config, port: Number(event.target.value) })}
-              />
+              <input {...numberField('port')} />
             </label>
           </div>
           <p>

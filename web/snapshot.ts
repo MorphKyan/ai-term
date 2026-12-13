@@ -1,5 +1,5 @@
 import * as z from 'zod/mini';
-import { connectionPattern, identifierPattern } from '../src/shared';
+import { connectionPattern, identifierPattern, settingLimits } from '../src/shared';
 import type {
   Batch,
   Binding,
@@ -48,9 +48,12 @@ const config = z.object({
       enabled: z.optional(z.boolean()),
     }),
   ),
-  leaseSeconds: integer.check(z.gte(10), z.lte(86400)),
+  leaseSeconds: integer.check(
+    z.gte(settingLimits.leaseSeconds.min),
+    z.lte(settingLimits.leaseSeconds.max),
+  ),
   maxSshConnections: integer.check(z.positive()),
-  port: integer.check(z.gte(1024), z.lte(65535)),
+  port: integer.check(z.gte(settingLimits.port.min), z.lte(settingLimits.port.max)),
 });
 const session = z.object({
   asset: connection,

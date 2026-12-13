@@ -9,6 +9,7 @@ import {
   accountNamePattern,
   identifierPattern,
   indexAssetIdentities,
+  settingLimits,
 } from '../shared.js';
 
 export function findAsset(assets: Asset[], nameOrIp: string): Asset {
@@ -60,8 +61,12 @@ export const configSchema = z
     ),
     assets: z.array(assetSchema),
     maxSshConnections: z.number().int().positive().default(3),
-    leaseSeconds: z.number().int().min(10).max(86400),
-    port: z.number().int().min(1024).max(65535),
+    leaseSeconds: z
+      .number()
+      .int()
+      .min(settingLimits.leaseSeconds.min)
+      .max(settingLimits.leaseSeconds.max),
+    port: z.number().int().min(settingLimits.port.min).max(settingLimits.port.max),
   })
   .superRefine((c, ctx) => {
     const bastionIds = new Set(c.bastions.map((b) => b.id));

@@ -47,6 +47,12 @@ export function indexAssetIdentities(assets: Asset[], exceptIndex?: number) {
   return { names, connections };
 }
 
+export const settingLimits = {
+  leaseSeconds: { min: 10, max: 86400 },
+  maxSshConnections: { min: 1 },
+  port: { min: 1024, max: 65535 },
+} as const;
+
 export interface Config {
   bastions: Bastion[];
   assets: Asset[];
