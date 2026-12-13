@@ -274,11 +274,13 @@ export function CommandPanel({
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
+  async function readOperation(id: string, cursor?: number) {
+    const response = await call('operation_read', { operationId: id, cursor });
+    return readResult(response, asset, { id, cursor });
+  }
   function openOperation(operation: Operation, origin?: HTMLButtonElement) {
     return perform(async () => {
-      const next = readResult(await call('operation_read', { operationId: operation.id }), asset, {
-        id: operation.id,
-      });
+      const next = await readOperation(operation.id);
       historyOrigin.current = origin ?? null;
       setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
       setPollIssue(undefined);
@@ -484,11 +486,7 @@ export function CommandPanel({
               disabled={busy}
               onClick={() =>
                 perform(async () => {
-                  const next = readResult(
-                    await call('operation_read', { operationId: result.id }),
-                    asset,
-                    { id: result.id },
-                  );
+                  const next = await readOperation(result.id);
                   setResult((current) =>
                     current?.id === next.id ? mergeSnapshot(current, next) : current,
                   );
@@ -503,23 +501,7 @@ export function CommandPanel({
                 disabled={busy}
                 onClick={() =>
                   perform(async () => {
-                    const next = readResult(
-                      await call('operation_read', {
-                        operationId: result.id,
-                        cursor: result.cursor,
-                      }),
-                      asset,
-                      { id: result.id },
-                    );
-                    // Cursors count raw bytes; cleaned output can be empty even after advancing.
-                    if (
-                      next.cursor < result.cursor ||
-                      (next.cursor === result.cursor && (next.output !== '' || next.truncated))
-                    ) {
-                      throw new Error(
-                        '输出分页异常，已保留当前内容。请重试读取，无需重新执行命令。',
-                      );
-                    }
+                    const next = await readOperation(result.id, result.cursor);
                     setResult((current) =>
                       current?.id === result.id && current.cursor === result.cursor
                         ? mergeSnapshot(current, { ...next, output: current.output + next.output })

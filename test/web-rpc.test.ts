@@ -74,3 +74,25 @@ test('new executions require an echoed request ID; history can still read legacy
   assert.equal(readResult(result, 'demo', { id: 'existing' }).output, 'old');
   assert.throws(() => readResult(result, 'demo', { id: 'other' }), /无效的操作结果/);
 });
+
+test('page reads reject stalls even at cursor zero but accept cleaned output and EOF', () => {
+  const page = {
+    id: 'op',
+    asset: 'demo',
+    command: 'fixture',
+    status: 'completed',
+    exitCode: 0,
+    createdAt: 1,
+    outputDropped: false,
+    output: '',
+    cursor: 0,
+    truncated: false,
+  };
+  const read = (change: Partial<typeof page>, cursor = 0) =>
+    readResult({ ...page, ...change }, 'demo', { id: page.id, cursor });
+  assert.throws(() => read({ truncated: true }), /输出分页异常/);
+  assert.throws(() => read({ output: 'repeat' }), /输出分页异常/);
+  assert.throws(() => read({}, 1), /输出分页异常/);
+  assert.equal(read({ cursor: 1, truncated: true }).cursor, 1);
+  assert.equal(read({}).truncated, false);
+});

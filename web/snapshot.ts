@@ -118,7 +118,7 @@ const operationResult = z.extend(operation, {
 export function readResult(
   value: unknown,
   asset: string,
-  expected: { id: string } | { requestId: string },
+  expected: { id: string; cursor?: number } | { requestId: string },
 ): OperationResult {
   const parsed = operationResult.safeParse(value);
   if (
@@ -130,8 +130,13 @@ export function readResult(
   ) {
     throw new Error('收到无效的操作结果，已保留之前的内容。');
   }
-  const { totalBytes, cursor, truncated } = parsed.data;
-  if (totalBytes !== undefined && (cursor > totalBytes || truncated !== cursor < totalBytes)) {
+  const { totalBytes, cursor, truncated, output } = parsed.data;
+  const start = 'id' in expected ? expected.cursor : undefined;
+  // Cursors count raw bytes. Cleaning can erase a whole page; only EOF may stay put.
+  if (
+    (totalBytes !== undefined && (cursor > totalBytes || truncated !== cursor < totalBytes)) ||
+    (start !== undefined && (cursor < start || (cursor === start && (output !== '' || truncated))))
+  ) {
     throw new Error('输出分页异常，已保留当前内容。请重试读取，无需重新执行命令。');
   }
   return parsed.data;
