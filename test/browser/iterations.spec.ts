@@ -174,6 +174,26 @@ test('history status and text filters work together', async ({ page, request }) 
   await expect(page.locator('.history > button')).toContainText('fixture command 2');
 });
 
+test('clearing an empty history filter restores the first page and search focus', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(25);
+  await page.goto('/');
+  await page.getByText('最近操作 (25)', { exact: true }).click();
+  const search = page.getByLabel('筛选最近操作');
+  await page.getByLabel('操作状态').selectOption('unknown');
+  await search.fill('command 2');
+  await expect(page.getByText('没有匹配的操作。')).toBeVisible();
+  await page.getByRole('button', { name: '清除操作筛选' }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(page.getByLabel('操作状态')).toHaveValue('all');
+  await expect(page.locator('.history > button')).toHaveCount(20);
+  await expect(page.getByRole('button', { name: '显示更多操作' })).toBeVisible();
+});
+
 test('history searches all rows while initially rendering only twenty', async ({
   page,
   request,

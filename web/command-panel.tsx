@@ -59,6 +59,7 @@ export function CommandPanel({
     rememberDraft(drafts, draftKey, next);
     setDraft(next);
   }
+  const historySearch = useRef<HTMLInputElement>(null);
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
   const [historyLimit, setHistoryLimit] = useState(historyPageSize);
@@ -324,6 +325,7 @@ export function CommandPanel({
         {operations.length > 0 && (
           <input
             type="search"
+            ref={historySearch}
             aria-label="筛选最近操作"
             placeholder="按命令或操作编号筛选"
             value={historyQuery}
@@ -349,6 +351,22 @@ export function CommandPanel({
             <option value="interrupted">已中断</option>
             <option value="unknown">结果未知</option>
           </select>
+        )}
+        {operations.length > 0 && (historyQuery || historyStatus !== 'all') && (
+          <p>
+            匹配 {history.length} / {operations.length} 条{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryQuery('');
+                setHistoryStatus('all');
+                setHistoryLimit(historyPageSize);
+                historySearch.current?.focus();
+              }}
+            >
+              清除操作筛选
+            </button>
+          </p>
         )}
         {!history.length && (
           <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
