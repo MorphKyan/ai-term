@@ -140,6 +140,7 @@ export function streamRpc(
       reject(error);
     }
     function disconnected() {
+      if (settled) return;
       fail(new ToolError('STREAM_CONNECTION_LOST', '操作回执连接中断。'));
     }
     const req = http.request(
@@ -156,11 +157,17 @@ export function streamRpc(
         res.on('data', (chunk: string) => {
           if (settled) return;
           try {
-            pending += chunk;
-            let newline: number;
-            while (!settled && (newline = pending.indexOf('\n')) !== -1) {
-              const message = parseFrame(pending.slice(0, newline), res.statusCode);
-              pending = pending.slice(newline + 1);
+            // Only the new chunk can contain a delimiter we have not seen yet.
+            let offset = 0;
+            while (!settled && offset < chunk.length) {
+              const newline = chunk.indexOf('\n', offset);
+              if (newline === -1) {
+                pending += chunk.slice(offset);
+                return;
+              }
+              const message = parseFrame(pending + chunk.slice(offset, newline), res.statusCode);
+              pending = '';
+              offset = newline + 1;
               if ('progress' in message) {
                 options.progress?.(message.progress);
                 continue;
@@ -178,10 +185,13 @@ export function streamRpc(
           }
         });
         res.on('error', disconnected);
+        res.on('aborted', disconnected);
+        res.on('close', disconnected);
         res.on('end', disconnected);
       },
     );
     req.on('error', fail);
+    req.on('close', disconnected);
     req.setTimeout(600_000, () => {
       if (settled) return;
       disconnected();

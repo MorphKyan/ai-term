@@ -114,3 +114,25 @@ test('SFTP interrupted response does not expose transport details', async (t) =>
   await assert.rejects(result, { code: 'STREAM_CONNECTION_LOST', message: '操作回执连接中断。' });
   assert.deepEqual(seen, []);
 });
+
+test('stream framing handles fragmented unicode and several messages in one chunk', async (t) => {
+  const { response, result, seen } = fixture(t);
+  const payload = { name: '测试🔍', text: 'first\nsecond' };
+  const terminal = JSON.stringify({ ok: true, result: payload }) + '\r\n';
+  response.emit('data', update + update + terminal.slice(0, 3));
+  for (let i = 3; i < terminal.length; i++) response.emit('data', terminal[i]);
+  response.emit('close');
+  assert.deepEqual(await result, payload);
+  assert.deepEqual(seen, [progress, progress]);
+});
+
+for (const event of ['aborted', 'close']) {
+  test('an early stream ' + event + ' cannot be followed by success', async (t) => {
+    const { response, result, seen } = fixture(t);
+    response.emit('data', update + '{"ok":true');
+    response.emit(event);
+    response.emit('data', ',"result":1}\n');
+    await assert.rejects(result, { code: 'STREAM_CONNECTION_LOST' });
+    assert.deepEqual(seen, [progress]);
+  });
+}
