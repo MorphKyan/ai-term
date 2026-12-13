@@ -122,6 +122,11 @@ function revealConnection(card: HTMLButtonElement | null) {
     grid.scrollTop += bounds.bottom - top - grid.clientHeight;
 }
 
+type Modal =
+  | { kind: 'portal' }
+  | { kind: 'config'; initial: Config; revision: string; index?: number; closeRequest: number }
+  | { kind: 'import'; choices: Binding[]; index: number };
+
 function App() {
   const [state, setState] = useState<Snapshot>();
   const [selection, setSelection] = useState(() => ({
@@ -191,15 +196,13 @@ function App() {
       // Browser storage is optional; keep the selected size for this tab.
     }
   }
-  const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
-  const [configIndex, setConfigIndex] = useState<number>();
-  const [configInitial, setConfigInitial] = useState<Config>();
-  const configRevisionAtOpen = useRef<string>(undefined);
-  const [closeRequest, setCloseRequest] = useState(0);
+  const [modal, setModal] = useState<Modal>();
+  function requestClose() {
+    if (modal?.kind === 'config') setModal({ ...modal, closeRequest: modal.closeRequest + 1 });
+    else setModal(undefined);
+  }
   const [busy, setBusy] = useState(false);
   const requestPending = useRef(false);
-  const [discovered, setDiscovered] = useState<Binding[]>([]);
-  const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
   const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
@@ -212,7 +215,7 @@ function App() {
     return () => {
       if (launcher instanceof HTMLElement && launcher.isConnected) launcher.focus();
     };
-  }, [modal]);
+  }, [modal?.kind]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
@@ -238,7 +241,7 @@ function App() {
     }
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
-  }, [modal]);
+  }, [modal?.kind]);
   function navigateAssets(event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) {
     if (
       event.defaultPrevented ||
@@ -399,7 +402,7 @@ function App() {
   ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
   const portalKey =
-    modal === 'portal' && portalBastion ? portalDraftKey(portalBastion, portal) : undefined;
+    modal?.kind === 'portal' && portalBastion ? portalDraftKey(portalBastion, portal) : undefined;
   const activePortal = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     activePortal.current = portalKey;
@@ -423,16 +426,19 @@ function App() {
     }
   }
   function openConfig(index?: number, add = false) {
-    configRevisionAtOpen.current = state!.configRevision;
-    const draft = structuredClone(state!.config);
+    if (!state) return;
+    const draft = structuredClone(state.config);
     if (add) {
       index = draft.assets.length;
       draft.assets.push({ name: '', ip: '', bastion: draft.bastions[0]?.id ?? '', enabled: false });
     }
-    setConfigInitial(draft);
-    setConfigIndex(index);
-    setCloseRequest(0);
-    setModal('config');
+    setModal({
+      kind: 'config',
+      initial: draft,
+      revision: state.configRevision,
+      index,
+      closeRequest: 0,
+    });
   }
   async function saveAndRefresh(config: Config, expectedRevision: string) {
     await call('config_save', { config, expectedRevision });
@@ -515,7 +521,7 @@ function App() {
   function addConnection() {
     if (!configAsset) return;
     if (portal?.status !== 'logged_in') {
-      setModal('portal');
+      setModal({ kind: 'portal' });
       return;
     }
     const key =
@@ -585,7 +591,7 @@ function App() {
             <button
               type="button"
               className={`portal-status ${portal?.status ?? 'logged_out'}`}
-              onClick={() => setModal('portal')}
+              onClick={() => setModal({ kind: 'portal' })}
               title={portal?.message ?? `${portalBastion.name} 门户会话`}
             >
               <span className={`dot ${portal?.status === 'logged_in' ? 'on' : ''}`} />
@@ -987,7 +993,7 @@ function App() {
                 onClick={() =>
                   portal?.status !== 'logged_in' &&
                   (!current || current.status === 'disconnected' || current.status === 'error')
-                    ? setModal('portal')
+                    ? setModal({ kind: 'portal' })
                     : sessionAction('connect')
                 }
               >
@@ -1001,7 +1007,7 @@ function App() {
                   current?.status === 'disconnected'
                 }
                 onClick={() => {
-                  if (portal?.status !== 'logged_in') return setModal('portal');
+                  if (portal?.status !== 'logged_in') return setModal({ kind: 'portal' });
                   if (
                     window.confirm(
                       `重连 ${asset} 的 SSH 连接？此操作会结束当前 Shell，未保存的工作可能丢失。`,
@@ -1017,9 +1023,8 @@ function App() {
                 disabled={busy || !assetEnabled}
                 onClick={() =>
                   perform(async () => {
-                    setDiscovered(await call('discover'));
-                    setImportIndex(0);
-                    setModal('import');
+                    const choices = await call('discover');
+                    setModal((open) => open ?? { kind: 'import', choices, index: 0 });
                   })
                 }
               >
@@ -1085,7 +1090,7 @@ function App() {
                 asset={asset}
                 token={token}
                 online={portal?.status === 'logged_in'}
-                login={() => setModal('portal')}
+                login={() => setModal({ kind: 'portal' })}
               />
             )}
           </div>
@@ -1163,11 +1168,7 @@ function App() {
         <div
           className="modal-backdrop"
           onClick={(event) => {
-            if (event.target !== event.currentTarget || busy) return;
-            if (modal === 'config') setCloseRequest((n) => n + 1);
-            else {
-              setModal(undefined);
-            }
+            if (event.target === event.currentTarget && !busy) requestClose();
           }}
         >
           <div
@@ -1202,32 +1203,23 @@ function App() {
               }
               if (event.key !== 'Escape' || isImeKey(event.nativeEvent) || busy) return;
               event.preventDefault();
-              if (modal === 'config') setCloseRequest((n) => n + 1);
-              else setModal(undefined);
+              requestClose();
             }}
-            className={`modal ${modal === 'config' ? 'wide' : ''}`}
+            className={`modal ${modal.kind === 'config' ? 'wide' : ''}`}
           >
             <div className="section-top">
               <h2>
-                {modal === 'config'
-                  ? configIndex === undefined
+                {modal.kind === 'config'
+                  ? modal.index === undefined
                     ? '系统配置'
                     : '资产配置'
-                  : modal === 'portal'
+                  : modal.kind === 'portal'
                     ? '门户登录'
                     : '导入已有 tmux 连接'}
               </h2>
-              {modal !== 'config' && (
-                <button
-                  onClick={() => {
-                    setModal(undefined);
-                  }}
-                >
-                  关闭
-                </button>
-              )}
+              {modal.kind !== 'config' && <button onClick={() => setModal(undefined)}>关闭</button>}
             </div>
-            {modal === 'portal' && portalBastion && (
+            {modal.kind === 'portal' && portalBastion && (
               <PortalDialog
                 key={portalKey}
                 activePortal={activePortal}
@@ -1240,16 +1232,16 @@ function App() {
                 notice={setNotice}
               />
             )}
-            {modal === 'config' && (
+            {modal.kind === 'config' && (
               <ConfigEditor
-                initial={configInitial!}
-                stale={configRevisionAtOpen.current !== state.configRevision}
-                assetIndex={configIndex}
-                closeRequest={closeRequest}
+                initial={modal.initial}
+                stale={modal.revision !== state.configRevision}
+                assetIndex={modal.index}
+                closeRequest={modal.closeRequest}
                 close={() => setModal(undefined)}
                 busy={busy}
                 save={async (config) => {
-                  const expectedRevision = configRevisionAtOpen.current;
+                  const expectedRevision = modal.revision;
                   if (!expectedRevision || expectedRevision !== state.configRevision)
                     throw new Error(
                       '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
@@ -1269,7 +1261,7 @@ function App() {
                 }}
               />
             )}
-            {modal === 'import' && (
+            {modal.kind === 'import' && (
               <>
                 <p>
                   登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有
@@ -1277,23 +1269,23 @@ function App() {
                 </p>
                 <select
                   aria-label="已有连接"
-                  value={importIndex}
-                  onChange={(e) => setImportIndex(Number(e.target.value))}
+                  value={modal.index}
+                  onChange={(e) => setModal({ ...modal, index: Number(e.target.value) })}
                 >
-                  {discovered.map((b, i) => (
+                  {modal.choices.map((b, i) => (
                     <option value={i} key={`${b.socket}:${b.pane}`}>
                       {b.name} · {b.socket}
                     </option>
                   ))}
                 </select>
-                {!discovered.length && <p>没有发现可导入的连接。</p>}
+                {!modal.choices.length && <p>没有发现可导入的连接。</p>}
                 <div className="modal-actions">
                   <button
                     className="primary"
-                    disabled={busy || !discovered.length}
+                    disabled={busy || !modal.choices.length}
                     onClick={() =>
                       perform(async () => {
-                        const b = discovered[importIndex];
+                        const b = modal.choices[modal.index];
                         await call('import', { asset, socket: b.socket, name: b.name });
                         setModal(undefined);
                       })

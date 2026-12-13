@@ -456,3 +456,52 @@ test('removing a new asset leaves nothing to save but still allows undo', async 
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('import choices and focus belong only to the open dialog', async ({ page, request }) => {
+  await fixture(page, request);
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    actions.push(route.request().postDataJSON().action);
+    const result = ['first', 'second'].map((name) => ({ name, socket: 'fixture', pane: name }));
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '导入已有连接' });
+  const choices = page.getByRole('combobox', { name: '已有连接' });
+  await open.click();
+  await choices.focus();
+  await choices.selectOption('1');
+  await expect(choices).toBeFocused();
+  await choices.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.getByRole('button', { name: '系统配置' }).click();
+  await expect(page.getByRole('heading', { name: '系统配置' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await open.click();
+  await expect(choices).toHaveValue('0');
+  expect(actions).toEqual(['discover', 'discover']);
+});
+
+test('late discovery cannot replace a configuration dialog opened while waiting', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  await page.route('**/api/rpc', async (route) => {
+    await held;
+    await route.fulfill({ json: { ok: true, result: [] } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入已有连接' }).click();
+  const seconds = page.getByLabel('占用时长（秒）');
+  try {
+    await page.getByRole('button', { name: '系统配置' }).click();
+    await expect(seconds).toBeDisabled();
+  } finally {
+    finish();
+  }
+  await expect(seconds).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: '已有连接' })).toHaveCount(0);
+});
