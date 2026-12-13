@@ -46,8 +46,11 @@ function readRows<T>(
   }
   return value;
 }
+function entryPath(directory: string, name: string) {
+  return directory === '/' ? '/' + name : directory + '/' + name;
+}
+
 export function readEntries(value: unknown, directory: string): Entry[] {
-  const prefix = directory === '/' ? '/' : directory + '/';
   return readRows(
     value,
     (e): e is Entry =>
@@ -57,7 +60,7 @@ export function readEntries(value: unknown, directory: string): Entry[] {
       e.name !== '.' &&
       e.name !== '..' &&
       !e.name.includes('/') &&
-      e.path === prefix + e.name &&
+      e.path === entryPath(directory, e.name) &&
       typeof e.type === 'string' &&
       Number.isFinite(e.size) &&
       Number.isFinite(e.mtime),
@@ -88,6 +91,18 @@ export function fileLabel(name: string) {
 }
 function pathLabel(path: string) {
   return path.split('/').map(fileLabel).join('/');
+}
+function prepareUpload(files: File[], destination: string) {
+  const duplicate = duplicateUploadName(files);
+  return {
+    destination,
+    duplicate: duplicate === undefined ? undefined : fileLabel(duplicate),
+    files: files.map((file) => ({
+      file,
+      label: fileLabel(file.name),
+      path: entryPath(destination, file.name),
+    })),
+  };
 }
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function fileKind(type: string) {
@@ -304,11 +319,7 @@ export function FilePanel({
     refreshWarning?: string;
   }>();
   const stopAfterCurrent = useRef(false);
-  const [uploadDraft, setUploadDraft] = useState<{
-    files: File[];
-    destination: string;
-    duplicate?: string;
-  }>();
+  const [uploadDraft, setUploadDraft] = useState<ReturnType<typeof prepareUpload>>();
   const [checkedAt, setCheckedAt] = useState<number>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [statusRevision, setStatusRevision] = useState(0);
@@ -505,7 +516,7 @@ export function FilePanel({
     [request, transfer],
   );
   function confirmUpload() {
-    if (!uploadDraft) return;
+    if (!uploadDraft || uploadDraft.duplicate !== undefined) return;
     const { files, destination } = uploadDraft;
     setUploadDraft(undefined);
     return transfer('正在上传…', async (signal) => {
@@ -515,25 +526,20 @@ export function FilePanel({
       const reportUpload = (message: string) => setUploadResult({ destination, message });
       stopAfterCurrent.current = false;
       let completed = 0;
-      for (const file of files) {
+      for (const { file, label, path } of files) {
         try {
           signal.throwIfAborted();
           setBusy(
-            `正在上传第 ${completed + 1}/${files.length} 个文件：${file.name}（${size(file.size)}）`,
+            `正在上传第 ${completed + 1}/${files.length} 个文件：${label}（${size(file.size)}）`,
           );
           setStopAction(completed + 1 < files.length ? 'batch' : undefined);
-          const uploaded = await request(
-            'upload',
-            (destination === '/' ? '' : destination) + '/' + file.name,
-            file,
-            signal,
-          );
+          const uploaded = await request('upload', path, file, signal);
           if (uploaded?.ok !== true) throw new Error('无法确认上传结果，请先核对上传目标。');
           completed++;
           if (stopAfterCurrent.current) break;
         } catch (error) {
           reportUpload(
-            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请核对上传目标。`,
+            `已确认上传 ${completed}/${files.length} 个。${label} 未确认，其余文件没有继续上传；请核对上传目标。`,
           );
           throw error;
         }
@@ -543,7 +549,7 @@ export function FilePanel({
         completed < files.length
           ? `已确认上传 ${completed}/${files.length} 个，已停止上传剩余文件`
           : files.length === 1
-            ? `${files[0].name} 已上传`
+            ? `${files[0].label} 已上传`
             : `${completed} 个文件已上传`;
       reportUpload(success + '。');
       setBusy('正在刷新目录…');
@@ -681,12 +687,7 @@ export function FilePanel({
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (files.length)
-                  setUploadDraft({
-                    files,
-                    destination: dir,
-                    duplicate: duplicateUploadName(files),
-                  });
+                if (files.length) setUploadDraft(prepareUpload(files, dir));
               }}
             />
             <button
@@ -701,8 +702,8 @@ export function FilePanel({
           {uploadDraft && (
             <div className="upload-preview">
               <p>
-                待上传：{uploadDraft.files.map((file) => file.name).join('、')} →{' '}
-                {uploadDraft.destination}
+                待上传：{uploadDraft.files.map((item) => item.label).join('、')} →{' '}
+                {pathLabel(uploadDraft.destination)}
               </p>
               {uploadDraft.duplicate !== undefined && (
                 <small role="alert">
@@ -816,7 +817,9 @@ export function FilePanel({
             <>
               <small role="status">
                 <span>{uploadResult.refreshWarning ?? uploadResult.message}</span>
-                {uploadResult.destination !== dir && <> 上传目标：{uploadResult.destination}</>}
+                {uploadResult.destination !== dir && (
+                  <> 上传目标：{pathLabel(uploadResult.destination)}</>
+                )}
               </small>
               {uploadResult.destination !== dir && (
                 <button

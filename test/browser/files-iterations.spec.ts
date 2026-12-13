@@ -546,6 +546,43 @@ test('conflicting edit rows for the same path leave the last confirmed status in
   await expect(panel.locator('footer')).not.toContainText('已同步');
 });
 
+test('upload labels reveal invisible characters while sending the exact selected name', async ({
+  page,
+  request,
+}) => {
+  const pending = Promise.withResolvers<void>();
+  const uploads: string[] = [];
+  const panel = await files(page, request, async (route, action, path) => {
+    if (action === 'upload') {
+      uploads.push(path);
+      await pending.promise;
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({ json: action === 'list' && path === '/' ? entries : [] });
+  });
+  const directory = '/reports  2026';
+  const input = panel.getByLabel('远程目录');
+  await input.fill(directory);
+  await input.press('Enter');
+  await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
+  const name = 'report\u202etxt.log';
+  const file = { name, mimeType: 'text/plain', buffer: Buffer.from('fixture') };
+  const picker = panel.locator('input[type=file]');
+  const escaped = '"report\\u202etxt.log"';
+  await picker.setInputFiles([file, file]);
+  await expect(panel.getByRole('alert')).toContainText('文件名重复：' + escaped);
+  await picker.setInputFiles([file]);
+  await expect(panel.locator('.upload-preview')).toContainText(escaped + ' → /"reports␣␣2026"');
+  try {
+    await panel.getByRole('button', { name: '确认上传' }).click();
+    await expect(panel.getByRole('status')).toContainText('个文件：' + escaped);
+    await expect.poll(() => uploads).toEqual([directory + '/' + name]);
+  } finally {
+    pending.resolve();
+  }
+  await expect(panel.getByText(escaped + ' 已上传。')).toBeVisible();
+});
+
 test('duplicate upload names block the entire batch until files are reselected', async ({
   page,
   request,
