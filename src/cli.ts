@@ -86,6 +86,21 @@ const executionActions = new Map<string, 'exec' | 'subshell_exec' | 'subshell_ba
   ['subshell-batch', 'subshell_batch'],
 ]);
 
+const sessionCommands = [
+  'watch',
+  'connect',
+  'reconnect',
+  'takeover',
+  'release',
+  'renew',
+  'close',
+  'confirm',
+  'send',
+  'key',
+  'read',
+  'import',
+] as const;
+
 async function main() {
   const {
     positionals: p,
@@ -172,6 +187,8 @@ async function main() {
     throw new ToolError('INVALID_REQUEST', '--cwd 不能为空。要使用当前目录，请省略 --cwd。');
   const waitMs = numericOption('wait-ms', v['wait-ms']);
   const cursor = numericOption('cursor', v.cursor);
+  if (p.length > 1 && ['serve', 'stop', 'start', 'status'].includes(command))
+    throw new ToolError('INVALID_REQUEST', `${command} 不接受额外参数。`);
   if (command === 'serve') {
     const server = await startServer();
     process.stdout.write(`bastion bridge: ${server.manager.webUrl()}\n`);
@@ -183,6 +200,7 @@ async function main() {
     process.stdout.write(JSON.stringify(await stopDaemon()) + '\n');
     return;
   }
+  const session = sessionCommands.find((name) => name === command);
   const asset = p[1];
   const leaseToken = v.lease;
   let action: string;
@@ -257,47 +275,49 @@ async function main() {
       throw new ToolError('INVALID_REQUEST', '--purpose 不能为空或超过 200 个字符。');
     action = 'acquire';
     args = parsed.data;
-  } else if (
-    ['watch', 'connect', 'reconnect', 'takeover', 'release', 'renew', 'close', 'confirm'].includes(
-      command,
-    )
-  ) {
-    if (p.length !== 2 || !actions.watch.shape.asset.safeParse(asset).success)
+  } else if (session) {
+    if (session === 'key' && !leaseToken)
+      throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
+    const field = session === 'key' ? 'KEY' : session === 'send' ? 'TEXT' : undefined;
+    if (p.length !== (field ? 3 : 2))
       throw new ToolError(
         'INVALID_REQUEST',
-        `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
+        field
+          ? `${command} 需要一个 ASSET 和一个 ${field}，请用引号包住完整内容。`
+          : `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
       );
-    if (command === 'release' || command === 'renew') {
-      if (!leaseToken)
-        throw new ToolError('LEASE_REQUIRED', '请通过 --lease TOKEN 传入当前连接的 lease.token。');
-      if (!actions[command].shape.leaseToken.safeParse(leaseToken).success)
-        throw new ToolError(
-          'INVALID_REQUEST',
-          '--lease 格式无效，请使用 acquire 返回的完整 lease.token。',
-        );
-    }
-    action = command;
-    args = { asset, leaseToken };
-  } else if (command === 'send') {
-    action = 'send';
-    args = { asset, leaseToken, text: p[2], submit: v.submit };
-  } else if (command === 'key') {
-    if (!leaseToken) throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
-    if (p.length !== 3)
-      throw new ToolError(
-        'INVALID_REQUEST',
-        'key 需要一个 ASSET 和一个 KEY，每次只能发送一个按键。',
-      );
-    if (!controlKeys.includes(p[2]))
+    if (session === 'key' && !controlKeys.includes(p[2]))
       throw new ToolError('INVALID_KEY', `可用的 KEY：${controlKeys.join('、')}。`);
-    const parsed = actions.key.safeParse({ asset, leaseToken, key: p[2] });
-    if (!parsed.success)
-      throw new ToolError('INVALID_REQUEST', '请检查 key 的 ASSET 和 --lease TOKEN。');
-    action = 'key';
+    // The shared action schema selects and validates this command's fields.
+    const parsed = actions[session].safeParse({
+      asset,
+      leaseToken,
+      cursor,
+      key: p[2],
+      text: p[2],
+      submit: v.submit,
+      socket: v.socket,
+      name: v.name,
+    });
+    if (!parsed.success) {
+      const invalid = parsed.error.issues[0]?.path[0];
+      if (invalid === 'leaseToken') {
+        if (!leaseToken)
+          throw new ToolError(
+            'LEASE_REQUIRED',
+            '请通过 --lease TOKEN 传入当前连接的 lease.token。',
+          );
+        throw new ToolError('INVALID_REQUEST', '--lease 格式无效，请使用完整的 lease.token。');
+      }
+      if (invalid === 'socket' || invalid === 'name')
+        throw new ToolError('INVALID_REQUEST', `import 需要有效的 --${invalid}。`);
+      throw new ToolError(
+        'INVALID_REQUEST',
+        `${command} 需要有效的 ${invalid === 'text' ? 'TEXT' : 'ASSET'}。`,
+      );
+    }
+    action = session;
     args = parsed.data;
-  } else if (command === 'read') {
-    action = 'read';
-    args = { asset, leaseToken, cursor };
   } else if (command === 'wait' || command === 'result') {
     const operationId = p[1];
     if (p.length !== 2 || !actions.operation_read.shape.operationId.safeParse(operationId).success)
@@ -311,9 +331,6 @@ async function main() {
       action = 'operation_read';
       args = { operationId, cursor };
     }
-  } else if (command === 'import') {
-    action = 'import';
-    args = { asset, socket: v.socket, name: v.name };
   } else if (command === 'config') {
     if (p.length > 1 || (v['config-file'] !== undefined && !v['config-file'].trim()))
       throw new ToolError(
@@ -372,13 +389,11 @@ async function main() {
         throw new ToolError('INVALID_REQUEST', '--args-file 必须是 JSON 对象。');
     }
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
-  if (p.length > 3 && ['exec', 'subshell-exec', 'send'].includes(command)) {
-    const field = command === 'send' ? 'TEXT' : 'COMMAND';
+  if (p.length > 3 && execution)
     throw new ToolError(
       'INVALID_REQUEST',
-      `${command} 的 ${field} 必须是单个参数，请用引号包住完整内容。`,
+      `${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`,
     );
-  }
   await ensureDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.

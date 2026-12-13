@@ -296,3 +296,25 @@ test('CLI never silently drops options meant for another command', async (t) => 
   }
   assert.deepEqual(readdirSync(root), []);
 });
+
+test('CLI rejects surplus targets or missing request fields before contacting a daemon', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-shape-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const lease = ['--lease', '00000000-0000-4000-8000-000000000001'];
+  for (const [code, ...args] of [
+    ['INVALID_REQUEST', 'status', 'trailing'],
+    ['INVALID_REQUEST', 'read', 'web', 'trailing', ...lease],
+    ['INVALID_REQUEST', 'send', 'web', ...lease],
+    ['INVALID_REQUEST', 'import', 'web', '--socket', 'fixture'],
+    ['INVALID_REQUEST', 'confirm', 'web', '--lease', 'bad-value'],
+    ['LEASE_REQUIRED', 'read', 'web'],
+    ['LEASE_REQUIRED', 'send', 'web', 'fixture'],
+  ]) {
+    await assert.rejects(run(root, ...args), (e: Error & { stderr: string }) => {
+      assert.equal(JSON.parse(e.stderr).error.code, code);
+      assert.doesNotMatch(e.stderr, /trailing|00000000|bad-value/);
+      return true;
+    });
+    assert.deepEqual(readdirSync(root), []);
+  }
+});
