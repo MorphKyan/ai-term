@@ -1,5 +1,5 @@
 import { matchingSession } from './asset-filter';
-import { batchSelection } from './batch-selection';
+import { batchReport, batchSelection } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
   useEffect,
@@ -1065,16 +1065,21 @@ function App() {
           {state.batches
             .filter((b) => b.status === 'completed' || b.status === 'cancelled')
             .slice(-1)
-            .map((b) => (
-              <details className="history" key={b.id}>
-                <summary>上次批量登录：{labels[b.status]}</summary>
-                {b.results.map((r) => (
-                  <p key={r.asset}>
-                    {r.asset} · {r.outcome}
-                  </p>
-                ))}
-              </details>
-            ))}
+            .map((b) => {
+              const { rows, summary } = batchReport(b);
+              return (
+                <details className="history" key={b.id}>
+                  <summary>
+                    上次批量登录：{labels[b.status]} · {summary}
+                  </summary>
+                  {rows.map((r) => (
+                    <p key={r.asset}>
+                      {r.asset} · {r.outcome}
+                    </p>
+                  ))}
+                </details>
+              );
+            })}
         </main>
       </div>
       {modal && (

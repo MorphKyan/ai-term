@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { batchSelection } from '../web/batch-selection.js';
+import { batchReport, batchSelection } from '../web/batch-selection.js';
 
 test('keeping visible checks removes hidden selections even after clearing filters', () => {
   const selected = ['z', 'hidden', 'a'];
@@ -17,4 +17,27 @@ test('a filter hiding every check yields no batch targets', () => {
   const { visibleSelection, hiddenSelection } = batchSelection(['other'], ['one', 'two']);
   assert.deepEqual(visibleSelection, []);
   assert.deepEqual(hiddenSelection, ['one', 'two']);
+});
+
+test('completed batches distinguish skipped and occupied targets without losing details', () => {
+  const results = [
+    { asset: 'a', outcome: '已连接' },
+    { asset: 'b', outcome: '已跳过' },
+    { asset: 'c', outcome: '资产已移除或停用，已跳过' },
+    { asset: 'd', outcome: '复用已有连接（占用中）' },
+  ];
+  const report = batchReport({ assets: ['a', 'b', 'c', 'd'], results });
+  assert.equal(report.summary, '已连接 1 · 已跳过 2 · 复用连接（占用中） 1');
+  assert.deepEqual(report.rows, results);
+});
+
+test('unrecorded and unfamiliar results never count as a success or skip', () => {
+  const result = { asset: 'constructor', outcome: '新状态' };
+  const report = batchReport({ assets: ['a', 'constructor', 'c'], results: [result] });
+  assert.equal(report.summary, '无结果记录 2 · 其他结果 1');
+  assert.deepEqual(report.rows, [
+    { asset: 'a', outcome: '无结果记录' },
+    result,
+    { asset: 'c', outcome: '无结果记录' },
+  ]);
 });
