@@ -94,10 +94,25 @@ async function main() {
   if (command === 'start' || command === 'status') action = 'state';
   else if (command === 'list') action = 'list';
   else if (command === 'exec' || command === 'subshell-exec') {
-    action = command === 'exec' ? 'exec' : 'subshell_exec';
+    const execution = command === 'exec' ? 'exec' : 'subshell_exec';
     if (command === 'exec' && !leaseToken)
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
-    args = { asset, command: p[2], cwd: v.cwd, leaseToken, requestId: v['request-id'], waitMs };
+    const parsed = actions[execution].safeParse({
+      asset,
+      command: p[2],
+      cwd: v.cwd,
+      leaseToken,
+      requestId: v['request-id'],
+      waitMs,
+    });
+    if (!parsed.success) {
+      const field = parsed.error.issues[0]?.path[0];
+      if (field === 'asset' || field === 'command')
+        throw new ToolError('INVALID_REQUEST', `${command} 需要有效的 ${field.toUpperCase()}。`);
+      throw new ToolError('INVALID_REQUEST', `${command} 参数无效，请使用 --help 检查。`);
+    }
+    action = execution;
+    args = parsed.data;
   } else if (command === 'subshell-batch') {
     if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
     const commandsFile = v['commands-file'];
