@@ -397,13 +397,15 @@ export function CommandPanel({
           </p>
         )}
         {unconfirmed && (
-          <p role="status">
+          <p role="status" key={unconfirmed}>
+            请求编号：<span style={{ overflowWrap: 'anywhere' }}>{unconfirmed}</span>{' '}
+            <CopyResult text={unconfirmed} label="请求编号" />{' '}
             {recovered ? (
               <button type="button" disabled={busy} onClick={() => openOperation(recovered)}>
                 读取未确认操作 {recovered.id}
               </button>
             ) : (
-              '最近一次未确认的请求暂未出现在操作历史中，请勿直接重跑。'
+              '请求暂未出现在操作历史中，请勿直接重跑。刷新前可复制请求编号，稍后在“最近操作”中选择“仅请求编号”查找。'
             )}
           </p>
         )}
@@ -551,12 +553,19 @@ export function CommandPanel({
               <option value="command">仅命令</option>
               <option value="cwd">仅工作目录</option>
               <option value="id">仅操作编号</option>
+              <option value="requestId">仅请求编号（精确匹配）</option>
             </select>
             <input
               type="search"
               ref={historySearch}
               aria-label="筛选最近操作"
-              placeholder={historyField === 'all' ? '按命令、工作目录或操作编号筛选' : '输入关键词'}
+              placeholder={
+                historyField === 'all'
+                  ? '命令、工作目录、操作编号或完整请求编号'
+                  : historyField === 'requestId'
+                    ? '粘贴完整请求编号（区分大小写）'
+                    : '输入关键词'
+              }
               value={historyQuery}
               onChange={(event) => {
                 setHistoryLimit(historyPageSize);
@@ -691,6 +700,14 @@ export function CommandPanel({
             </span>
             <small className="history-id">
               {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
+              {o.requestId &&
+                (historyField === 'requestId' ||
+                  (historyField === 'all' && historyQuery === o.requestId)) && (
+                  <>
+                    {' '}
+                    · 请求编号：<span>{o.requestId}</span>
+                  </>
+                )}
             </small>
           </button>
         ))}

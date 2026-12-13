@@ -196,3 +196,29 @@ test('loaded output search is literal, bounded, and follows appended text', () =
   assert.equal(findOutput(log, 'END'), undefined);
   assert.equal(findOutput(log, ' end ')?.at, 6);
 });
+
+test('recover by exact request ID even after the pending UI is gone', () => {
+  const op: Operation = {
+    id: 'same',
+    asset: 'demo',
+    command: 'same',
+    status: 'completed',
+    exitCode: 0,
+    createdAt: 1,
+    outputDropped: false,
+  };
+  const target = { ...op, id: 'wanted', requestId: 'same' };
+  const rows = [
+    op,
+    target,
+    { ...op, id: 'other', requestId: 'Same' },
+    { ...op, id: 'longer', requestId: 'same-2' },
+  ];
+  const search = (query: string, status = 'all') =>
+    filterHistory(rows, query, status, 'all', '', 'requestId');
+  assert.deepEqual(search('same'), [target]);
+  assert.deepEqual(search('sam'), []);
+  assert.deepEqual(filterHistory(rows, 'same-2', 'all'), [rows[3]]);
+  assert.deepEqual(search('same', 'nonzero'), []);
+  assert.deepEqual(search(''), rows);
+});

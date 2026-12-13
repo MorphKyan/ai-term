@@ -212,7 +212,7 @@ test('scope history search without confusing paths in commands with working dire
   const [a, b] = operations(2);
   state.operations = [
     { ...a, command: 'ls /srv/web' },
-    { ...b, cwd: '/srv/web' },
+    { ...b, cwd: '/srv/web', requestId: 'retry-ABC' },
   ];
   await page.goto('/');
   await page.getByText('最近操作 (2)', { exact: true }).click();
@@ -227,6 +227,12 @@ test('scope history search without confusing paths in commands with working dire
   await expect(rows).toContainText(a.id);
   await scope.selectOption('id');
   await expect(rows).toHaveCount(0);
+  await scope.selectOption('requestId');
+  await search.fill('retry-abc');
+  await expect(rows).toHaveCount(0);
+  await search.fill('retry-ABC');
+  await expect(rows).toContainText('请求编号：retry-ABC');
+  await expect(rows).toContainText(b.id);
   await page.getByRole('button', { name: '清除操作筛选' }).click();
   await expect(scope).toHaveValue('all');
   await expect(search).toBeFocused();
@@ -1478,6 +1484,10 @@ test('recover a lost reply by exact request ID, not the newest identical command
   await expect(page.getByRole('alert')).toContainText('不要直接重跑');
   await page.getByRole('button', { name: '重新连接' }).click();
   const recover = page.getByRole('button', { name: '读取未确认操作 fixture-op-1' });
+  await expect(page.getByRole('button', { name: '复制请求编号' })).toBeVisible();
+  await expect(page.locator('.command-panel')).toContainText(
+    '请求编号：' + state.operations[1].requestId,
+  );
   await recover.click();
   await expect(page.locator('.result pre')).toHaveText('found');
   await expect(recover).toBeHidden();
