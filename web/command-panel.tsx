@@ -75,6 +75,7 @@ export function CommandPanel({
   const filtering = historyQuery || historyDay || historyStatus !== 'all' || historyMode !== 'all';
   const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
   const [result, setResult] = useState<OperationResult>();
+  const duration = result && result.status !== 'running' ? elapsed(result) : '';
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
@@ -274,6 +275,10 @@ export function CommandPanel({
                 {copiedId === result.id ? '已复制编号' : '复制操作编号'}
               </button>
             </div>
+            <p className="result-time">
+              开始时间（本地）：{historyTime(result.createdAt) || '未知'}
+              {duration && ' · 耗时 ' + duration}
+            </p>
             <details key={result.id} className="result-command">
               <summary>查看本次操作的完整命令</summary>
               {result.cwd && <div>工作目录：{result.cwd}</div>}

@@ -963,13 +963,18 @@ for (const button of ['刷新操作结果', '读取后续输出']) {
     await page.locator('.history > button').click();
     const refresh = page.getByRole('button', { name: '刷新操作结果' });
     const status = page.locator('.result strong');
+    const timing = page.locator('.result .result-time');
+    await expect(timing).toContainText('开始时间（本地）');
+    await expect(timing).not.toContainText('耗时');
     await page.getByRole('button', { name: button }).click();
     await expect.poll(() => actions.length).toBe(2);
     await page.clock.fastForward(2200);
     await expect(status).toContainText('已完成 · 退出码 7');
+    await expect(timing).toContainText('耗时 1.25 秒');
     release();
     await expect(refresh).toBeEnabled();
     await expect(status).toContainText('已完成 · 退出码 7');
+    await expect(timing).toContainText('耗时 1.25 秒');
     await expect(page.locator('.result pre')).toHaveText(
       button === '刷新操作结果' ? 'hello' : 'hello world',
     );
