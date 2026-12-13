@@ -145,7 +145,7 @@ function revealConnection(card: HTMLButtonElement | null) {
 
 type Modal =
   | { kind: 'portal' }
-  | { kind: 'config'; initial: Config; revision: string; index?: number; closeRequest: number }
+  | { kind: 'config'; initial: Config; revision: string; index?: number | 'new' }
   | { kind: 'import'; choices: ImportChoice[]; index: number };
 
 function useWorkspaceState() {
@@ -271,8 +271,9 @@ function App() {
     writePreference(terminalFontKey, String(size));
   }
   const [modal, setModal] = useState<Modal>();
+  const dismissEditor = useRef<() => void>(null);
   function requestClose() {
-    if (modal?.kind === 'config') setModal({ ...modal, closeRequest: modal.closeRequest + 1 });
+    if (modal?.kind === 'config') dismissEditor.current?.();
     else setModal(undefined);
   }
   const [busy, setBusy] = useState(false);
@@ -479,13 +480,7 @@ function App() {
   const openConfig = useCallback(
     (index?: number | 'new') => {
       if (!config || !configRevision) return;
-      const initial = { ...config };
-      if (index === 'new') {
-        index = initial.assets.length;
-        const blank = { name: '', ip: '', bastion: initial.bastions[0]?.id ?? '', enabled: false };
-        initial.assets = [...initial.assets, blank];
-      }
-      setModal({ kind: 'config', initial, revision: configRevision, index, closeRequest: 0 });
+      setModal({ kind: 'config', initial: config, revision: configRevision, index });
     },
     [config, configRevision],
   );
@@ -1155,8 +1150,8 @@ function App() {
               <ConfigEditor
                 initial={modal.initial}
                 stale={modal.revision !== state.configRevision}
-                assetIndex={modal.index}
-                closeRequest={modal.closeRequest}
+                target={modal.index}
+                ref={dismissEditor}
                 close={() => setModal(undefined)}
                 busy={busy}
                 save={(config) =>

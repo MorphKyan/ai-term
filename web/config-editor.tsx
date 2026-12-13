@@ -1,4 +1,11 @@
-import { useState, useRef, useEffect, type ChangeEvent } from 'react';
+import {
+  useState,
+  useRef,
+  useEffect,
+  useImperativeHandle,
+  type Ref,
+  type ChangeEvent,
+} from 'react';
 import { assetIp } from './snapshot';
 import {
   assetIdentity,
@@ -59,21 +66,27 @@ export function ConfigEditor({
   stale,
   busy,
   save,
-  assetIndex,
+  target,
   close,
-  closeRequest,
+  ref,
 }: {
   initial: Config;
   stale: boolean;
   busy: boolean;
-  assetIndex?: number;
+  target?: number | 'new';
   close: () => void;
-  closeRequest: number;
+  ref: Ref<() => void>;
   save: (config: Config) => Promise<unknown>;
 }) {
   const { assets, ...settings } = initial;
-  const originalAsset = assetIndex === undefined ? undefined : assets[assetIndex];
-  const [draft, setDraft] = useState(originalAsset);
+  const assetIndex = target === 'new' ? assets.length : target;
+  const originalAsset =
+    target === 'new'
+      ? { name: '', ip: '', bastion: settings.bastions[0]?.id ?? '', enabled: false }
+      : target === undefined
+        ? undefined
+        : assets[target];
+  const [draft, setDraft] = useState<Asset | undefined>(originalAsset);
   const [others] = useState(() =>
     assetIndex === undefined ? undefined : indexAssetIdentities(assets, assetIndex),
   );
@@ -108,8 +121,7 @@ export function ConfigEditor({
     if (confirmClose) continueEditing.current?.focus();
   }, [confirmClose]);
   const duration = leaseDuration(config.leaseSeconds);
-  // Adding an asset starts with a blank placeholder, not a persisted entry.
-  const discardedNewAsset = removed && !originalAsset?.name;
+  const discardedNewAsset = removed && target === 'new';
   const formChanged =
     removed || JSON.stringify(draft ?? config) !== JSON.stringify(originalAsset ?? settings);
   const dirty = formChanged && !discardedNewAsset;
@@ -170,9 +182,7 @@ export function ConfigEditor({
     if (!dirty) return close();
     setConfirmClose(true);
   }
-  useEffect(() => {
-    if (closeRequest) dismiss();
-  }, [closeRequest]);
+  useImperativeHandle(ref, () => dismiss);
   return (
     <form
       ref={form}
@@ -185,12 +195,11 @@ export function ConfigEditor({
         if (cannotSave) return;
         setError('');
         try {
-          // Rebuild the list only when submitting an asset edit or deletion.
-          const nextAssets = removed
-            ? assets.filter((_, i) => i !== assetIndex)
-            : draft
-              ? assets.map((row, i) => (i === assetIndex ? draft : row))
-              : assets;
+          const nextAssets = draft ? assets.slice() : assets;
+          if (draft && assetIndex !== undefined) {
+            if (removed) nextAssets.splice(assetIndex, 1);
+            else nextAssets[assetIndex] = draft;
+          }
           await save({ ...config, assets: nextAssets });
         } catch (error) {
           setError(error instanceof Error ? error.message : '保存失败，请重试。');
@@ -359,7 +368,7 @@ export function ConfigEditor({
               type="button"
               className="danger"
               onClick={() => {
-                if (!originalAsset?.name) setConfirmClose(false);
+                if (target === 'new') setConfirmClose(false);
                 setRemoved(true);
               }}
             >
@@ -370,7 +379,7 @@ export function ConfigEditor({
       )}
       {removed && (
         <p role="status">
-          {originalAsset?.name
+          {target !== 'new' && originalAsset
             ? `待删除：${originalAsset.name}（${originalAsset.ip}），保存后生效。`
             : '已移除未保存的新资产，不影响现有资产。'}{' '}
           <button autoFocus type="button" disabled={busy} onClick={() => setRemoved(false)}>

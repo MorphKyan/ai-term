@@ -19,24 +19,7 @@ async function fixture(page: Page, request: APIRequestContext) {
   return state;
 }
 
-test('new asset defaults to disabled but can explicitly opt into connections', async ({
-  page,
-  request,
-}) => {
-  await fixture(page, request);
-  await page.goto('/');
-  await page.getByRole('button', { name: '添加资产' }).click();
-  const enabled = page.getByRole('checkbox', { name: '允许建立新连接' });
-  await expect(enabled).not.toBeChecked();
-  await enabled.check();
-  await expect(enabled).toBeChecked();
-});
-
-test('discarded additions and failed switch saves leave the original configuration intact', async ({
-  page,
-  request,
-}) => {
-  const state = await fixture(page, request);
+async function rejectAssetSaves(page: Page) {
   const attempts: unknown[] = [];
   await page.route('**/api/rpc', (route) => {
     attempts.push(route.request().postDataJSON().args.config.assets);
@@ -45,6 +28,41 @@ test('discarded additions and failed switch saves leave the original configurati
       json: { ok: false, error: { code: 'BUSY', message: '保存被拒绝' } },
     });
   });
+  return attempts;
+}
+
+test('new asset defaults to disabled but can explicitly opt into connections', async ({
+  page,
+  request,
+}) => {
+  const { config } = await fixture(page, request);
+  const attempts = await rejectAssetSaves(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: '添加资产' }).click();
+  const enabled = page.getByRole('checkbox', { name: '允许建立新连接' });
+  await expect(enabled).not.toBeChecked();
+  await enabled.check();
+  await expect(enabled).toBeChecked();
+  await page.getByLabel('服务器名称').fill('appended');
+  await page.getByLabel('IP 地址').fill('192.0.2.11');
+  const save = page.getByRole('button', { name: '保存配置' });
+  for (const active of [true, false]) {
+    await enabled.setChecked(active);
+    await save.click();
+    await expect(save).toBeEnabled();
+    expect(attempts.at(-1)).toEqual([
+      ...config.assets,
+      { name: 'appended', ip: '192.0.2.11', bastion: config.bastions[0].id, enabled: active },
+    ]);
+  }
+});
+
+test('discarded additions and failed switch saves leave the original configuration intact', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const attempts = await rejectAssetSaves(page);
   await page.goto('/');
   await page.getByRole('button', { name: '添加资产' }).click();
   await page.getByLabel('服务器名称').fill('discard');
