@@ -121,17 +121,14 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
-  for (const name of [
-    'config-file',
-    'config-revision',
-    'args-file',
-    'commands-file',
-    'lease',
-    'cwd',
-    'request-id',
-  ]) {
-    if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
-      throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    // parseArgs silently overwrites scalar values. Numeric arrays are checked separately.
+    if (token.kind !== 'option' || token.value === undefined || Array.isArray(v[token.name]))
+      continue;
+    if (seen.has(token.name))
+      throw new ToolError('INVALID_REQUEST', `--${token.name} 只能指定一次。`);
+    seen.add(token.name);
   }
   const execution = executionAction(command);
   if (

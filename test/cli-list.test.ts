@@ -244,3 +244,28 @@ test('CLI execution modes agree on request identity, directory and wait options'
     });
   }
 });
+
+test('CLI rejects repeated scalar flags before a later value can conceal an earlier one', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-duplicates-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [option, value, ...args] of [
+    ['query', 'other', 'list'],
+    ['enabled', 'false', 'list'],
+    ['occupied', 'true', 'list'],
+    ['purpose', 'other', 'acquire', 'fixture'],
+    ['name', 'other', 'import', 'fixture', '--socket', 'mock'],
+    ['socket', 'other', 'import', 'fixture', '--name', 'mock'],
+  ]) {
+    await assert.rejects(
+      run(root, ...args, '--' + option + '=first-value', '--' + option, value),
+      (e: Error & { stderr: string }) => {
+        const { error } = JSON.parse(e.stderr);
+        assert.equal(error.code, 'INVALID_REQUEST');
+        assert.equal(error.message, `--${option} 只能指定一次。`);
+        assert.doesNotMatch(e.stderr, /first-value|other/);
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(readdirSync(root), []);
+});
