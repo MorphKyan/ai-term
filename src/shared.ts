@@ -71,22 +71,28 @@ export interface SessionView {
   connected?: boolean;
   fingerprint?: string;
 }
-export function matchesAsset(asset: Asset, session: SessionView, query: string) {
+const anySession = () => true;
+function contains(value: string | undefined, term: string) {
+  return value?.toLowerCase().includes(term) ?? false;
+}
+
+// A hit on shared metadata applies to all siblings; otherwise check each row independently.
+export function sessionMatcher(asset: Asset, query: string) {
   const term = query.trim().toLowerCase();
-  return (
+  if (
     !term ||
-    [
-      asset.name,
-      asset.ip,
-      asset.bastion,
-      asset.username,
-      session.asset,
-      session.command,
-      session.connectedUsername,
-      session.lease?.owner,
-      session.lease?.purpose,
-    ].some((value) => value?.toLowerCase().includes(term))
-  );
+    contains(asset.name, term) ||
+    contains(asset.ip, term) ||
+    contains(asset.bastion, term) ||
+    contains(asset.username, term)
+  )
+    return anySession;
+  return (session: SessionView) =>
+    contains(session.asset, term) ||
+    contains(session.command, term) ||
+    contains(session.connectedUsername, term) ||
+    contains(session.lease?.owner, term) ||
+    contains(session.lease?.purpose, term);
 }
 
 export function emptySessionGroup() {

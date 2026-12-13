@@ -18,7 +18,7 @@ import type {
 import {
   ToolError,
   identifierPattern,
-  matchesAsset,
+  sessionMatcher,
   assetOf,
   connectionPattern,
   groupSessions,
@@ -205,7 +205,7 @@ export class Manager extends EventEmitter {
       if (
         (enabled !== undefined && active !== enabled) ||
         (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) ||
-        !sessions.some((s) => matchesAsset(asset, s, query))
+        !sessions.some(sessionMatcher(asset, query))
       )
         return [];
       return [

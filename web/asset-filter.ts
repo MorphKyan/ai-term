@@ -1,6 +1,6 @@
 import {
   emptySessionGroup,
-  matchesAsset,
+  sessionMatcher,
   type groupSessions,
   type Asset,
   type SessionView,
@@ -55,13 +55,15 @@ export function matchingSession(
   rows: readonly SessionView[],
   { connectedOnly, occupiedOnly, runningOnly, query }: Filters,
 ): SessionView | undefined {
+  const matches = sessionMatcher(a, query);
   let matching = rows.filter(
     (row) =>
       (!connectedOnly || row.connected) &&
       (!occupiedOnly || row.lease) &&
       (!runningOnly || row.activeOperation) &&
-      matchesAsset(a, row, query),
+      matches(row),
   );
+  if (matching.length < 2) return matching[0];
   // A pasted connection key should open that shell, not a busy sibling
   // whose longer key or command also contains it. Keep bare asset ranking.
   const term = query.trim();

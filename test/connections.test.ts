@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assetOf, groupSessions } from '../src/shared.js';
+import { assetOf, groupSessions, sessionMatcher } from '../src/shared.js';
 import { actions } from '../src/actions.js';
 import { configSchema } from '../src/core/store.js';
 
@@ -77,4 +77,20 @@ test('one slot per connection even during transitions, with independent sibling 
     usedSlots: 2,
   });
   assert.equal(groups.get('other')!.stats.usedSlots, 0);
+});
+
+test('inventory queries share configured fields but isolate per-session metadata', () => {
+  const asset = { name: 'db', ip: '192.0.2.1', bastion: 'Local', username: 'default' };
+  const base = { asset: 'db', ip: asset.ip, status: 'ready' as const };
+  const rows = [
+    base,
+    { ...base, asset: 'db~logs', connectedUsername: 'viewer' },
+    { ...base, asset: 'db~job', command: 'fixture text' },
+  ];
+  for (const query of ['  ', ' DB ', '192.0.', 'local', 'FAULT'])
+    assert.deepEqual(rows.filter(sessionMatcher(asset, query)), rows);
+  for (const query of ['~logs', ' VIEWER '])
+    assert.deepEqual(rows.filter(sessionMatcher(asset, query)), [rows[1]]);
+  assert.deepEqual(rows.filter(sessionMatcher(asset, 'Text')), [rows[2]]);
+  assert.deepEqual(rows.filter(sessionMatcher(asset, 'unrelated')), []);
 });
