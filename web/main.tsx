@@ -310,7 +310,12 @@ function App() {
     const url = new URL(location.href);
     if (asset) url.searchParams.set('asset', asset);
     else url.searchParams.delete('asset');
-    if (url.href !== location.href) history.replaceState(history.state, '', url);
+    if (url.href === location.href) return;
+    try {
+      history.replaceState(history.state, '', url);
+    } catch {
+      // Browsers may throttle history writes. Keep the workspace and retry on the next snapshot.
+    }
   }, [asset, state]);
   const current = state?.sessions.find((s) => s.asset === asset);
   const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));

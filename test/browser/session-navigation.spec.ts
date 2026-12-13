@@ -140,3 +140,24 @@ test('equal IPs and duplicate bastion names still identify the route before and 
   await expect(heading).toContainText('Fixture（backup）');
   await expect(heading).not.toContainText('Fixture（fixture）');
 });
+
+test('a blocked URL update does not close the workspace or prevent the next selection', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo', 'demo~logs', 'demo~other']);
+  await page.goto('/?asset=demo&view=full#shell');
+  const cards = page.locator('.connection-list');
+  await expect(cards).toBeVisible();
+  await page.evaluate(() => {
+    const original = history.replaceState;
+    history.replaceState = () => {
+      history.replaceState = original;
+      throw new DOMException('History update rate limited', 'SecurityError');
+    };
+  });
+  await cards.locator('[title="demo~logs"]').click();
+  await expect(page.locator('h1')).toHaveText('demo~logs');
+  await cards.locator('[title="demo~other"]').click();
+  await expect(page.locator('h1')).toHaveText('demo~other');
+  await expect(page).toHaveURL('/?asset=demo%7Eother&view=full#shell');
+});
