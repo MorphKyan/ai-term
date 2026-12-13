@@ -575,7 +575,7 @@ export function CommandPanel({
               )}
             </span>
             <code>
-              <span className="history-command">{commandPreview(o.command)}</span>
+              <span className="history-command">{commandPreview(o.command, historyQuery)}</span>
               {o.cwd && (
                 <small title={o.cwd}>
                   <br />

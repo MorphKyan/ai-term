@@ -159,3 +159,17 @@ test('history previews distinguish long commands without splitting surrogate pai
   const tail = '后'.repeat(39);
   assert.equal(commandPreview(head + '😀中😀' + tail), head + ' … ' + tail);
 });
+
+test('history search reveals a hidden match without expanding the entire command', () => {
+  const command = 'x'.repeat(130) + 'Find[Me]' + 'y'.repeat(140);
+  const preview = commandPreview(command, ' find[ME] ');
+  assert.ok(preview.includes('Find[Me]'));
+  assert.ok(preview.length <= 106);
+  for (const query of ['', 'xxx', 'yy', 'other-directory']) {
+    assert.equal(commandPreview(command, query), commandPreview(command));
+  }
+  const unicode = 'İ'.repeat(120) + '😀'.repeat(50) + 'TARGET' + '😀'.repeat(50);
+  const snippet = commandPreview(unicode, 'target');
+  assert.ok(snippet.includes('TARGET'));
+  assert.equal(Buffer.from(snippet).toString(), snippet);
+});

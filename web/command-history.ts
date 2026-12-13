@@ -1,11 +1,35 @@
 import type { Operation, OperationResult } from '../src/shared';
 
 // Keep distinguishing suffixes visible without splitting UTF-16 surrogate pairs.
-export function commandPreview(command: string) {
+export function commandPreview(command: string, query = '') {
   if (command.length <= 100) return command;
   const head = command.slice(0, 60).replace(/[\uD800-\uDBFF]$/, '');
   const tail = command.slice(-40).replace(/^[\uDC00-\uDFFF]/, '');
-  return head + ' … ' + tail;
+  const term = query.trim().toLowerCase();
+  const preview = head + ' … ' + tail;
+  if (!term || head.toLowerCase().includes(term) || tail.toLowerCase().includes(term))
+    return preview;
+
+  const folded = command.toLowerCase();
+  const match = folded.indexOf(term);
+  if (match < 0) return preview;
+  // Lowercasing can expand a character (İ), shifting offsets in the original.
+  let offset = match;
+  if (folded.length !== command.length) {
+    offset = 0;
+    let seen = 0;
+    for (const char of command) {
+      seen += char.toLowerCase().length;
+      if (seen > match) break;
+      offset += char.length;
+    }
+  }
+  const context = Math.max(0, Math.floor((100 - term.length) / 2));
+  const start = Math.max(0, Math.min(offset - context, command.length - 100));
+  const snippet = command
+    .slice(start, start + 100)
+    .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
+  return (start ? '… ' : '') + snippet + (start + 100 < command.length ? ' …' : '');
 }
 
 export function executionLabel(operation: Operation) {
