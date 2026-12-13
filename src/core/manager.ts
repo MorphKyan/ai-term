@@ -1394,11 +1394,17 @@ export class Manager extends EventEmitter {
             .join('；'),
       );
     const config = parsed.data;
+    let byName: Map<string, Asset> | undefined;
     for (const s of this.sessions.values()) {
-      const asset = config.assets.find((a) => a.name === assetOf(s.asset));
-      if ((s.binding || s.status === 'connecting') && !asset)
+      if (!s.binding && s.status !== 'connecting') continue;
+      if (!byName) {
+        byName = new Map();
+        for (const asset of config.assets) byName.set(asset.name, asset);
+      }
+      const asset = byName.get(assetOf(s.asset));
+      if (!asset)
         throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
-      if (asset?.enabled === false && (s.binding || s.status === 'connecting'))
+      if (asset.enabled === false)
         throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
     }
     const c = this.store.saveConfig(config);
