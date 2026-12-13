@@ -40,6 +40,13 @@ export function ConfigEditor({
     initial.bastions.map((b) => b.id),
   );
   const form = useRef<HTMLFormElement>(null);
+  const assetName = useRef<HTMLInputElement>(null);
+  const wasRemoved = useRef(false);
+  useEffect(() => {
+    // Restore keyboard focus after undo or reset, not when the dialog first opens.
+    if (wasRemoved.current && !removedAsset) assetName.current?.focus();
+    wasRemoved.current = Boolean(removedAsset);
+  }, [removedAsset]);
   const lastField = useRef<HTMLInputElement | HTMLSelectElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const continueEditing = useRef<HTMLButtonElement>(null);
@@ -282,6 +289,7 @@ export function ConfigEditor({
                     }[field]
                   }
                   <input
+                    ref={field === 'name' ? assetName : undefined}
                     required={field === 'name' || field === 'ip'}
                     aria-invalid={fieldHints[field] ? true : undefined}
                     aria-describedby={fieldHints[field]}
@@ -343,6 +351,7 @@ export function ConfigEditor({
             ? `待删除：${originalAsset.name}（${originalAsset.ip}），保存后生效。`
             : '已移除未保存的新资产，不影响现有资产。'}{' '}
           <button
+            autoFocus
             type="button"
             disabled={busy}
             onClick={() => {

@@ -99,7 +99,9 @@ test('undo restores the edited asset draft rather than its older values', async 
   await page.getByLabel('IP 地址').fill('192.0.2.99');
   await page.getByRole('button', { name: '删除服务器 2' }).click();
   await expect(page.getByText('待删除：staging（192.0.2.10）')).toBeVisible();
-  await page.getByRole('button', { name: '撤销删除' }).click();
+  await expect(page.getByRole('button', { name: '撤销删除' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('服务器名称')).toBeFocused();
   await expect(page.getByLabel('服务器名称')).toHaveValue('renamed');
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
   await page.getByRole('button', { name: '还原表单' }).click();
