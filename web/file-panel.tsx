@@ -130,6 +130,7 @@ export function FilePanel({
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [listingConfirmed, setListingConfirmed] = useState(false);
+  const filterInput = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [sortOrder, setSortOrder] = useState('name');
@@ -664,6 +665,7 @@ export function FilePanel({
           {entries.length > 0 && (
             <input
               type="search"
+              ref={filterInput}
               aria-label="筛选当前目录文件"
               placeholder="按名称筛选当前目录"
               value={filter}
@@ -702,6 +704,19 @@ export function FilePanel({
               <option value="link">仅符号链接</option>
               <option value="other">仅其他条目</option>
             </select>
+          )}
+          {entries.length > 0 && isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilter('');
+                setEntryType('all');
+                setRowLimit(100);
+                filterInput.current?.focus();
+              }}
+            >
+              清除文件筛选
+            </button>
           )}
           <div key={dir} className="file-list" ref={fileList}>
             {visible.slice(0, rowLimit).map((e) => (
