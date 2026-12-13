@@ -754,3 +754,35 @@ test('SFTP rejects partial binary responses but allows complete zero-byte files'
   expect(await (await downloaded).failure()).toBeNull();
   expect(downloads).toEqual(['omega.txt']);
 });
+
+test('SFTP keeps the scroll position on refresh but starts a new directory at the top', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(
+    page,
+    request,
+    (route, action, path) => {
+      if (action !== 'list') return;
+      const json = Array.from({ length: 80 }, (_, i) => ({
+        ...entries[1],
+        name: String(i),
+        path: (path === '/' ? '' : path) + '/' + i,
+      }));
+      return route.fulfill({ json });
+    },
+    80,
+  );
+  const list = panel.locator('.file-list');
+  await list.evaluate((el) => el.scrollTo(0, 600));
+  await expect(list).toHaveJSProperty('scrollTop', 600);
+  const refresh = panel.getByRole('button', { name: '刷新', exact: true });
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(list).toHaveJSProperty('scrollTop', 600);
+  const path = panel.getByLabel('远程目录');
+  await path.fill('/next');
+  await path.press('Enter');
+  await expect(panel.getByRole('button', { name: 'next', exact: true })).toBeVisible();
+  await expect(list).toHaveJSProperty('scrollTop', 0);
+});

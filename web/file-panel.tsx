@@ -563,7 +563,7 @@ export function FilePanel({
               <option value="file">仅文件</option>
             </select>
           )}
-          <div className="file-list" ref={fileList}>
+          <div key={dir} className="file-list" ref={fileList}>
             {visible.slice(0, rowLimit).map((e) => (
               <div key={e.path} tabIndex={-1}>
                 {e.type === 'directory' ? (
