@@ -166,6 +166,12 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
     await expect(page.getByRole('dialog')).toContainText('other.example.test');
     await expect(input).toHaveValue('');
     await expect(submit).toBeDisabled();
+    // Restoring the old destination must not revive its pending request.
+    state.config.bastions[0].host = 'portal.example.test';
+    state.portal.demo.url = 'https://portal.example.test';
+    state.configRevision = 'b'.repeat(64);
+    await publish();
+    await expect(page.getByRole('dialog')).toContainText('portal.example.test');
     if (login) await page.getByLabel('门户用户名').fill('newtest');
     const revised = login ? 'replacement' : '111111';
     await input.fill(revised);

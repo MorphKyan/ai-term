@@ -17,7 +17,7 @@ import { ConfigEditor } from './config-editor';
 import { assetOf, emptySessionGroup, groupSessions } from '../src/shared';
 import { call, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
-import { PortalDialog } from './portal-dialog';
+import { PortalDialog, portalTargetKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
@@ -1190,6 +1190,7 @@ function App() {
             </div>
             {modal.kind === 'portal' && portalBastion && (
               <PortalDialog
+                key={portalTargetKey(portalBastion, portal)}
                 bastion={portalBastion}
                 portal={portal}
                 saved={Boolean(state.portalCredentials[portalBastion.id])}

@@ -4,15 +4,18 @@ import { call } from './rpc';
 import { isPortalState } from './snapshot';
 
 // A configuration refresh may reuse a bastion ID for a different login destination.
-export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
+export function portalTargetKey(bastion: Bastion, portal?: PortalState) {
   return JSON.stringify([
     bastion.id,
     bastion.host,
     bastion.portalUrl,
     bastion.username,
     portal?.url,
-    portal?.username ?? bastion.username,
   ]);
+}
+
+export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
+  return JSON.stringify([portalTargetKey(bastion, portal), portal?.username ?? bastion.username]);
 }
 
 type ActivePortal = { readonly current: string | undefined };
