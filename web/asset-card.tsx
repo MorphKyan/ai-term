@@ -1,3 +1,4 @@
+import { dequal } from 'dequal/lite';
 import { memo, type KeyboardEvent } from 'react';
 import type { selectInventory } from './asset-filter';
 import { accountLabel, labels } from './status-labels';
@@ -38,12 +39,9 @@ export function ConnectionSwitch({
   );
 }
 
-type AssetCardProps = ReturnType<typeof selectInventory>['visibleAssets'][number] & {
-  route?: string;
+type Rows = ReturnType<typeof selectInventory>['visibleAssets'];
+type Controls = {
   limit: number;
-  active: boolean;
-  checked: boolean;
-  favorite: boolean;
   busy: boolean;
   onCheck: (name: string, checked: boolean) => void;
   setAsset: (asset: string) => void;
@@ -53,7 +51,15 @@ type AssetCardProps = ReturnType<typeof selectInventory>['visibleAssets'][number
   openConfig: (index: number) => void;
 };
 
-export const AssetCard = memo(function AssetCard({
+type AssetCardProps = Controls &
+  Rows[number] & {
+    route?: string;
+    active: boolean;
+    checked: boolean;
+    favorite: boolean;
+  };
+
+function AssetCard({
   a,
   index,
   s,
@@ -123,4 +129,35 @@ export const AssetCard = memo(function AssetCard({
       </button>
     </div>
   );
+}
+
+// A changed session rebuilds the groups, not necessarily the displayed cards.
+// Include every prop, especially handlers bound to a specific config revision.
+const MemoAssetCard = memo(AssetCard, dequal);
+
+export const AssetCards = memo(function AssetCards({
+  rows,
+  routes,
+  active,
+  checked,
+  favorites,
+  ...controls
+}: Controls & {
+  rows: Rows;
+  routes?: ReadonlyMap<string, string>;
+  active: string;
+  checked: ReadonlySet<string>;
+  favorites: ReadonlySet<string>;
+}) {
+  return rows.map((row) => (
+    <MemoAssetCard
+      key={row.a.name}
+      {...row}
+      {...controls}
+      route={routes && (routes.get(row.a.bastion) ?? row.a.bastion)}
+      active={active === row.a.name}
+      checked={checked.has(row.a.name)}
+      favorite={favorites.has(row.a.name)}
+    />
+  ));
 });

@@ -3,7 +3,7 @@ import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
-import { AssetCard, ConnectionSwitch } from './asset-card';
+import { AssetCards, ConnectionSwitch } from './asset-card';
 import {
   memo,
   useCallback,
@@ -778,24 +778,21 @@ function App() {
             <p className="asset-empty">没有匹配的资产。</p>
           )}
           <div className="assets" ref={assetList}>
-            {visibleAssets.map((row) => (
-              <AssetCard
-                key={row.a.name}
-                {...row}
-                route={routes && (routes.get(row.a.bastion) ?? row.a.bastion)}
-                active={assetName === row.a.name}
-                limit={limit}
-                checked={checked.has(row.a.name)}
-                favorite={favoriteNames.has(row.a.name)}
-                busy={busy}
-                onCheck={checkAsset}
-                setAsset={setAsset}
-                navigateAssets={navigateAssets}
-                setEnabled={setEnabled}
-                toggleFavorite={toggleFavorite}
-                openConfig={openConfig}
-              />
-            ))}
+            <AssetCards
+              rows={visibleAssets}
+              routes={routes}
+              active={assetName}
+              limit={limit}
+              checked={checked}
+              favorites={favoriteNames}
+              busy={busy}
+              onCheck={checkAsset}
+              setAsset={setAsset}
+              navigateAssets={navigateAssets}
+              setEnabled={setEnabled}
+              toggleFavorite={toggleFavorite}
+              openConfig={openConfig}
+            />
           </div>
         </aside>
         <main>
