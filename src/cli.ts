@@ -13,7 +13,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge start | stop | status
   bastion-bridge exec ASSET 'COMMAND' --lease TOKEN [--cwd DIR] [--request-id ID] [--wait-ms 30000]
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
-  bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID] [--check]
+  bastion-bridge subshell-batch ASSET --commands-file FILE [--cwd DIR] [--lease TOKEN] [--request-id ID] [--check]
   bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
   bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL [--purpose TEXT]
   bastion-bridge watch ASSET[~LABEL]
@@ -115,7 +115,14 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
-  for (const name of ['config-file', 'config-revision', 'args-file', 'commands-file', 'lease']) {
+  for (const name of [
+    'config-file',
+    'config-revision',
+    'args-file',
+    'commands-file',
+    'lease',
+    'cwd',
+  ]) {
     if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
       throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
@@ -128,6 +135,10 @@ async function main() {
       'INVALID_REQUEST',
       '--check 仅用于 config --config-file FILE 或 subshell-batch ASSET --commands-file FILE。',
     );
+  if (v.cwd !== undefined && !['exec', 'subshell-exec', 'subshell-batch'].includes(command))
+    throw new ToolError('INVALID_REQUEST', '--cwd 仅用于 exec、subshell-exec 和 subshell-batch。');
+  if (v.cwd === '')
+    throw new ToolError('INVALID_REQUEST', '--cwd 不能为空。要使用当前目录，请省略 --cwd。');
   if (command !== 'acquire' && v.purpose !== undefined)
     throw new ToolError('INVALID_REQUEST', '--purpose 仅用于 acquire。');
   if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))

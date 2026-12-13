@@ -50,6 +50,9 @@ test('CLI rejects invalid execution inputs locally and checks the required lease
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const lease = ['--lease', '00000000-0000-4000-8000-000000000001'];
   for (const [expected, ...args] of [
+    ['--cwd 不能为空', 'exec', 'fixture', 'true', '--cwd=', ...lease],
+    ['--cwd 只能指定一次', 'subshell-exec', 'fixture', 'true', '--cwd=/trailing', '--cwd', '/tmp'],
+    ['--cwd 仅用于', 'send', 'fixture', 'true', '--submit', '--cwd=/trailing', ...lease],
     ['LEASE_REQUIRED', 'exec'],
     ['LEASE_REQUIRED', 'exec', 'fixture', 'echo', 'trailing'],
     ['COMMAND', 'exec', 'fixture', 'echo', 'trailing', ...lease],
@@ -107,7 +110,10 @@ test('CLI checks batch requests offline without echoing commands or starting a d
     assert.doesNotMatch(child.stdout + child.stderr, /fixture-content|batch\.json/);
     return child;
   }
-  const valid = check(['true', 'fixture-content'], '--wait-ms', '0');
+  const emptyDir = check(['true'], '--cwd=');
+  assert.equal(emptyDir.status, 1);
+  assert.match(JSON.parse(emptyDir.stderr).error.message, /--cwd 不能为空/);
+  const valid = check(['true', 'fixture-content'], '--wait-ms', '0', '--cwd', '/fixture dir');
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(valid.stderr, '');
   assert.deepEqual(JSON.parse(valid.stdout), { valid: true, commands: 2 });
