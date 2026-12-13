@@ -1,7 +1,13 @@
 import { matchingSession } from './asset-filter';
 import { batchSelection } from './batch-selection';
 import { FilePanel } from './file-panel';
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
@@ -316,6 +322,15 @@ function App() {
     portalBastion?.portalUrl,
   ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
+  const portalKey =
+    modal === 'portal' && portalBastion ? portalDraftKey(portalBastion, portal) : undefined;
+  const activePortal = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    activePortal.current = portalKey;
+    return () => {
+      activePortal.current = undefined;
+    };
+  }, [portalKey]);
   const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
   async function perform<T>(fn: () => Promise<T>) {
     if (requestPending.current) return;
@@ -1109,7 +1124,8 @@ function App() {
             </div>
             {modal === 'portal' && portalBastion && (
               <PortalDialog
-                key={portalDraftKey(portalBastion, portal)}
+                key={portalKey}
+                activePortal={activePortal}
                 bastion={portalBastion}
                 portal={portal}
                 saved={Boolean(state.portalCredentials[portalBastion.id])}

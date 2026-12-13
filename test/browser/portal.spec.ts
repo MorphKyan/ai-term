@@ -127,6 +127,13 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
       page.evaluate((snapshot) => {
         window.dispatchEvent(new MessageEvent('snapshot', { data: JSON.stringify(snapshot) }));
       }, state);
+    const pending = Promise.withResolvers<void>();
+    await page.route('**/api/rpc', async (route) => {
+      await pending.promise;
+      await route.fulfill({
+        json: { ok: true, result: { url: 'https://portal.example.test', status: 'logged_in' } },
+      });
+    });
     await page.goto('/');
     await page.waitForFunction(() => document.documentElement.dataset.streamReady === 'yes');
     await publish();
@@ -143,6 +150,8 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
     await expect(page.getByRole('dialog')).toContainText('Renamed');
     await expect(input).toHaveValue(draft);
     await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(submit).toBeDisabled();
     state.config.bastions[0].host = 'other.example.test';
     state.portal.demo.url = 'https://other.example.test';
     state.configRevision = 'c'.repeat(64);
@@ -150,5 +159,12 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
     await expect(page.getByRole('dialog')).toContainText('other.example.test');
     await expect(input).toHaveValue('');
     await expect(submit).toBeDisabled();
+    if (login) await page.getByLabel('门户用户名').fill('newtest');
+    const revised = login ? 'replacement' : '111111';
+    await input.fill(revised);
+    pending.resolve();
+    await expect(submit).toBeEnabled();
+    await expect(input).toHaveValue(revised);
+    await expect(page.getByText('门户已登录。', { exact: true })).toHaveCount(0);
   });
 }

@@ -14,7 +14,28 @@ export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
   ]);
 }
 
+// A snapshot may arrive before the RPC. Allow the expected account transition
+// (login or logout), but never apply a late response to a replacement target.
+export async function portalReply(
+  active: { readonly current: string | undefined },
+  bastion: Bastion,
+  portal: PortalState | undefined,
+  expectedUsername: string | undefined,
+  request: Promise<PortalState>,
+) {
+  const initial = portalDraftKey(bastion, portal);
+  const expected = portalDraftKey(bastion, portal && { ...portal, username: expectedUsername });
+  const current = () => active.current === initial || active.current === expected;
+  try {
+    const result = await request;
+    if (current()) return result;
+  } catch (error) {
+    if (current()) throw error;
+  }
+}
+
 export function PortalDialog({
+  activePortal,
   bastion,
   portal,
   saved,
@@ -23,6 +44,7 @@ export function PortalDialog({
   close,
   notice,
 }: {
+  activePortal: { readonly current: string | undefined };
   bastion: Bastion;
   portal?: PortalState;
   saved: boolean;
@@ -42,15 +64,22 @@ export function PortalDialog({
 
   const canLogin = !busy && !!username.trim() && (saved || !!password.trim());
 
+  function reply(account: string | undefined, request: Promise<PortalState>) {
+    return portalReply(activePortal, bastion, portal, account, request);
+  }
+
   async function login() {
     if (!canLogin) return;
     const result: PortalState | undefined = await perform(() =>
-      call('portal_login', {
-        bastion: bastion.id,
-        username,
-        password: password || undefined,
-        remember,
-      }),
+      reply(
+        username.trim(),
+        call('portal_login', {
+          bastion: bastion.id,
+          username,
+          password: password || undefined,
+          remember,
+        }),
+      ),
     );
     if (result) setPassword('');
     if (result?.status === 'logged_in') {
@@ -63,7 +92,10 @@ export function PortalDialog({
     if (busy || !validCode) return;
     const result: PortalState | undefined = await perform(async () => {
       try {
-        return await call('portal_code', { bastion: bastion.id, code: trimmedCode });
+        return await reply(
+          portal?.username,
+          call('portal_code', { bastion: bastion.id, code: trimmedCode }),
+        );
       } catch (error) {
         if (error instanceof ToolError && error.code === 'PORTAL_CODE_FAILED') {
           // Disabling the clicked submit button can leave focus outside the dialog.
@@ -82,7 +114,8 @@ export function PortalDialog({
 
   function logout(dismiss: boolean) {
     return perform(async () => {
-      await call('portal_logout', { bastion: bastion.id });
+      const result = await reply(undefined, call('portal_logout', { bastion: bastion.id }));
+      if (!result) return;
       setCode('');
       if (dismiss) close();
     });
