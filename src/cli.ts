@@ -76,8 +76,13 @@ function listFlag(name: 'enabled' | 'occupied', value: string | undefined) {
 }
 
 async function main() {
-  const { positionals: p, values: v } = parseArgs({
+  const {
+    positionals: p,
+    values: v,
+    tokens,
+  } = parseArgs({
     allowPositionals: true,
+    tokens: true,
     options: {
       help: { type: 'boolean' },
       purpose: { type: 'string' },
@@ -104,6 +109,10 @@ async function main() {
   if (!command || v.help) {
     process.stdout.write(help + '\n');
     return;
+  }
+  for (const name of ['config-file', 'args-file', 'commands-file']) {
+    if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
+      throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
   if (v.check && (command !== 'config' || !v['config-file']?.trim()))
     throw new ToolError('INVALID_REQUEST', '--check 仅用于 config --config-file FILE。');

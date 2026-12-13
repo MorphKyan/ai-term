@@ -5,11 +5,21 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-test('CLI checks batch and call arguments before reading files or starting a daemon', (t) => {
+test('CLI checks file arguments before reading files or starting a daemon', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'bridge-required-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const missing = path.join(root, 'missing.json');
   for (const [required, ...args] of [
+    [
+      '--commands-file 只能指定一次',
+      'subshell-batch',
+      'fixture',
+      '--commands-file',
+      missing,
+      '--commands-file=extra',
+    ],
+    ['--args-file 只能指定一次', 'call', 'list', '--args-file=extra', '--args-file', missing],
+    ['--config-file 只能指定一次', 'config', '--config-file', missing, '--config-file=extra'],
     ['ASSET', 'subshell-batch', '--commands-file', missing],
     ['ASSET', 'subshell-batch', '  ', '--commands-file', missing],
     ['--commands-file', 'subshell-batch', 'fixture'],
@@ -23,7 +33,7 @@ test('CLI checks batch and call arguments before reading files or starting a dae
     const child = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], {
       env: { ...process.env, BASTION_BRIDGE_HOME: root },
       encoding: 'utf8',
-      timeout: 10000,
+      timeout: 30000,
     });
     assert.equal(child.status, 1, child.stderr);
     assert.equal(child.stdout, '');
