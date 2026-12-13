@@ -237,6 +237,11 @@ function App() {
     rows[next].focus();
   }
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
+  function controlBatch(action: 'retry' | 'skip' | 'cancel') {
+    if (!activeBatch) return;
+    const { id, index } = activeBatch;
+    return perform(() => call('batch_action', { id, action, expectedIndex: index }));
+  }
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
     const events = new EventSource('/api/events');
@@ -832,29 +837,14 @@ function App() {
               </div>
               <div>
                 {activeBatch.status === 'paused' && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      perform(() => call('batch_action', { id: activeBatch.id, action: 'retry' }))
-                    }
-                  >
+                  <button disabled={busy} onClick={() => controlBatch('retry')}>
                     继续 / 重试
                   </button>
                 )}
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(() => call('batch_action', { id: activeBatch.id, action: 'skip' }))
-                  }
-                >
+                <button disabled={busy} onClick={() => controlBatch('skip')}>
                   跳过
                 </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(() => call('batch_action', { id: activeBatch.id, action: 'cancel' }))
-                  }
-                >
+                <button disabled={busy} onClick={() => controlBatch('cancel')}>
                   取消整批
                 </button>
               </div>

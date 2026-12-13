@@ -1291,13 +1291,14 @@ export class Manager extends EventEmitter {
     return b;
   }
   private batchAdvancing = false;
+  private batchActionPending = false;
   private advanceBatches() {
-    if (this.batchAdvancing) return;
+    if (this.batchAdvancing || this.batchActionPending) return;
     this.batchAdvancing = true;
     queueMicrotask(() => {
       void (async () => {
         for (const b of this.batches.values()) {
-          if (b.status !== 'running') continue;
+          if (b.status !== 'running' || this.batchActionPending) continue;
           while (b.index < b.assets.length) {
             const name = b.assets[b.index];
             const configured = this.store.config().assets.find((a) => a.name === name);
@@ -1311,7 +1312,8 @@ export class Manager extends EventEmitter {
               await this.ensure(name);
               s = this.sessions.get(name);
             }
-            if (b.status !== 'running') break;
+            if (b.status !== 'running' || this.batchActionPending) break;
+            if (b.assets[b.index] !== name) continue;
             if (s?.status === 'ready') {
               b.results.push({
                 asset: name,
@@ -1336,24 +1338,35 @@ export class Manager extends EventEmitter {
         });
     });
   }
-  async batchAction(id: string, action: 'retry' | 'skip' | 'cancel') {
+  async batchAction(id: string, action: 'retry' | 'skip' | 'cancel', expectedIndex?: number) {
     const b = this.batches.get(id);
-    if (!b || !['running', 'paused'].includes(b.status))
+    if (!b || !['running', 'paused'].includes(b.status) || b.index >= b.assets.length)
       throw new ToolError('UNKNOWN_BATCH', '批量登录任务不可操作。');
-    if (action === 'cancel') {
-      b.status = 'cancelled';
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready') await this.close(s.asset);
-    } else if (action === 'skip') {
-      b.results.push({ asset: b.assets[b.index], outcome: '已跳过' });
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready') await this.close(s.asset);
-      b.index++;
-      b.status = 'running';
-    } else {
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready' && s.status !== 'connecting') await this.close(s.asset);
-      b.status = 'running';
+    if (this.batchActionPending) throw new ToolError('BATCH_BUSY', '正在处理上一项批量登录操作。');
+    if (
+      (expectedIndex !== undefined && expectedIndex !== b.index) ||
+      (action === 'retry' && b.status !== 'paused')
+    )
+      throw new ToolError('BATCH_CHANGED', '批量登录进度已变化，请确认当前资产后再操作。');
+
+    const asset = b.assets[b.index];
+    const s = this.sessions.get(asset);
+    // Closing a session also schedules batch advancement. Commit the action first.
+    this.batchActionPending = true;
+    try {
+      if (s && s.status !== 'ready' && !(action === 'retry' && s.status === 'connecting'))
+        await this.close(asset);
+      if (action === 'skip') {
+        b.results.push({ asset, outcome: '已跳过' });
+        b.index++;
+      }
+      b.status = action === 'cancel' ? 'cancelled' : 'running';
+    } catch (error) {
+      b.status = 'paused';
+      this.change();
+      throw error;
+    } finally {
+      this.batchActionPending = false;
     }
     this.advanceBatches();
     this.change();
@@ -1505,7 +1518,7 @@ export class Manager extends EventEmitter {
       case 'batch_start':
         return this.startBatch(args.assets);
       case 'batch_action':
-        return this.batchAction(args.id, args.action);
+        return this.batchAction(args.id, args.action, args.expectedIndex);
       default:
         throw new ToolError('UNKNOWN_ACTION', '未知工具调用。');
     }

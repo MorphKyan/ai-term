@@ -139,7 +139,11 @@ export const actions = {
       .optional(),
   }),
   batch_start: z.object({ assets: z.array(identifier).min(1) }),
-  batch_action: z.object({ id: token, action: z.enum(['retry', 'skip', 'cancel']) }),
+  batch_action: z.object({
+    id: token,
+    action: z.enum(['retry', 'skip', 'cancel']),
+    expectedIndex: z.number().int().nonnegative().optional(),
+  }),
 } as const;
 export type Action = keyof typeof actions;
 export type ActionArgs<A extends Action> = z.infer<(typeof actions)[A]>;
