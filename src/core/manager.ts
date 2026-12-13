@@ -92,7 +92,7 @@ export class Manager extends EventEmitter {
   private timer: NodeJS.Timeout;
   private portalTimer: NodeJS.Timeout;
   private disposed = false;
-  private readonly runningPort: number;
+  readonly runningPort: number;
   constructor(
     readonly store: Store,
     readonly terminal: Terminal = new Tmux(),

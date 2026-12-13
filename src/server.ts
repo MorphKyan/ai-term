@@ -3,6 +3,7 @@ import { registerState } from './web-state.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import http from 'node:http';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,21 +37,26 @@ async function holdLock(store: Store) {
     child.once('error', () => reject(new ToolError('LOCK_UNAVAILABLE', '需要本机 flock 命令。')));
     child.once('exit', () => reject(new ToolError('DAEMON_RUNNING', '同一状态目录已有后台进程。')));
   });
-  return child;
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // EOF lets the lock holder and its reader exit together before a restart.
+    const exited = once(child, 'exit');
+    child.stdin.end();
+    await exited;
+  };
 }
 export async function startServer(store = new Store()) {
-  const lock = await holdLock(store);
+  const releaseLock = await holdLock(store);
   let manager: Manager;
   try {
     manager = new Manager(store);
   } catch (error) {
-    lock.stdin.end();
-    lock.kill();
+    await releaseLock();
     throw error;
   }
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
-  const port = store.config().port;
-  let closing = false;
+  const port = manager.runningPort;
+  let closing: Promise<void> | undefined;
   const rpc = async (body: any) => {
     try {
       if (closing && body?.action !== 'list')
@@ -205,33 +211,39 @@ export async function startServer(store = new Store()) {
     reply.type(mime[path.extname(target)] ?? 'application/octet-stream');
     return fs.createReadStream(target);
   });
-  async function close() {
-    if (closing) return;
-    closing = true;
+  function removeSocket() {
+    try {
+      fs.unlinkSync(store.socketPath);
+    } catch {}
+  }
+  function close() {
+    // Shutdown requests and process signals share the same completion.
+    return (closing ??= Promise.resolve().then(shutdown));
+  }
+  async function shutdown() {
     stopState();
     stopFiles();
-    manager.dispose();
-    await app.close();
-    await new Promise<void>((resolve) => unix.close(() => resolve()));
     try {
-      fs.unlinkSync(store.socketPath);
-    } catch {}
-    lock.stdin.end();
-    lock.kill();
+      manager.dispose();
+    } finally {
+      try {
+        await app.close();
+      } finally {
+        await new Promise<void>((resolve) => unix.close(() => resolve()));
+        removeSocket();
+        await releaseLock();
+      }
+    }
   }
   try {
-    try {
-      fs.unlinkSync(store.socketPath);
-    } catch {}
+    removeSocket();
     await manager.restore();
     await app.listen({ port, host: '127.0.0.1' });
     await new Promise<void>((resolve, reject) => {
       unix.once('error', reject);
-      unix.listen(store.socketPath, () => {
-        fs.chmodSync(store.socketPath, 0o600);
-        resolve();
-      });
+      unix.listen(store.socketPath, resolve);
     });
+    fs.chmodSync(store.socketPath, 0o600);
   } catch (e) {
     await close();
     throw e;
