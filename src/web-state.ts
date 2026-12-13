@@ -4,7 +4,15 @@ import type { ServerResponse } from 'node:http';
 
 export function registerState(app: FastifyInstance, manager: EventEmitter & { state(): unknown }) {
   const clients = new Set<ServerResponse>();
-  const frame = () => `data: ${JSON.stringify(manager.state())}\n\n`;
+  function snapshot() {
+    try {
+      return JSON.stringify(manager.state());
+    } catch {
+      // A bad config or failed read must not escape the broadcast timer.
+      return undefined;
+    }
+  }
+  const unavailable = { error: '暂时无法读取工作区状态。' };
   let broadcast: NodeJS.Timeout | undefined;
   let keepalive: NodeJS.Timeout | undefined;
 
@@ -12,10 +20,18 @@ export function registerState(app: FastifyInstance, manager: EventEmitter & { st
     if (broadcast) return;
     broadcast = setTimeout(() => {
       broadcast = undefined;
-      const message = frame();
+      let message: string | undefined;
       for (const res of clients) {
-        if (res.writableLength > 1024 * 1024) res.destroy();
-        else res.write(message);
+        if (res.writableLength > 1024 * 1024) {
+          res.destroy();
+          continue;
+        }
+        if (!message) {
+          const state = snapshot();
+          if (!state) return stop();
+          message = `data: ${state}\n\n`;
+        }
+        res.write(message);
       }
     }, 100);
   }
@@ -26,9 +42,14 @@ export function registerState(app: FastifyInstance, manager: EventEmitter & { st
     broadcast = undefined;
   }
 
-  app.get('/api/state', () => manager.state());
+  app.get('/api/state', (_, reply) => {
+    const state = snapshot();
+    if (!state) return reply.code(500).send(unavailable);
+    return reply.type('application/json; charset=utf-8').send(state);
+  });
   app.get('/api/events', (_, reply) => {
-    const initial = frame();
+    const initial = snapshot();
+    if (!initial) return reply.code(500).send(unavailable);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -46,12 +67,13 @@ export function registerState(app: FastifyInstance, manager: EventEmitter & { st
     res.once('close', () => {
       if (clients.delete(res) && !clients.size) suspend();
     });
-    res.write(initial);
+    res.write(`data: ${initial}\n\n`);
   });
 
-  return () => {
+  function stop() {
     suspend();
     for (const res of clients) res.end();
     clients.clear();
-  };
+  }
+  return stop;
 }

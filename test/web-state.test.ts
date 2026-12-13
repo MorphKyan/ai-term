@@ -71,3 +71,44 @@ test(
     assert.equal(reads, 5);
   },
 );
+
+test(
+  'a failed snapshot retires subscribers without leaking details or blocking fresh reads',
+  { timeout: 5000 },
+  async (t) => {
+    let broken = false;
+    const manager = Object.assign(new EventEmitter(), {
+      state() {
+        if (broken) throw new Error('private fixture error');
+        return { revision: 42 };
+      },
+    });
+    const app = Fastify();
+    const stop = registerState(app, manager);
+    t.after(async () => {
+      stop();
+      await app.close();
+    });
+    const url = await app.listen({ host: '127.0.0.1', port: 0 });
+    async function subscribe() {
+      const [res] = await once(get(url + '/api/events'), 'response');
+      const [frame] = await once(res, 'data');
+      assert.equal(String(frame), 'data: {"revision":42}\n\n');
+      return res;
+    }
+    const clients = await Promise.all([subscribe(), subscribe()]);
+    const closed = Promise.all(clients.map((client) => once(client, 'end')));
+    broken = true;
+    manager.emit('change');
+    await closed;
+    assert.equal(manager.listenerCount('change'), 0);
+    for (const path of ['/api/state', '/api/events']) {
+      const response = await app.inject(path);
+      assert.equal(response.statusCode, 500);
+      assert.doesNotMatch(response.body, /private/);
+    }
+    broken = false;
+    assert.deepEqual((await app.inject('/api/state')).json(), { revision: 42 });
+    (await subscribe()).destroy();
+  },
+);
