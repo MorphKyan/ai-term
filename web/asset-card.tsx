@@ -2,6 +2,42 @@ import { memo, type KeyboardEvent } from 'react';
 import type { selectInventory } from './asset-filter';
 import { accountLabel, labels } from './status-labels';
 
+type ConnectionSwitchProps = {
+  name?: string;
+  enabled: boolean;
+  partial?: boolean;
+  disabled: boolean;
+  setEnabled: (enabled: boolean, name?: string) => void;
+};
+
+export function ConnectionSwitch({
+  name,
+  enabled,
+  partial,
+  disabled,
+  setEnabled,
+}: ConnectionSwitchProps) {
+  const action = enabled ? '停用' : '启用';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={enabled}
+      aria-label={name ? `连接开关 ${name}` : '全部资产连接'}
+      aria-description={partial ? '部分资产已启用，点击将启用全部资产连接。' : undefined}
+      className={`switch ${name ? 'asset' : 'global'}-switch ${enabled ? 'on' : ''}`}
+      disabled={disabled}
+      title={action + (name ? '此资产的连接' : '全部资产连接')}
+      onClick={() => setEnabled(!enabled, name)}
+    >
+      <span className="switch-track">
+        <span className="switch-knob" />
+      </span>
+      {!name && <span className="switch-label">{partial ? '部分启用' : '全部资产'}</span>}
+    </button>
+  );
+}
+
 type AssetCardProps = {
   row: ReturnType<typeof selectInventory>['visibleAssets'][number];
   route?: string;
@@ -13,7 +49,7 @@ type AssetCardProps = {
   onCheck: (name: string, checked: boolean) => void;
   setAsset: (asset: string) => void;
   navigateAssets: (event: KeyboardEvent<HTMLButtonElement>) => void;
-  setEnabled: (enabled: boolean, name: string) => void;
+  setEnabled: ConnectionSwitchProps['setEnabled'];
   toggleFavorite: (name: string) => void;
   openConfig: (index: number) => void;
 };
@@ -66,20 +102,12 @@ export const AssetCard = memo(function AssetCard({
           {' · SSH ' + stats.connectionCount + '/' + limit + ' · ' + stats.runningCount + ' 执行中'}
         </small>
       </button>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={a.enabled !== false}
-        aria-label={`连接开关 ${a.name}`}
-        className={`switch asset-switch ${a.enabled !== false ? 'on' : ''}`}
+      <ConnectionSwitch
+        name={a.name}
+        enabled={a.enabled !== false}
         disabled={busy}
-        title={a.enabled === false ? '启用此资产的连接' : '停用此资产的连接'}
-        onClick={() => void setEnabled(a.enabled === false, a.name)}
-      >
-        <span className="switch-track">
-          <span className="switch-knob" />
-        </span>
-      </button>
+        setEnabled={setEnabled}
+      />
       <button
         type="button"
         aria-label={`收藏 ${a.name}`}

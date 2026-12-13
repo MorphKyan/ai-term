@@ -2,7 +2,7 @@ import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
-import { AssetCard } from './asset-card';
+import { AssetCard, ConnectionSwitch } from './asset-card';
 import {
   memo,
   useCallback,
@@ -436,9 +436,8 @@ function App() {
   } = groups.get(assetName) ?? emptySessionGroup();
   const current = connections.find((s) => s.asset === asset);
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
-  const allEnabled =
-    Boolean(state?.config.assets.length) &&
-    (state?.config.assets.every((a) => a.enabled !== false) ?? false);
+  const allEnabled = Boolean(assets?.length && assets.every((a) => a.enabled !== false));
+  const partiallyEnabled = !allEnabled && assets?.some((a) => a.enabled !== false);
   const portalBastion = state?.config.bastions.find(
     (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
   );
@@ -610,21 +609,12 @@ function App() {
               <span className="portal-label">{portalLabels[portal?.status ?? 'logged_out']}</span>
             </button>
           )}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={allEnabled}
-            aria-label="全部资产连接"
-            className={`switch global-switch ${allEnabled ? 'on' : ''}`}
+          <ConnectionSwitch
+            enabled={allEnabled}
+            partial={partiallyEnabled}
             disabled={busy || !state.config.assets.length}
-            title={allEnabled ? '停用全部资产连接' : '启用全部资产连接'}
-            onClick={() => void setEnabled(!allEnabled)}
-          >
-            <span className="switch-track">
-              <span className="switch-knob" />
-            </span>
-            <span className="switch-label">全部资产</span>
-          </button>
+            setEnabled={setEnabled}
+          />
           <button onClick={() => openConfig()}>系统配置</button>
         </div>
       </header>

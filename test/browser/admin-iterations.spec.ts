@@ -53,6 +53,9 @@ test('discarded additions and failed switch saves leave the original configurati
   await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'staging']);
   const all = page.getByRole('switch', { name: '全部资产连接' });
   const staging = page.getByRole('switch', { name: '连接开关 staging' });
+  await expect(all).toHaveText('部分启用');
+  await expect(all).toHaveAccessibleDescription(/点击将启用全部资产连接/);
+  await expect(staging).toHaveAttribute('title', '启用此资产的连接');
   await all.click();
   await expect(page.getByRole('alert')).toContainText('保存被拒绝');
   await expect(all).not.toBeChecked();
