@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Operation } from '../src/shared.js';
 import { Manager } from '../src/core/manager.js';
 import { Redactor } from '../src/core/redactor.js';
 import { Store } from '../src/core/store.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, saved: Operation[] = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-snapshots-'));
   const store = new Store(root);
+  store.operations = () => saved;
   const manager = new Manager(store);
   t.after(() => {
     manager.dispose();
@@ -41,4 +43,34 @@ test('a connecting sibling blocks removal and disablement but a disconnected one
   }
   manager.sessions.get(sibling)!.status = 'disconnected';
   assert.deepEqual(manager.saveConfig({ ...config, assets: [] }).assets, []);
+});
+
+function operation(n: number) {
+  return {
+    id: n.toString(16),
+    asset: 'demo',
+    command: 'fixture',
+    createdAt: n,
+    status: 'completed' as const,
+    exitCode: 0,
+    outputDropped: false,
+    signature: 'private',
+    owner: 'private',
+  };
+}
+
+test('snapshot keeps map insertion order, live metadata and only the latest 100 public rows', (t) => {
+  const saved = Array.from({ length: 105 }, (_, i) => operation(i));
+  saved.push({ ...operation(101), command: 'replacement' }, { ...operation(1), command: 'older' });
+  const { manager } = fixture(t, saved);
+  const recent = manager.state().operations;
+  assert.deepEqual(
+    recent.map((o) => o.id),
+    Array.from({ length: 100 }, (_, i) => (104 - i).toString(16)),
+  );
+  assert.equal(recent[3].command, 'replacement');
+  assert.ok(recent.every((o) => !('owner' in o) && !('signature' in o)));
+  manager.operations.get('68')!.status = 'interrupted';
+  assert.equal(manager.state().operations[0].status, 'interrupted');
+  assert.equal(manager.result('1').command, 'older');
 });

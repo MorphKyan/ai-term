@@ -77,9 +77,13 @@ type Session = {
   inspectRunning?: boolean;
   redactor: Redactor;
 };
+type StoredOperation = Operation & { signature?: string; owner?: string };
+
 export class Manager extends EventEmitter {
   readonly sessions = new Map<string, Session>();
-  readonly operations = new Map<string, Operation & { signature?: string; owner?: string }>();
+  private readonly operationIndex = new Map<string, StoredOperation>();
+  readonly operations: ReadonlyMap<string, StoredOperation> = this.operationIndex;
+  private readonly recentIds: string[] = [];
   private commandBatches = new Map<string, { token: string; autoLease: boolean }>();
   private readonly batches = new Map<string, Batch>();
   private readonly queue = new KeyedQueue();
@@ -104,7 +108,7 @@ export class Manager extends EventEmitter {
         o.message = '后台重启，执行结果需要人工确认；不会自动重新执行。';
         store.saveOperation(o);
       }
-      this.operations.set(o.id, o);
+      this.recordOperation(o);
     }
     this.timer = setInterval(() => void this.expire(), 1000);
     this.timer.unref();
@@ -825,6 +829,15 @@ export class Manager extends EventEmitter {
       this.change(s);
     });
   }
+  private recordOperation(operation: StoredOperation) {
+    const { id } = operation;
+    // Like Map.set, replacing a restored record must not move it to the front.
+    if (!this.operationIndex.has(id)) {
+      this.recentIds.unshift(id);
+      if (this.recentIds.length > 100) this.recentIds.pop();
+    }
+    this.operationIndex.set(id, operation);
+  }
   private findRequest(
     { asset, requestId }: { asset: string; requestId?: string },
     signature: string,
@@ -927,7 +940,7 @@ export class Manager extends EventEmitter {
           });
         },
       );
-      this.operations.set(id, operation);
+      this.recordOperation(operation);
       this.store.saveOperation(operation);
       fs.writeFileSync(this.store.outputPath(id), '', { mode: 0o600 });
       s.activeJob = job;
@@ -1106,7 +1119,7 @@ export class Manager extends EventEmitter {
         owner,
         signature,
       };
-      this.operations.set(operation.id, operation);
+      this.recordOperation(operation);
       this.commandBatches.set(operation.id, { token: token!, autoLease: !args.leaseToken });
       this.store.saveOperation(operation);
       fs.writeFileSync(this.store.outputPath(operation.id), '', { mode: 0o600 });
@@ -1443,10 +1456,10 @@ export class Manager extends EventEmitter {
       ),
       webUrl: this.webUrl(),
       portal: this.portalFiles.state(config.bastions),
-      operations: [...this.operations.values()]
-        .slice(-100)
-        .reverse()
-        .map(({ signature: _signature, owner: _owner, ...operation }) => operation),
+      operations: this.recentIds.map((id) => {
+        const { signature: _signature, owner: _owner, ...operation } = this.operations.get(id)!;
+        return operation;
+      }),
     };
   }
   async call(action: string, args: any = {}, owner = 'Agent'): Promise<unknown> {
