@@ -179,6 +179,9 @@ export function ConfigEditor({
                         }[field]
                       }
                       <input
+                        autoFocus={
+                          field === 'id' && savedId === null && index === savedIds.length - 1
+                        }
                         readOnly={field === 'id' && linked.length > 0}
                         aria-invalid={field === 'id' && idError ? true : undefined}
                         aria-describedby={field === 'id' ? hint : undefined}

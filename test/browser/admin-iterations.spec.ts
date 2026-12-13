@@ -62,6 +62,9 @@ test('linked IDs stay read-only without locking a new ID with the same prefix', 
   await page.getByRole('button', { name: '添加堡垒机' }).click();
   const draft = page.getByRole('group', { name: '堡垒机 2', exact: true });
   const newId = draft.getByLabel('标识');
+  await expect(newId).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(draft.getByLabel('显示名称')).toBeFocused();
   const save = page.getByRole('button', { name: '保存配置' });
   for (const value of ['bad.id', 'a'.repeat(65)]) {
     await newId.fill(value);
