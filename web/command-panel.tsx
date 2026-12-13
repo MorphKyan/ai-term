@@ -278,6 +278,20 @@ export function CommandPanel({
               <summary>查看本次操作的完整命令</summary>
               {result.cwd && <div>工作目录：{result.cwd}</div>}
               <code>{result.command}</code>
+              <button
+                type="button"
+                disabled={!result.command}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(result.command);
+                    notice('已复制完整命令。');
+                  } catch {
+                    notice('无法访问剪贴板，请手动选择并复制命令。');
+                  }
+                }}
+              >
+                复制完整命令
+              </button>
             </details>
             <button
               type="button"

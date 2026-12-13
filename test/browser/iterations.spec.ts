@@ -305,6 +305,33 @@ test('history searches all rows while initially rendering only twenty', async ({
   await expect(page.locator('.history > button')).toContainText('1.25 秒');
 });
 
+test('copying a full history command never replaces the draft or repeats the operation', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const command = '  ' + '示例'.repeat(60) + '\nsecond line  ';
+  state.operations = [{ ...operations(1)[0], command }];
+  const result = { ...state.operations[0], output: '', truncated: false, cursor: 0 };
+  const calls: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    calls.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  const draft = page.getByLabel('命令', { exact: true });
+  await draft.fill('keep this');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await page.getByText('查看本次操作的完整命令').click();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制完整命令' }).click();
+  await expect(page.getByText('已复制完整命令。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  await expect(draft).toHaveValue('keep this');
+  expect(calls).toEqual(['operation_read']);
+});
+
 test('output wrap keeps the original text intact', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.operations = operations(1);
