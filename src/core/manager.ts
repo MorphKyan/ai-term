@@ -1053,7 +1053,11 @@ export class Manager extends EventEmitter {
           if (!context.scratch || context.scratch.length < length)
             context.scratch = Buffer.alloc(length);
           const buf = context.scratch;
-          bytes = fs.readSync(fd, buf, 0, length, cursor);
+          while (bytes < length) {
+            const read = fs.readSync(fd, buf, bytes, length - bytes, cursor + bytes);
+            if (!read) break;
+            bytes += read;
+          }
           if (cursor + bytes < total) {
             let end = bytes;
             while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;

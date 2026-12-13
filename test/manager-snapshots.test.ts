@@ -508,6 +508,23 @@ test('a batch read shares one redaction snapshot but later reads use the latest 
   assert.equal(reads, 2);
 });
 
+test('history fills a page across short reads before decoding and masking it', (t) => {
+  const { store, manager } = fixture(t, [operation(1)]);
+  const text = '🌏中fixture尾';
+  fs.writeFileSync(store.outputPath('1'), text);
+  store.credentials = () => ({ test: { password: 'fixture' } });
+  const read = fs.readSync;
+  t.mock.method(
+    fs,
+    'readSync',
+    (fd: number, buf: Buffer, offset: number, _length: number, position: number) =>
+      read(fd, buf, offset, 1, position),
+  );
+  const result = manager.result('1', 0, 16);
+  assert.deepEqual([result.output, result.cursor, result.truncated], ['🌏中[REDACTED]', 14, true]);
+  assert.equal(manager.result('1', result.cursor).output, '尾');
+});
+
 test('batch history honors actual read lengths without exposing the previous step', (t) => {
   const batch = { ...operation(1), kind: 'batch' as const, steps: ['2', '3', '4'] };
   const { store, manager } = fixture(t, [batch, operation(2), operation(3), operation(4)]);
@@ -520,7 +537,7 @@ test('batch history honors actual read lengths without exposing the previous ste
     fs,
     'readSync',
     (fd: number, buf: Buffer, offset: number, length: number, position: number) =>
-      read(fd, buf, offset, length === 7 ? 3 : length, position),
+      offset === 3 ? 0 : read(fd, buf, offset, length === 7 ? 3 : length, position),
   );
   const result = manager.result(batch.id);
   assert.deepEqual(
