@@ -13,7 +13,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
   bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID]
   bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
-  bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL
+  bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL [--purpose TEXT]
   bastion-bridge watch ASSET[~LABEL]
   bastion-bridge connect | reconnect | takeover | release | renew | close | confirm ASSET [--lease TOKEN]
   bastion-bridge send ASSET 'TEXT' --lease TOKEN [--submit]
@@ -25,6 +25,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV]]
   bastion-bridge call ACTION [--args-file FILE]
 
+--purpose 用途会显示在网页上，最多 200 个字符，请勿填写敏感信息。
 list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占用者或用途；--occupied 表示存在租约。
 --wait-ms 为 0 至 60000 的十进制整数（0 立即返回）；--cursor 为非负十进制安全整数。
 输出均为 JSON。密码/验证码只能由私有文件读取，不提供命令行明文参数。
@@ -77,6 +78,7 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: 'boolean' },
+      purpose: { type: 'string' },
       query: { type: 'string' },
       enabled: { type: 'string' },
       occupied: { type: 'string' },
@@ -100,6 +102,8 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
+  if (command !== 'acquire' && v.purpose !== undefined)
+    throw new ToolError('INVALID_REQUEST', '--purpose 仅用于 acquire。');
   if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))
     throw new ToolError('INVALID_REQUEST', '--query、--enabled 和 --occupied 仅用于 list。');
   const waitMs = numericOption('wait-ms', v['wait-ms']);
@@ -187,18 +191,23 @@ async function main() {
     }
     action = 'subshell_batch';
     args = parsed.data;
+  } else if (command === 'acquire') {
+    if (p.length > 2)
+      throw new ToolError(
+        'INVALID_REQUEST',
+        'acquire 仅接受一个资产，请用引号包住完整的 --purpose 用途。',
+      );
+    const parsed = actions.acquire.safeParse({ asset, purpose: v.purpose });
+    if (!parsed.success && parsed.error.issues[0]?.path[0] === 'asset')
+      throw new ToolError('INVALID_REQUEST', 'acquire 需要资产名、IPv4 或资产名~标签。');
+    if (!parsed.success || parsed.data.purpose === '')
+      throw new ToolError('INVALID_REQUEST', '--purpose 不能为空或超过 200 个字符。');
+    action = 'acquire';
+    args = parsed.data;
   } else if (
-    [
-      'acquire',
-      'watch',
-      'connect',
-      'reconnect',
-      'takeover',
-      'release',
-      'renew',
-      'close',
-      'confirm',
-    ].includes(command)
+    ['watch', 'connect', 'reconnect', 'takeover', 'release', 'renew', 'close', 'confirm'].includes(
+      command,
+    )
   ) {
     action = command;
     args = { asset, leaseToken };

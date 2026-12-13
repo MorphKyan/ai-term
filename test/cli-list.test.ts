@@ -52,3 +52,37 @@ test('CLI rejects misplaced or malformed list filters before initializing state'
     assert.deepEqual(readdirSync(root), []);
   }
 });
+
+test('CLI acquire forwards an optional trimmed purpose for the selected connection', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-acquire-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { stdout } = await run(root, 'acquire', 'web~logs', '--purpose', '  核对 日志  ');
+  assert.deepEqual(JSON.parse(stdout), {
+    action: 'acquire',
+    owner: 'CLI',
+    args: { asset: 'web~logs', purpose: '核对 日志' },
+  });
+  assert.deepEqual(JSON.parse((await run(root, 'acquire', '192.0.2.1')).stdout).args, {
+    asset: '192.0.2.1',
+  });
+});
+
+test('CLI rejects ambiguous or invalid acquire purposes before initializing state', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-purpose-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const args of [
+    ['acquire', 'web', '--purpose', '  '],
+    ['acquire', 'web', '--purpose', 'x'.repeat(201)],
+    ['acquire', 'web', '--purpose', 'check', 'logs'],
+    ['watch', 'web', '--purpose', 'check'],
+  ]) {
+    await assert.rejects(run(root, ...args), (e: Error & { stderr: string }) => {
+      const { error } = JSON.parse(e.stderr);
+      assert.equal(error.code, 'INVALID_REQUEST');
+      assert.match(error.message, /--purpose/);
+      assert.doesNotMatch(e.stderr, /check|logs|xxx/);
+      return true;
+    });
+    assert.deepEqual(readdirSync(root), []);
+  }
+});

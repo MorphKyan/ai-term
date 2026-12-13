@@ -21,12 +21,14 @@ node dist/cli.js start
 ```sh
 node dist/cli.js --help
 node dist/cli.js list --query web --enabled true --occupied false
-node dist/cli.js acquire web01
+node dist/cli.js acquire web01 --purpose '核对服务日志'
 node dist/cli.js exec web01 'pwd' --lease LEASE_TOKEN
 node dist/cli.js release web01 --lease LEASE_TOKEN
 ```
 
 `list` 不加参数列出全部资产。上例查找匹配 web、已启用且没有任何连接被占用的资产。未占用不代表已连接。
+
+`acquire` 可用 `--purpose` 标注占用用途（最多 200 个字符）。用途会显示在网页上，也能用 `list --query` 搜索，请勿填写敏感信息。
 
 用 `acquire` 返回的完整连接键和当前令牌。并行 SSH 使用 `web01~logs` 等独立连接键。 `exec` 保留当前 Shell；`subshell-exec` / `subshell-batch` 不共享环境。释放只归还输入权。结果为 `unknown` 时先核实，不自动重跑；查同一请求时保留原 `requestId`。
 
