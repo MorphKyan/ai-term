@@ -160,8 +160,13 @@ export class Store {
   config(): Config {
     return configSchema.parse(this.read(this.configPath, defaultConfig));
   }
-  saveConfig(value: unknown): Config {
+  saveConfig(
+    value: unknown,
+    checkAssets?: (assets: readonly Readonly<Asset>[]) => undefined,
+  ): Config {
     const c = configSchema.parse(value);
+    // Run the owner's synchronous guard against exactly the rows that will be written.
+    checkAssets?.(c.assets);
     this.write(this.configPath, c);
     return c;
   }

@@ -23,7 +23,8 @@ import {
   connectionPattern,
   groupSessions,
 } from '../shared.js';
-import { Store, configSchema, findAsset, requireEnabledAsset } from './store.js';
+import { ZodError } from 'zod';
+import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { PortalFiles } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
 import type { ActionArgs, SftpArgs } from '../actions.js';
@@ -1396,6 +1397,21 @@ export class Manager extends EventEmitter {
   private configRevision(config: Config) {
     return createHash('sha256').update(JSON.stringify(config)).digest('hex');
   }
+  private checkActiveAssets(assets: readonly Readonly<Asset>[]): undefined {
+    let byName: Map<string, Readonly<Asset>> | undefined;
+    for (const s of this.sessions.values()) {
+      if (!s.binding && s.status !== 'connecting') continue;
+      if (!byName) {
+        byName = new Map();
+        for (const asset of assets) byName.set(asset.name, asset);
+      }
+      const asset = byName.get(assetOf(s.asset));
+      if (!asset)
+        throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
+      if (asset.enabled === false)
+        throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
+    }
+  }
   saveConfig(value: unknown, expectedRevision?: string): Config {
     // Compare and write synchronously in the single config-owning daemon.
     if (
@@ -1406,33 +1422,20 @@ export class Manager extends EventEmitter {
         'CONFIG_CONFLICT',
         '配置在编辑期间发生变化，未保存。请重新打开配置后重试。',
       );
-    const parsed = configSchema.safeParse(value);
-    if (!parsed.success)
+    let config;
+    try {
+      config = this.store.saveConfig(value, (assets) => this.checkActiveAssets(assets));
+    } catch (error) {
+      if (!(error instanceof ZodError)) throw error;
       throw new ToolError(
         'INVALID_CONFIG',
         '配置无效：' +
-          parsed.error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-            .join('；'),
+          error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('；'),
       );
-    const config = parsed.data;
-    let byName: Map<string, Asset> | undefined;
-    for (const s of this.sessions.values()) {
-      if (!s.binding && s.status !== 'connecting') continue;
-      if (!byName) {
-        byName = new Map();
-        for (const asset of config.assets) byName.set(asset.name, asset);
-      }
-      const asset = byName.get(assetOf(s.asset));
-      if (!asset)
-        throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
-      if (asset.enabled === false)
-        throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
     }
-    const c = this.store.saveConfig(config);
-    this.portalFiles.configure(c);
+    this.portalFiles.configure(config);
     this.change();
-    return c;
+    return config;
   }
   webUrl(asset?: string) {
     return `http://127.0.0.1:${this.runningPort}${asset ? '/?asset=' + encodeURIComponent(asset) : ''}`;

@@ -21,6 +21,26 @@ function fixture(t: TestContext, saved: Operation[] = []) {
   return { store, manager };
 }
 
+test('config guards respect revision priority and persist only normalized, valid input', (t) => {
+  const { store, manager } = fixture(t);
+  const { config, configRevision } = manager.state();
+  const invalid = { ...config, port: 0 };
+  assert.throws(() => manager.saveConfig(invalid, 'stale'), { code: 'CONFIG_CONFLICT' });
+  assert.throws(() => manager.saveConfig(invalid, configRevision), {
+    code: 'INVALID_CONFIG',
+    message: /port:/,
+  });
+  assert.deepEqual(store.config(), config);
+  const updated = manager.saveConfig(
+    { ...config, port: 8766, maxSshConnections: undefined, unknown: true },
+    configRevision,
+  );
+  assert.deepEqual(updated, { ...config, port: 8766, maxSshConnections: 3 });
+  assert.deepEqual(store.config(), updated);
+  assert.throws(() => manager.saveConfig(config, configRevision), { code: 'CONFIG_CONFLICT' });
+  assert.deepEqual(store.config(), updated);
+});
+
 test('a connecting sibling blocks removal and disablement but a disconnected one does not', (t) => {
   const { store, manager } = fixture(t);
   const asset = { name: 'constructor', ip: '192.0.2.1', bastion: 'test' };
