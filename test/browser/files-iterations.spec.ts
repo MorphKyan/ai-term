@@ -128,7 +128,9 @@ test('type and name filters compose without hiding original totals', async ({ pa
   await panel.getByLabel('文件类型').selectOption('file');
   await panel.getByLabel('筛选当前目录文件').fill('omega');
   await expect(panel.locator('.file-list > div')).toHaveCount(1);
-  await expect(panel.getByText('共 3 项 · 匹配 1 项', { exact: false })).toBeVisible();
+  await expect(panel.getByText('共 3 项 · 匹配 1 项 · 匹配文件合计 2.0 KiB')).toBeVisible();
+  await panel.getByLabel('筛选当前目录文件').fill('alpha');
+  await expect(panel.getByText('匹配文件合计 1 B')).toBeVisible();
 });
 
 test('only a confirmed directory change resets both SFTP filters but not sorting', async ({

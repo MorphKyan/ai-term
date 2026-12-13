@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readEntries } from '../web/file-panel.js';
+import { fileSizeSummary, readEntries } from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
 
@@ -20,4 +20,13 @@ test('SFTP rows bind the displayed basename to the requested directory', () => {
     assert.throws(() => readEntries([file, bad], '/'), /目录数据无效/);
   }
   assert.throws(() => readEntries([folder, file], '/work'), /目录数据无效/);
+});
+
+test('SFTP totals cover all matching regular files, not just the first 100 rows', () => {
+  const others = ['directory', 'link'].map((type) => ({ ...file, type, size: 4096 }));
+  const matches = Array.from({ length: 128 }, () => ({ ...file, size: 8 }));
+  assert.equal(fileSizeSummary([...others, ...matches]), '1.0 KiB');
+  assert.equal(fileSizeSummary(others), null);
+  assert.equal(fileSizeSummary([{ ...file, size: 0 }]), '0 B');
+  assert.equal(fileSizeSummary([file, { ...file, size: -1 }]), '大小未知');
 });

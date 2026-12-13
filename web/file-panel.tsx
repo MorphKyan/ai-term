@@ -80,6 +80,15 @@ function size(bytes: number) {
   }
   return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
+export function fileSizeSummary(entries: readonly Entry[]) {
+  let bytes: number | null = null;
+  for (const entry of entries) {
+    if (entry.type !== 'file') continue;
+    if (entry.size < 0) return '大小未知';
+    bytes = (bytes ?? 0) + entry.size;
+  }
+  return bytes === null ? null : size(bytes);
+}
 export function FilePanel({
   asset,
   token,
@@ -328,6 +337,7 @@ export function FilePanel({
     )
     .sort((a, b) => compareEntries(a, b, sortOrder));
   const isFiltered = Boolean(term || entryType !== 'all');
+  const totalSize = fileSizeSummary(visible);
   const files = entries.filter((e) => e.type === 'file').length;
   const folders = entries.filter((e) => e.type === 'directory').length;
   if (collapsed)
@@ -538,6 +548,7 @@ export function FilePanel({
           <small>
             {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
             {isFiltered && ` · 匹配 ${visible.length} 项`}
+            {totalSize && ` · ${isFiltered ? '匹配' : ''}文件合计 ${totalSize}`}
           </small>
           {busy && <small role="status">{busy}</small>}
           {downloading && (
