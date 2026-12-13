@@ -31,29 +31,25 @@ import {
 } from './command-history';
 import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
+import { useClipboard } from './clipboard';
 import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
 
 function CopyResult({ text, label, feedback }: { text: string; label: string; feedback?: string }) {
-  const [status, setStatus] = useState<'pending' | 'done' | 'failed'>();
-  async function copy() {
-    setStatus('pending');
-    try {
-      await navigator.clipboard.writeText(text);
-      setStatus('done');
-    } catch {
-      setStatus('failed');
-    }
-  }
+  const { copy, clear, result, pending } = useClipboard();
+  useLayoutEffect(clear, [clear, text]);
   return (
     <>
-      <button type="button" disabled={!text || status === 'pending'} onClick={copy}>
-        {!feedback && status === 'done' ? '已复制编号' : '复制' + label}
+      <button
+        type="button"
+        disabled={!text || pending}
+        onClick={() => copy(text, feedback, `无法访问剪贴板，请手动选择并复制${label}。`)}
+      >
+        {!feedback && result?.ok ? '已复制编号' : '复制' + label}
       </button>
-      {status === 'failed' && <span role="status">无法访问剪贴板，请手动选择并复制{label}。</span>}
-      {status === 'done' && feedback && <span role="status">{feedback}</span>}
+      {result?.message && <span role="status">{result.message}</span>}
     </>
   );
 }
@@ -228,12 +224,7 @@ const ResultContent = memo(function ResultContent({
           字节，仍有后续输出未加载。
         </p>
       )}
-      <CopyResult
-        key={result.cursor}
-        text={result.output}
-        label="已加载输出"
-        feedback="已复制当前已加载的输出。"
-      />
+      <CopyResult text={result.output} label="已加载输出" feedback="已复制当前已加载的输出。" />
       <LoadedOutput output={result.output} wrap={wrapOutput} />
       {result.message && <p>{result.message}</p>}
     </>

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useClipboard } from './clipboard';
 import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { localRequest } from './rpc';
@@ -314,12 +315,7 @@ const DirectoryNavigation = memo(function DirectoryNavigation({
   busy,
   visit,
   copyPath,
-}: {
-  visited: readonly string[];
-  busy: boolean;
-  visit: (path: string) => void;
-  copyPath: (path: string, success: string, failure: string) => void;
-}) {
+}: Pick<FileControls, 'busy' | 'visit' | 'copyPath'> & { visited: readonly string[] }) {
   const [dir = '/', ...recentDirs] = visited;
   const previousDir = recentDirs[0];
   // Slice the original canonical path, not the escaped labels, at segment boundaries.
@@ -432,18 +428,7 @@ export function FilePanel({
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [failedList, setFailedList] = useState<{ target: string; draft?: symbol }>();
-  const [copyMessage, setCopyMessage] = useState('');
-  const copyRevision = useRef(0);
-  const copyPath = useCallback(async (value: string, success: string, failure: string) => {
-    const revision = ++copyRevision.current;
-    setCopyMessage('');
-    try {
-      await navigator.clipboard.writeText(value);
-      if (revision === copyRevision.current) setCopyMessage(success);
-    } catch {
-      if (revision === copyRevision.current) setCopyMessage(failure);
-    }
-  }, []);
+  const { copy: copyPath, clear: clearCopy, result: copied } = useClipboard();
   const [uploadResult, setUploadResult] = useState<{
     destination: string;
     message: string;
@@ -570,11 +555,10 @@ export function FilePanel({
           : [normalized, ...recent.filter((item) => item !== normalized)].slice(0, 11),
       );
       listedDir.current = normalized;
-      copyRevision.current++;
-      setCopyMessage('');
+      clearCopy();
       if (!pathDraft.current) setPath(normalized);
     },
-    [request],
+    [request, clearCopy],
   );
   const visit = useCallback(
     (target: string) => perform('正在读取目录…', () => list(target, pathDraft.current)),
@@ -882,7 +866,7 @@ export function FilePanel({
               当前文件结束后停止上传
             </button>
           )}
-          {copyMessage && <small role="status">{copyMessage}</small>}
+          {copied?.message && <small role="status">{copied.message}</small>}
           {uploadResult && (
             <>
               <small role="status">

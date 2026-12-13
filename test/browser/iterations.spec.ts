@@ -606,6 +606,48 @@ test('drafts follow their connection and disappear on reload', async ({ page, re
   await expect(command).toHaveValue('');
 });
 
+test('copy feedback follows refreshed output even when the byte cursor stays the same', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const reads = ['old', 'new', 'end'];
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        result: { ...state.operations[0], cursor: 3, output: reads.shift(), truncated: false },
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = async (text) => {
+      if (text === 'old')
+        await new Promise<void>((resolve) =>
+          window.addEventListener('finish-copy', () => resolve(), { once: true }),
+        );
+    };
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const copy = page.getByRole('button', { name: '复制已加载输出' });
+  const feedback = page.getByText('已复制当前已加载的输出。');
+  const refresh = page.getByRole('button', { name: '刷新操作结果' });
+  await copy.click();
+  await expect(copy).toBeDisabled();
+  await refresh.click();
+  await expect(page.locator('.result pre')).toHaveText('new');
+  await expect(copy).toBeEnabled();
+  await copy.click();
+  await expect(feedback).toBeVisible();
+  await refresh.click();
+  await expect(page.locator('.result pre')).toHaveText('end');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-copy')));
+  await expect(feedback).toBeHidden();
+});
+
 test('refresh reads operation history and does not submit a command', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.operations = operations(1);
