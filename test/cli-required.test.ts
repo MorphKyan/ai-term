@@ -95,3 +95,30 @@ test('CLI identifies invalid batch entries without echoing content or starting a
     assert.doesNotMatch(child.stderr, /fixture-content/);
   }
 });
+
+test('CLI distinguishes config import mistakes from exports without starting a daemon', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-config-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'fixture.json');
+  writeFileSync(file, '{"name":"fixture-content",}');
+  for (const [code, message, ...args] of [
+    ['INVALID_REQUEST', '--config-file FILE', file],
+    ['INVALID_REQUEST', '--config-file FILE', '--config-file='],
+    ['INVALID_REQUEST', '--config-file FILE', '--config-file', '  '],
+    ['INVALID_REQUEST', '无法读取', '--config-file', path.join(root, 'missing.json')],
+    ['INVALID_CONFIG', 'JSON', '--config-file', file],
+  ]) {
+    const child = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', 'config', ...args],
+      { env: { ...process.env, BASTION_BRIDGE_HOME: root }, encoding: 'utf8', timeout: 10000 },
+    );
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(child.stdout, '');
+    assert.deepEqual(readdirSync(root), ['fixture.json']);
+    const { error } = JSON.parse(child.stderr);
+    assert.equal(error.code, code);
+    assert.ok(error.message.includes(message), child.stderr);
+    assert.doesNotMatch(child.stderr, /fixture-content|fixture\.json|missing\.json/);
+  }
+});

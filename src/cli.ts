@@ -209,6 +209,11 @@ async function main() {
     action = 'import';
     args = { asset, socket: v.socket, name: v.name };
   } else if (command === 'config') {
+    if (p.length > 1 || (v['config-file'] !== undefined && !v['config-file'].trim()))
+      throw new ToolError(
+        'INVALID_REQUEST',
+        '导入配置请使用 config --config-file FILE，文件路径不能为空。',
+      );
     if (v.snapshot && v['config-file'])
       throw new ToolError('INVALID_REQUEST', '--snapshot 仅用于导出配置。');
     const revision = v['config-revision'];
@@ -219,7 +224,17 @@ async function main() {
       );
     action = v['config-file'] ? 'config_save' : 'state';
     if (v['config-file']) {
-      const source: unknown = JSON.parse(fs.readFileSync(v['config-file'], 'utf8'));
+      let source: unknown;
+      try {
+        source = JSON.parse(fs.readFileSync(v['config-file'], 'utf8'));
+      } catch (error) {
+        if (error instanceof SyntaxError)
+          throw new ToolError('INVALID_CONFIG', '--config-file 不是有效的 JSON，请检查文件格式。');
+        throw new ToolError(
+          'INVALID_REQUEST',
+          '无法读取 --config-file，请检查文件路径和读取权限。',
+        );
+      }
       if (source && typeof source === 'object' && 'configRevision' in source) {
         if (
           !('config' in source) ||
