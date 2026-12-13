@@ -305,7 +305,17 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(page.locator('.history > button')).toHaveAttribute('aria-pressed', 'true');
   expect(requests).toEqual(['operation_read', 'operation_read']);
   await page.getByLabel('命令', { exact: true }).fill('unsubmitted draft');
-  await page.getByRole('button', { name: '收起当前结果' }).click();
+  const collapse = page.getByRole('button', { name: '收起当前结果' });
+  await collapse.press('Enter');
+  const row = page.locator('.history > button');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.result pre')).toHaveText('read 3');
+  await page.getByLabel('筛选最近操作').fill('no matches');
+  await collapse.press('Enter');
+  await expect(page.getByLabel('命令', { exact: true })).toBeFocused();
+  await page.getByLabel('筛选最近操作').clear();
+  expect(requests).toEqual(['operation_read', 'operation_read', 'operation_read']);
   await expect(page.locator('.result')).toHaveCount(0);
   await expect(page.getByLabel('命令', { exact: true })).toHaveValue('unsubmitted draft');
   await expect(page.locator('.history > button')).toHaveCount(1);

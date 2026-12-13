@@ -61,6 +61,7 @@ export function CommandPanel({
     setDraft(next);
   }
   const commandInput = useRef<HTMLTextAreaElement>(null);
+  const historyPanel = useRef<HTMLDetailsElement>(null);
   const historySearch = useRef<HTMLInputElement>(null);
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
@@ -263,7 +264,18 @@ export function CommandPanel({
               {result.output || '（暂无输出）'}
             </pre>
             {result.message && <p>{result.message}</p>}
-            <button type="button" disabled={busy} onClick={() => setResult(undefined)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const panel = historyPanel.current;
+                const row = panel?.open
+                  ? panel.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+                  : null;
+                setResult(undefined);
+                (row ?? commandInput.current)?.focus();
+              }}
+            >
               收起当前结果
             </button>
             {pollIssue === result.id && (
@@ -329,7 +341,7 @@ export function CommandPanel({
           </div>
         )}
       </section>
-      <details className="history">
+      <details ref={historyPanel} className="history">
         <summary>最近操作 ({operations.length})</summary>
         {operations.length > 0 && (
           <input
