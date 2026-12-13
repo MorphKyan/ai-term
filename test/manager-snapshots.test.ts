@@ -440,6 +440,50 @@ test('request recovery uses the first surviving exact match across all stored op
     await assert.rejects(retry({ requestId }), { code: 'UNKNOWN_ASSET' });
 });
 
+test('batch output never carries a preceding step tail into a short or empty step', async (t) => {
+  const outputs = ['x'.repeat(65530) + '中文🌍', '', '短'];
+  const steps = outputs.map((_, i) => operation(i + 1));
+  const { store, manager } = fixture(t, steps);
+  store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+  });
+  steps.forEach(({ id }, i) => fs.writeFileSync(store.outputPath(id), outputs[i]));
+  const asset = 'demo';
+  const lease = {
+    token: 'mock',
+    owner: 'test',
+    kind: 'agent' as const,
+    expiresAt: Date.now() + 60000,
+  };
+  manager.sessions.set(asset, {
+    asset,
+    status: 'ready',
+    output: '',
+    cursor: 0,
+    extraSecrets: [],
+    lease,
+    binding: { asset, socket: 'mock', name: 'mock', pane: '%1' },
+    redactor: new Redactor(() => []),
+  });
+  t.mock.method(manager.terminal, 'exists', async () => true);
+  t.mock.method(manager.terminal, 'capture', async () => 'test@fixture:~$');
+  let next = 0;
+  t.mock.method(manager, 'execute', async () => steps[next++]);
+  const commands = ['one', 'two', 'three'];
+  const result = await manager.executeSubshellBatch(
+    { asset, commands, leaseToken: lease.token },
+    'test',
+  );
+  assert.ok('id' in result && result.status === 'completed');
+  assert.equal(result.outputDropped, false);
+  assert.equal(
+    fs.readFileSync(store.outputPath(result.id), 'utf8'),
+    outputs.map((text, i) => '\n[' + (i + 1) + '/3] ' + commands[i] + '\n' + text).join(''),
+  );
+});
+
 test('a batch read shares one redaction snapshot but later reads use the latest values', (t) => {
   const batch = { ...operation(1), kind: 'batch' as const, steps: ['2', '3'] };
   const { store, manager } = fixture(t, [batch, operation(2), operation(3)]);

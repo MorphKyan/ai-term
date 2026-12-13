@@ -806,14 +806,20 @@ export class Manager extends EventEmitter {
   private append(job: Job, text: string) {
     if (text) job.bytes = this.appendOutput(job.operation, Buffer.from(text), job.bytes);
   }
-  private appendOutput(operation: Operation, buffer: Buffer, bytes: number) {
-    const size = Math.min(MAX_OUTPUT - bytes, buffer.length);
+  private appendOutput(
+    operation: Operation,
+    buffer: Buffer,
+    bytes: number,
+    length = buffer.length,
+  ) {
+    const size = Math.min(MAX_OUTPUT - bytes, length);
     if (size) {
-      fs.appendFileSync(this.store.outputPath(operation.id), buffer.subarray(0, size), {
+      const output = size === buffer.length ? buffer : buffer.subarray(0, size);
+      fs.appendFileSync(this.store.outputPath(operation.id), output, {
         mode: 0o600,
       });
     }
-    if (size < buffer.length) operation.outputDropped = true;
+    if (size < length) operation.outputDropped = true;
     return bytes + size;
   }
   private endAbnormally(
@@ -1163,6 +1169,7 @@ export class Manager extends EventEmitter {
     try {
       let failed = 0;
       let bytes = 0;
+      let chunk: Buffer | undefined;
       for (let i = 0; i < args.commands.length; i++) {
         if (this.disposed) return;
         this.checkLease(s, group.token, undefined, false);
@@ -1194,10 +1201,11 @@ export class Manager extends EventEmitter {
         bytes = this.appendOutput(operation, Buffer.from(header), bytes);
         const fd = fs.openSync(this.store.outputPath(child.id), 'r');
         try {
-          const chunk = Buffer.alloc(65536);
+          // The append is synchronous; reuse one scratch buffer only within this batch.
+          chunk ??= Buffer.alloc(65536);
           let read;
           while ((read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0)
-            bytes = this.appendOutput(operation, chunk.subarray(0, read), bytes);
+            bytes = this.appendOutput(operation, chunk, bytes, read);
         } finally {
           fs.closeSync(fd);
         }
