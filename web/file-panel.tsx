@@ -11,6 +11,14 @@ import {
 import { poll } from './poll';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
+
+const unconfirmed = {
+  edit: '无法确认编辑器是否已打开，请核对编辑同步状态。',
+  stop: '无法确认同步是否已停止，请核对编辑同步状态。',
+  upload: '无法确认上传结果，请先核对上传目标。',
+};
+type FileAction = 'list' | 'status' | 'download' | keyof typeof unconfirmed;
+
 interface Entry {
   name: string;
   path: string;
@@ -333,7 +341,7 @@ export function FilePanel({
   const [stopAction, setStopAction] = useState<'download' | 'batch'>();
   useEffect(() => () => activeTransfer.current?.abort(), [online]);
   const request = useCallback(
-    async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
+    async (action: FileAction, remotePath: string, signal?: AbortSignal, file?: File) => {
       const res = await fetch('/api/files', {
         method: 'POST',
         headers: {
@@ -347,18 +355,15 @@ export function FilePanel({
       });
       if (!res.ok) {
         const failure: unknown = await res.json().catch(() => undefined);
-        const error =
-          failure && typeof failure === 'object' && 'error' in failure ? failure.error : undefined;
-        const message =
-          error && typeof error === 'object' && 'message' in error ? error.message : undefined;
+        const message = record(failure) && record(failure.error) && failure.error.message;
         throw new Error(
           typeof message === 'string' && message ? message : '文件操作失败，请检查连接后重试。',
         );
       }
+      const complete = res.status === 200 && !res.headers.has('content-range');
       if (action === 'download') {
         if (
-          res.status !== 200 ||
-          res.headers.has('content-range') ||
+          !complete ||
           res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
             'application/octet-stream'
         ) {
@@ -373,7 +378,15 @@ export function FilePanel({
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         return;
       }
-      return res.json();
+      const data: unknown = complete ? await res.json().catch(() => undefined) : undefined;
+      if (action === 'list' || action === 'status') return data;
+      // Each mutation has a single-field receipt. Never advance on a partial or conflicting reply.
+      if (
+        !record(data) ||
+        Object.keys(data).length !== 1 ||
+        (action === 'edit' ? typeof data.file !== 'string' || !data.file.trim() : data.ok !== true)
+      )
+        throw new Error(unconfirmed[action]);
     },
     [asset, token],
   );
@@ -418,7 +431,7 @@ export function FilePanel({
       if (!signal || signal.aborted) return;
       let items: Entry[] | undefined;
       try {
-        items = readEntries(await request('list', normalized, undefined, signal), normalized);
+        items = readEntries(await request('list', normalized, signal), normalized);
       } catch (error) {
         // Keep failed destinations editable. A cancelled visit instead resumes the
         // last confirmed directory on reconnect, unless the user typed a newer draft.
@@ -474,7 +487,7 @@ export function FilePanel({
     return poll(
       editPollMs,
       'now',
-      (signal) => request('status', '/', undefined, signal),
+      (signal) => request('status', '/', signal),
       (value, startedAt) => {
         setEdits(readEdits(value));
         setCheckedAt(startedAt);
@@ -507,7 +520,7 @@ export function FilePanel({
       return transfer('正在下载：' + fileLabel(entry.name), async (signal) => {
         setStopAction('download');
         try {
-          await request('download', entry.path, undefined, signal);
+          await request('download', entry.path, signal);
         } catch (error) {
           if (!signal.aborted) throw error;
         }
@@ -533,8 +546,7 @@ export function FilePanel({
             `正在上传第 ${completed + 1}/${files.length} 个文件：${label}（${size(file.size)}）`,
           );
           setStopAction(completed + 1 < files.length ? 'batch' : undefined);
-          const uploaded = await request('upload', path, file, signal);
-          if (uploaded?.ok !== true) throw new Error('无法确认上传结果，请先核对上传目标。');
+          await request('upload', path, signal, file);
           completed++;
           if (stopAfterCurrent.current) break;
         } catch (error) {
@@ -568,13 +580,7 @@ export function FilePanel({
     (action: 'edit' | 'stop', remotePath: string) => {
       return perform(action === 'edit' ? '正在打开…' : '停止中…', async () => {
         try {
-          const result: unknown = await request(action, remotePath);
-          if (action === 'edit') {
-            if (!record(result) || typeof result.file !== 'string' || !result.file)
-              throw new Error('无法确认编辑器是否已打开，请核对编辑同步状态。');
-          } else if (!record(result) || result.ok !== true) {
-            throw new Error('无法确认同步是否已停止，请核对编辑同步状态。');
-          }
+          await request(action, remotePath);
         } finally {
           // The server may have applied the change even if its reply was lost.
           setStatusRevision((n) => n + 1);

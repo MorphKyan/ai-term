@@ -605,6 +605,34 @@ test('duplicate upload names block the entire batch until files are reselected',
   expect(uploads).toEqual(['/a.txt', '/A.txt']);
 });
 
+for (const partial of [true, false]) {
+  test(`an ambiguous upload reply never advances the batch (partial=${partial})`, async ({
+    page,
+    request,
+  }) => {
+    const uploads: string[] = [];
+    const panel = await files(page, request, (route, action, path) => {
+      if (action !== 'upload') return;
+      uploads.push(path);
+      return route.fulfill(
+        partial
+          ? { status: 206, json: { ok: true } }
+          : { json: { ok: true, error: { message: 'unexpected' } } },
+      );
+    });
+    await panel.locator('input[type=file]').setInputFiles(
+      ['one', 'two'].map((name) => ({
+        name,
+        mimeType: 'text/plain',
+        buffer: Buffer.from('fixture'),
+      })),
+    );
+    await panel.getByRole('button', { name: '确认上传' }).click();
+    await expect(panel.getByText('已确认上传 0/2 个。', { exact: false })).toBeVisible();
+    expect(uploads).toEqual(['/one']);
+  });
+}
+
 test('a batch stops on an unconfirmed upload and reports what was completed', async ({
   page,
   request,
