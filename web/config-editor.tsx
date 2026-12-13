@@ -223,7 +223,7 @@ export function ConfigEditor({
       {stale && !busy ? (
         <p role="alert">配置在编辑期间发生变化。请先复制需要保留的内容，再关闭并重新打开配置。</p>
       ) : (
-        error && <p role="alert">{error}</p>
+        !confirmClose && error && <p role="alert">{error}</p>
       )}
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">

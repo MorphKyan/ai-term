@@ -47,7 +47,7 @@ interface PortalProps {
   portal?: PortalState;
   saved: boolean;
   busy: boolean;
-  perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
+  perform: <T>(fn: () => Promise<T>, report?: (message: string) => void) => Promise<T | undefined>;
   close: () => void;
   notice: (message: string) => void;
 }
@@ -62,7 +62,26 @@ export function PortalDialog(props: PortalProps) {
       active.current = undefined;
     };
   }, [key]);
-  return <PortalForm key={key} activePortal={active} {...props} />;
+  const [failure, setFailure] = useState('');
+  useLayoutEffect(() => setFailure(''), [key, props.portal?.status]);
+  return (
+    <>
+      <PortalForm
+        key={key}
+        activePortal={active}
+        {...props}
+        perform={(request) => {
+          setFailure('');
+          return props.perform(request, setFailure);
+        }}
+      />
+      {failure && (
+        <div className="notice" role="alert">
+          {failure}
+        </div>
+      )}
+    </>
+  );
 }
 
 function PortalForm({

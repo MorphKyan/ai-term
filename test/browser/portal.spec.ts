@@ -94,7 +94,7 @@ for (const scenario of [
     await expect(submit).toBeDisabled();
     if (scenario === 'edited while pending') await input.fill('mock-new');
     pending.resolve();
-    await expect(page.getByRole('alert')).toContainText(
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
       scenario === 'service unavailable' ? '无法连接本机后台' : error.message,
     );
     if (scenario === 'validate and trim') expect(receivedCode).toBe('mOck-7');
@@ -192,9 +192,12 @@ test('an incomplete login reply does not confirm login or dismiss the form', asy
   const username = page.getByLabel('门户用户名');
   await username.fill('fixture');
   await page.getByRole('button', { name: '登录门户' }).click();
-  await expect(page.getByRole('alert')).toContainText('无法确认门户状态');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('无法确认门户状态');
   await expect(username).toHaveValue('fixture');
   await expect(page.getByRole('button', { name: '登录门户' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: '门户未登录' })).toBeFocused();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 for (const success of [true, false]) {

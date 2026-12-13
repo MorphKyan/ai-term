@@ -9,6 +9,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -93,13 +94,6 @@ function BatchReport({ batch }: { batch: Batch }) {
 }
 const BatchHistory = memo(BatchReport, dequal);
 
-// Native modality isolates the workspace and restores the opener on unmount.
-function showDialog(dialog: HTMLDialogElement | null) {
-  if (!dialog) return;
-  dialog.showModal();
-  return () => dialog.close();
-}
-
 function skipAssetShortcut(event: KeyboardEvent) {
   return event.altKey || event.ctrlKey || event.metaKey || isImeKey(event);
 }
@@ -160,7 +154,7 @@ function revealConnection(card: HTMLButtonElement | null) {
 type Modal =
   | { kind: 'portal' }
   | { kind: 'config'; initial: Config; revision: string; index?: number | 'new' }
-  | { kind: 'import'; choices: ImportChoice[]; index: number };
+  | { kind: 'import'; choices: ImportChoice[]; index: number; failure?: string };
 
 function useWorkspaceState() {
   const [state, setState] = useReducer(reconcileWorkspace, undefined);
@@ -291,6 +285,23 @@ function App() {
     else setModal(undefined);
   }
   const [busy, setBusy] = useState(false);
+  const importLauncher = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const showDialog = useCallback(
+    (dialog: HTMLDialogElement | null) => {
+      if (!dialog) return;
+      // Discovery temporarily disables the import opener. Restore only lost focus.
+      if (modal?.kind === 'import' && document.activeElement === document.body)
+        importLauncher.current?.focus();
+      dialog.showModal();
+      return () => dialog.close();
+    },
+    [modal?.kind],
+  );
+  useLayoutEffect(() => {
+    // Disabling the submit button can leave Escape and Tab outside the dialog.
+    if (!busy && document.activeElement === document.body) panel.current?.focus();
+  }, [busy]);
   const requestPending = useRef(false);
   const batchRef = useRef('');
   const commandDrafts = useRef(new Map<string, CommandDraft>());
@@ -465,16 +476,19 @@ function App() {
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
   const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
   const perform = useCallback(
-    async <T,>(fn: () => Promise<T>, errors: 'notice' | 'propagate' = 'notice') => {
+    async <T,>(
+      fn: () => Promise<T>,
+      errors: ((message: string) => void) | 'propagate' = setNotice,
+    ) => {
       if (requestPending.current) return;
       requestPending.current = true;
       setBusy(true);
-      if (errors === 'notice') setNotice('');
+      if (errors !== 'propagate') setNotice('');
       try {
         return await fn();
       } catch (error) {
         if (errors === 'propagate') throw error;
-        setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
+        errors(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
       } finally {
         requestPending.current = false;
         setBusy(false);
@@ -941,6 +955,7 @@ function App() {
                 重连
               </button>
               <button
+                ref={importLauncher}
                 disabled={busy || !assetEnabled}
                 onClick={() =>
                   perform(async () => {
@@ -1087,6 +1102,7 @@ function App() {
           }}
         >
           <div
+            ref={panel}
             tabIndex={-1}
             onKeyDown={(event) => {
               if (event.key === 'Tab') {
@@ -1174,7 +1190,9 @@ function App() {
                   aria-label="已有连接"
                   disabled={busy}
                   value={modal.index}
-                  onChange={(e) => setModal({ ...modal, index: Number(e.target.value) })}
+                  onChange={(e) =>
+                    setModal({ ...modal, index: Number(e.target.value), failure: undefined })
+                  }
                 >
                   {modal.choices.map((b, i) => (
                     <option value={i} key={`${b.socket}:${b.name}`}>
@@ -1183,16 +1201,25 @@ function App() {
                   ))}
                 </select>
                 {!modal.choices.length && <p>没有发现可导入的连接。</p>}
+                {!busy && modal.failure && (
+                  <div className="notice" role="alert">
+                    {modal.failure}
+                  </div>
+                )}
                 <div className="modal-actions">
                   <button
                     className="primary"
                     disabled={busy || !modal.choices.length}
                     onClick={() =>
-                      perform(async () => {
-                        const b = modal.choices[modal.index];
-                        await call('import', { asset, socket: b.socket, name: b.name });
-                        setModal((open) => (open === modal ? undefined : open));
-                      })
+                      perform(
+                        async () => {
+                          const b = modal.choices[modal.index];
+                          await call('import', { asset, socket: b.socket, name: b.name });
+                          setModal((open) => (open === modal ? undefined : open));
+                        },
+                        (failure) =>
+                          setModal((open) => (open === modal ? { ...modal, failure } : open)),
+                      )
                     }
                   >
                     导入连接

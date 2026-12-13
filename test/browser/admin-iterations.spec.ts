@@ -55,6 +55,12 @@ test('new asset defaults to disabled but can explicitly opt into connections', a
       { name: 'appended', ip: '192.0.2.11', bastion: config.bastions[0].id, enabled: active },
     ]);
   }
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toHaveText('保存被拒绝');
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await expect(dialog.getByRole('alert')).toHaveCount(1);
+  await expect(dialog.getByLabel('服务器名称')).toHaveValue('appended');
 });
 
 test('discarded additions and failed switch saves leave the original configuration intact', async ({
@@ -691,6 +697,7 @@ test('import choices and focus belong only to the open dialog', async ({ page, r
   await expect(choices).toBeFocused();
   await choices.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(open).toBeFocused();
   await page.getByRole('button', { name: '系统配置' }).click();
   await expect(page.getByRole('heading', { name: '系统配置' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -701,7 +708,46 @@ test('import choices and focus belong only to the open dialog', async ({ page, r
   expect(actions).toEqual(['discover', 'discover', 'import']);
 });
 
-for (const pending of ['discover', 'import']) {
+test('a rejected import keeps its choice, reports in the dialog and restores keyboard focus', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  const pending = Promise.withResolvers<void>();
+  await page.route('**/api/rpc', async (route) => {
+    if (route.request().postDataJSON().action === 'discover') {
+      const result = ['first', 'second'].map((name) => ({ name, socket: 'fixture', pane: 'abc' }));
+      return route.fulfill({ json: { ok: true, result } });
+    }
+    await pending.promise;
+    return route.fulfill({
+      status: 400,
+      json: { ok: false, error: { code: 'BUSY', message: '导入被拒绝' } },
+    });
+  });
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '导入已有连接' });
+  const dialog = page.getByRole('dialog');
+  const choice = dialog.getByLabel('已有连接');
+  await open.click();
+  await choice.selectOption('1');
+  try {
+    await dialog.getByRole('button', { name: '导入连接', exact: true }).click();
+    await expect(choice).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
+  await expect(dialog.getByRole('alert')).toHaveText('导入被拒绝');
+  await expect(choice).toHaveValue('1');
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
+  await open.click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+for (const pending of ['discover', 'import', 'import failure']) {
   test(`late ${pending} cannot replace or close a newer configuration dialog`, async ({
     page,
     request,
@@ -711,6 +757,13 @@ for (const pending of ['discover', 'import']) {
     const held = new Promise<void>((resolve) => (finish = resolve));
     await page.route('**/api/rpc', async (route) => {
       const { action } = route.request().postDataJSON();
+      if (action === 'import' && pending === 'import failure') {
+        await held;
+        return route.fulfill({
+          status: 400,
+          json: { ok: false, error: { code: 'BUSY', message: '导入被拒绝' } },
+        });
+      }
       if (action === pending) await held;
       const result =
         action === 'discover' ? [{ name: 'first', socket: 'fixture', pane: 'abc' }] : {};
@@ -720,7 +773,7 @@ for (const pending of ['discover', 'import']) {
     const seconds = page.getByLabel('占用时长（秒）');
     try {
       await page.getByRole('button', { name: '导入已有连接' }).click();
-      if (pending === 'import') {
+      if (pending !== 'discover') {
         await page.getByRole('button', { name: '导入连接', exact: true }).click();
         await expect(page.getByRole('combobox', { name: '已有连接' })).toBeDisabled();
         await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
@@ -731,6 +784,7 @@ for (const pending of ['discover', 'import']) {
       finish();
     }
     await expect(seconds).toBeEnabled();
+    await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: '已有连接' })).toHaveCount(0);
   });
 }
