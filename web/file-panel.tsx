@@ -592,17 +592,21 @@ export function FilePanel({
     () => entries.slice().sort((a, b) => compareEntries(a, b, sortOrder)),
     [entries, sortOrder],
   );
-  const isFiltered = Boolean(term || entryType !== 'all');
-  const visible = useMemo(
+  const searching = Boolean(term);
+  const isFiltered = searching || entryType !== 'all';
+  const candidates = useMemo(
     () =>
-      isFiltered
-        ? sorted.filter(
-            (entry) =>
-              (entryType === 'all' || fileKind(entry.type) === entryType) &&
-              (!term || entry.name.toLowerCase().includes(term)),
-          )
-        : sorted,
-    [sorted, isFiltered, entryType, term],
+      entryType === 'all' ? sorted : sorted.filter((entry) => fileKind(entry.type) === entryType),
+    [sorted, entryType],
+  );
+  // Keep folded names only for the duration of an active search in this listing.
+  const names = useMemo(
+    () => (searching ? candidates.map((entry) => entry.name.toLowerCase()) : undefined),
+    [candidates, searching],
+  );
+  const visible = useMemo(
+    () => (names ? candidates.filter((_, i) => names[i].includes(term)) : candidates),
+    [candidates, names, term],
   );
   const totalSize = useMemo(() => fileSizeSummary(visible), [visible]);
   const counts = useMemo(() => {

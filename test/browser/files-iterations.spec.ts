@@ -256,6 +256,28 @@ test('type and name filters compose without hiding original totals', async ({ pa
   await expect(panel.getByText('匹配文件合计 1 B')).toBeVisible();
 });
 
+test('a typed search keeps names paired with rows after a type or sort change', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request);
+  const input = panel.getByLabel('筛选当前目录文件');
+  const kind = panel.getByLabel('文件类型');
+  const rows = panel.locator('.file-name');
+  await input.pressSequentially('AlP');
+  await expect(rows).toHaveText([/alpha.txt/]);
+  await panel.getByLabel('文件排序').selectOption('size');
+  await expect(rows).toHaveText([/alpha.txt/]);
+  await kind.selectOption('directory');
+  await expect(rows).toHaveCount(0);
+  await kind.selectOption('file');
+  await expect(rows).toHaveText([/alpha.txt/]);
+  await input.fill('  OMEGA ');
+  await expect(rows).toHaveText([/omega.txt/]);
+  await input.clear();
+  await expect(rows).toHaveText([/omega.txt/, /alpha.txt/]);
+});
+
 test('only a confirmed directory change resets both SFTP filters but not sorting', async ({
   page,
   request,
