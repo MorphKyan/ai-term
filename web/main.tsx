@@ -444,6 +444,18 @@ function App() {
   const { usedSlots, runningCount } = connectionStats(connections);
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
+  const canTakeOver =
+    !current?.lease && ['ready', 'needs_attention', 'recovering'].includes(current?.status ?? '');
+  function terminalStatus() {
+    if (!asset) return '请选择资产';
+    if (!terminalOnline) return '终端重连中…';
+    if (token) return '你已获得输入权';
+    if (current?.lease) return `只读监控 · ${current.lease.owner} 占用中`;
+    if (!assetEnabled) return '只读监控 · 资产已停用';
+    return canTakeOver
+      ? '只读监控 · 接管后可输入'
+      : `只读监控 · ${labels[current?.status ?? 'disconnected']}`;
+  }
   function addConnection() {
     if (!configAsset) return;
     if (portal?.status !== 'logged_in') {
@@ -959,11 +971,7 @@ function App() {
             </div>
             <div>
               <button
-                disabled={
-                  busy ||
-                  Boolean(current?.lease) ||
-                  !['ready', 'needs_attention', 'recovering'].includes(current?.status ?? '')
-                }
+                disabled={busy || !canTakeOver}
                 onClick={() =>
                   perform(async () => {
                     const leaseToken = await takeover(asset);
@@ -1000,13 +1008,7 @@ function App() {
                   </select>
                 </label>
                 <span role="status" aria-label="终端状态" aria-atomic="true">
-                  {asset && !terminalOnline
-                    ? '终端重连中…'
-                    : token
-                      ? '你已获得输入权'
-                      : current?.lease
-                        ? `只读监控 · ${current.lease.owner} 占用中`
-                        : '只读监控 · 接管后可输入'}
+                  {terminalStatus()}
                 </span>
               </div>
               {asset && (

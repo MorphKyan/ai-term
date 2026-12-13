@@ -71,6 +71,25 @@ test('disabled assets can be isolated and are never batch-selectable', async ({
   await expect(page.getByText('此资产已停用。', { exact: false })).toBeVisible();
 });
 
+test('an open terminal stream only suggests takeover on eligible SSH sessions', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/?asset=fixture-2');
+  const status = page.getByRole('status', { name: '终端状态' });
+  const takeover = page.getByRole('button', { name: '接管终端' });
+  await expect(status).toHaveText('只读监控 · 已断开');
+  await expect(takeover).toBeDisabled();
+  await page.locator('.asset-body').filter({ hasText: 'fixture-10' }).click();
+  await expect(status).toHaveText('只读监控 · 资产已停用');
+  await expect(takeover).toBeDisabled();
+  await page.locator('.asset-body').filter({ hasText: 'demo' }).click();
+  await expect(status).toHaveText('只读监控 · 接管后可输入');
+  await expect(takeover).toBeEnabled();
+});
+
 test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
   await workspace(page, request);
   await page.goto('/');
