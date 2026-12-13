@@ -168,6 +168,28 @@ test('favorites persist locally and filter to the saved assets', async ({ page, 
   await expect(page.locator('.asset-body strong')).toHaveText(['fixture-2']);
 });
 
+test('a blocked preference write preserves tab-local favorites through later edits', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.addInitScript(() => {
+    localStorage.setItem('aiterm:favorites', JSON.stringify(['fixture-2', 42]));
+    Storage.prototype.setItem = () => {
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '收藏 demo' }).click();
+  await page.getByRole('button', { name: '收藏 fixture-10' }).click();
+  await page.getByRole('button', { name: '只看收藏' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-10', 'fixture-2']);
+  await page.getByRole('button', { name: '按名称排序' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-2', 'fixture-10']);
+  await page.getByRole('button', { name: '收藏 fixture-2' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'fixture-10']);
+});
+
 test('the running filter selects the precise busy sibling', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.sessions[1].activeOperation = 'synthetic-job';

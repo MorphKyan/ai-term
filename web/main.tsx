@@ -79,43 +79,46 @@ function isImeKey(event: KeyboardEvent) {
   return event.isComposing || event.keyCode === 229;
 }
 
-function readTerminalFont(): number {
+const assetSortKey = 'aiterm:assetSort';
+const favoritesKey = 'aiterm:favorites';
+
+function readPreference<T>(key: string, parse: (value: string | null) => T, fallback: T) {
   try {
-    const saved = localStorage.getItem(terminalFontKey);
-    return terminalFontSizes.find((size) => String(size) === saved) ?? defaultTerminalFont;
+    return parse(localStorage.getItem(key));
   } catch {
-    return defaultTerminalFont;
+    return fallback;
   }
 }
 
-const assetSortKey = 'aiterm:assetSort';
+function writePreference(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readFavorites(fallback: string[] = []) {
+  return readPreference(
+    favoritesKey,
+    (value) => {
+      const saved: unknown = JSON.parse(value ?? '[]');
+      return Array.isArray(saved)
+        ? saved.filter((entry): entry is string => typeof entry === 'string')
+        : [];
+    },
+    fallback,
+  );
+}
+
 const filterToggles = [
   ['favoriteOnly', '只看收藏'],
   ['connectedOnly', '已连接'],
   ['runningOnly', '执行中'],
   ['occupiedOnly', '占用中'],
 ] as const;
-
-function readAssetSort() {
-  try {
-    return localStorage.getItem(assetSortKey) === 'name';
-  } catch {
-    return false;
-  }
-}
-
-const favoritesKey = 'aiterm:favorites';
-
-function readFavorites(fallback: string[] = []): string[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(favoritesKey) ?? '[]');
-    return Array.isArray(saved)
-      ? saved.filter((entry): entry is string => typeof entry === 'string')
-      : [];
-  } catch {
-    return fallback;
-  }
-}
 
 // A new or restored SSH can be below the fold. Only scroll this grid when the selected
 // card mounts or changes, not on every snapshot while someone browses other sessions.
@@ -155,15 +158,12 @@ function App() {
   function clearAssetFilters() {
     setFilters(initialFilters);
   }
-  const [sortAssets, setSortAssets] = useState(readAssetSort);
+  const [sortAssets, setSortAssets] = useState(() =>
+    readPreference(assetSortKey, (value) => value === 'name', false),
+  );
   function toggleAssetSort() {
     setSortAssets(!sortAssets);
-    try {
-      if (sortAssets) localStorage.removeItem(assetSortKey);
-      else localStorage.setItem(assetSortKey, 'name');
-    } catch {
-      // Keep this tab usable even when browser storage is blocked.
-    }
+    writePreference(assetSortKey, sortAssets ? null : 'name');
   }
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const favoriteNames = useMemo(() => new Set(favorites), [favorites]);
@@ -183,12 +183,8 @@ function App() {
       ? saved.filter((entry) => entry !== name)
       : [...new Set([...saved, name])];
     setFavorites(next);
-    if (localOnly.current) return;
-    try {
-      localStorage.setItem(favoritesKey, JSON.stringify(next));
-    } catch {
+    if (!localOnly.current && !writePreference(favoritesKey, JSON.stringify(next)))
       localOnly.current = true;
-    }
   }
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
@@ -196,14 +192,16 @@ function App() {
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
-  const [terminalFont, setTerminalFont] = useState(readTerminalFont);
+  const [terminalFont, setTerminalFont] = useState(() =>
+    readPreference(
+      terminalFontKey,
+      (value) => terminalFontSizes.find((size) => String(size) === value) ?? defaultTerminalFont,
+      defaultTerminalFont,
+    ),
+  );
   function changeTerminalFont(size: number) {
     setTerminalFont(size);
-    try {
-      localStorage.setItem(terminalFontKey, String(size));
-    } catch {
-      // Browser storage is optional; keep the selected size for this tab.
-    }
+    writePreference(terminalFontKey, String(size));
   }
   const [modal, setModal] = useState<Modal>();
   function requestClose() {
