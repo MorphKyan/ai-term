@@ -167,12 +167,17 @@ const listingDate = new Intl.DateTimeFormat('zh-CN', {
 function unsigned(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
-export function fileDetails({ mtime, mode, uid, gid, type, size }: Entry) {
-  const modified = knownTime(mtime) ? listingDate.format(mtime) : '未知';
+function modificationLabel(mtime: number) {
+  return knownTime(mtime) ? listingDate.format(mtime) : '';
+}
+export function fileDetails(
+  { mtime, mode, uid, gid, type, size }: Entry,
+  modified = modificationLabel(mtime),
+) {
   const permissions =
     unsigned(mode) && mode <= 0xffff ? (mode & 0o7777).toString(8).padStart(4, '0') : '未知';
   const bytes = type === 'file' && unsigned(size) && size >= 1024 ? ` · ${size} 字节` : '';
-  return `修改 ${modified} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}${bytes}`;
+  return `修改 ${modified || '未知'} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}${bytes}`;
 }
 export function fileSizeSummary(entries: readonly Entry[]) {
   let bytes: number | null = null;
@@ -183,6 +188,25 @@ export function fileSizeSummary(entries: readonly Entry[]) {
   }
   return bytes === null ? null : size(bytes);
 }
+type FileControls = {
+  busy: boolean;
+  showDetails: boolean;
+  visit: (path: string) => void;
+  copyPath: (path: string, success: string, failure: string) => void;
+  changeEdit: (action: 'edit', path: string) => void;
+  download: (entry: Entry) => void;
+};
+
+const FileRows = memo(function FileRows({
+  entries,
+  limit,
+  ...controls
+}: FileControls & { entries: Entry[]; limit: number }) {
+  return entries
+    .slice(0, limit)
+    .map((entry) => <FileRow key={entry.path} entry={entry} {...controls} />);
+});
+
 const FileRow = memo(function FileRow({
   entry,
   busy,
@@ -191,15 +215,10 @@ const FileRow = memo(function FileRow({
   copyPath,
   changeEdit,
   download,
-}: {
-  entry: Entry;
-  busy: boolean;
-  showDetails: boolean;
-  visit: (path: string) => void;
-  copyPath: (path: string, success: string, failure: string) => void;
-  changeEdit: (action: 'edit', path: string) => void;
-  download: (entry: Entry) => void;
-}) {
+}: FileControls & { entry: Entry }) {
+  const time = entry.type === 'directory' && !showDetails ? 0 : entry.mtime;
+  const modified = useMemo(() => modificationLabel(time), [time]);
+
   const label = fileLabel(entry.name);
   return (
     <div tabIndex={-1}>
@@ -209,10 +228,7 @@ const FileRow = memo(function FileRow({
           {label}
         </button>
       ) : (
-        <div
-          className="file-name"
-          title={label + (knownTime(entry.mtime) ? ' · ' + listingDate.format(entry.mtime) : '')}
-        >
+        <div className="file-name" title={label + (modified ? ' · ' + modified : '')}>
           <span aria-hidden="true">
             {entry.type === 'file' ? '📄' : entry.type === 'link' ? '↗' : '◇'}
           </span>
@@ -265,7 +281,7 @@ const FileRow = memo(function FileRow({
           </button>
         </>
       )}
-      {showDetails && <small className="file-details">{fileDetails(entry)}</small>}
+      {showDetails && <small className="file-details">{fileDetails(entry, modified)}</small>}
     </div>
   );
 });
@@ -909,18 +925,16 @@ export function FilePanel({
             </button>
           )}
           <div key={dir} className="file-list" ref={fileList}>
-            {visible.slice(0, rowLimit).map((e) => (
-              <FileRow
-                key={e.path}
-                entry={e}
-                busy={!!busy}
-                showDetails={showDetails}
-                visit={visit}
-                copyPath={copyPath}
-                changeEdit={changeEdit}
-                download={download}
-              />
-            ))}
+            <FileRows
+              entries={visible}
+              limit={rowLimit}
+              busy={!!busy}
+              showDetails={showDetails}
+              visit={visit}
+              copyPath={copyPath}
+              changeEdit={changeEdit}
+              download={download}
+            />
             {visible.length > rowLimit && (
               <button
                 type="button"
