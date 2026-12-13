@@ -885,3 +885,25 @@ test('asset search keeps editing, IME and empty-result keystrokes local', async 
   await expect(search).toHaveValue('');
   await expect(page.locator('h1')).toHaveText('demo');
 });
+
+test('expanding history moves focus to the first new row even on the last page', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(43);
+  await page.goto('/');
+  await page.getByText('最近操作 (43)', { exact: true }).click();
+  const more = page.getByRole('button', { name: '显示更多操作' });
+  const rows = page.locator('.history > button');
+  for (const index of [20, 40]) {
+    await more.press('Enter');
+    await expect(rows.nth(index)).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(rows.nth(index + 1)).toBeFocused();
+  }
+  await expect(more).toHaveCount(0);
+  await page.getByLabel('筛选最近操作').fill('fixture');
+  await expect(rows).toHaveCount(20);
+  await expect(page.getByLabel('筛选最近操作')).toBeFocused();
+});

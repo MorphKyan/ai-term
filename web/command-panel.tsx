@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -27,6 +27,7 @@ function elapsed(operation: Operation) {
 }
 
 export type CommandDraft = { command: string; cwd: string; subshell: boolean };
+const historyPageSize = 20;
 const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
 export function CommandPanel({
@@ -61,7 +62,11 @@ export function CommandPanel({
   }
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
-  const [historyLimit, setHistoryLimit] = useState(20);
+  const [historyLimit, setHistoryLimit] = useState(historyPageSize);
+  const firstNewRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (historyLimit > historyPageSize) firstNewRow.current?.focus();
+  }, [historyLimit]);
   const historyTerm = historyQuery.trim().toLowerCase();
   const history = operations.filter(
     (operation) =>
@@ -310,7 +315,7 @@ export function CommandPanel({
             placeholder="按命令或操作编号筛选"
             value={historyQuery}
             onChange={(event) => {
-              setHistoryLimit(20);
+              setHistoryLimit(historyPageSize);
               setHistoryQuery(event.target.value);
             }}
           />
@@ -320,7 +325,7 @@ export function CommandPanel({
             aria-label="操作状态"
             value={historyStatus}
             onChange={(e) => {
-              setHistoryLimit(20);
+              setHistoryLimit(historyPageSize);
               setHistoryStatus(e.target.value);
             }}
           >
@@ -335,9 +340,10 @@ export function CommandPanel({
         {!history.length && (
           <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
         )}
-        {history.slice(0, historyLimit).map((o) => (
+        {history.slice(0, historyLimit).map((o, index) => (
           <button
             key={o.id}
+            ref={index === historyLimit - historyPageSize ? firstNewRow : undefined}
             aria-pressed={result?.id === o.id}
             disabled={busy}
             onClick={() =>
@@ -365,7 +371,10 @@ export function CommandPanel({
         ))}
         {history.length > historyLimit && (
           <p>
-            <button type="button" onClick={() => setHistoryLimit((limit) => limit + 20)}>
+            <button
+              type="button"
+              onClick={() => setHistoryLimit((limit) => limit + historyPageSize)}
+            >
               显示更多操作
             </button>{' '}
             · 已显示 {historyLimit} / {history.length}
