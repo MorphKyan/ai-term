@@ -9,25 +9,31 @@ test('web RPC does not report ambiguous or pending operations as confirmed', asy
     Response.json({ ok: true, result: {}, error }),
     Response.json({ ok: false, result: {}, error }),
     Response.json({ ok: true, result: {} }, { status: 202 }),
+    Response.json({ ok: true }, { status: 206 }),
+    Response.json({ ok: true }, { headers: { 'Content-Range': 'bytes 0-20/100' } }),
     Response.json({ ok: false, error: { ...error, message: ' ' } }),
     Response.json({ ok: false, error }),
     Response.json({ ok: true }),
   ];
   const fetch = t.mock.method(globalThis, 'fetch', async () => replies.shift());
-  for (let i = 0; i < 4; i++)
+  for (let i = 0; i < 6; i++)
     await assert.rejects(call('release'), {
       code: 'INVALID_RESPONSE',
       message: /本机后台返回异常/,
     });
   await assert.rejects(call('release'), error);
   assert.equal(await call('release'), undefined);
-  assert.equal(fetch.mock.callCount(), 6);
+  assert.equal(fetch.mock.callCount(), 8);
 });
 
 test('terminal controls discard rejected leases immediately but retain busy or uncertain leases', async (t) => {
   const rejected = (code: string) => Response.json({ ok: false, error: { code, message: '拒绝' } });
   const replies = [
     rejected('TERMINAL_BUSY'),
+    Response.json(
+      { ok: false, error: { code: 'LEASE_INVALID', message: '拒绝' } },
+      { status: 206 },
+    ),
     Response.json({}),
     Response.json({ ok: true }),
     rejected('LEASE_INVALID'),
@@ -41,6 +47,7 @@ test('terminal controls discard rejected leases immediately but retain busy or u
     leaseAction(action, 'demo', 'old', (asset, token) => forgotten.push([asset, token]));
   await assert.rejects(run('release'), { code: 'TERMINAL_BUSY' });
   await assert.rejects(run('confirm'), { code: 'INVALID_RESPONSE' });
+  await assert.rejects(run('release'), { code: 'INVALID_RESPONSE' });
   await run('interrupt');
   assert.equal(forgotten.length, 0);
   await assert.rejects(run('release'), { code: 'LEASE_INVALID' });
@@ -48,7 +55,7 @@ test('terminal controls discard rejected leases immediately but retain busy or u
   await assert.rejects(run('renew'), { code: 'UNKNOWN_ASSET' });
   await run('confirm');
   assert.deepEqual(forgotten, Array(4).fill(['demo', 'old']));
-  assert.equal(fetch.mock.callCount(), 7);
+  assert.equal(fetch.mock.callCount(), 8);
 });
 
 test('new executions require an echoed request ID; history can still read legacy results', () => {

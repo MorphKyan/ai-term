@@ -9,6 +9,10 @@ const envelope = z.strictObject({
 });
 const acquired = z.object({ lease: z.object({ token: nonblank }) });
 
+export function completeReply(response: Response) {
+  return response.status === 200 && !response.headers.has('content-range');
+}
+
 function invalidResponse() {
   return new ToolError('INVALID_RESPONSE', '本机后台返回异常。请检查后台是否仍在运行。');
 }
@@ -29,10 +33,11 @@ export async function call(
   } catch {
     throw new ToolError('SERVICE_UNREACHABLE', '无法连接本机后台。请确认后台正常后再操作。');
   }
+  if (response.ok && !completeReply(response)) throw invalidResponse();
   const reply = envelope.safeParse(await response.json().catch(() => undefined));
   if (!reply.success) throw invalidResponse();
   const { ok, result, error } = reply.data;
-  if (ok && !error && response.status === 200) return result;
+  if (ok && !error && response.ok) return result;
   if (!ok && error && !('result' in reply.data)) throw new ToolError(error.code, error.message);
   throw invalidResponse();
 }

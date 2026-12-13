@@ -266,27 +266,36 @@ test('saving a different port reports a pending restart without restarting', asy
   expect(actions).toEqual(['config_save']);
 });
 
-test('a failed refresh after a confirmed config save never asks for another save', async ({
-  page,
-  request,
-}) => {
-  await fixture(page, request);
-  let saves = 0;
-  await page.route('**/api/rpc', (route) => {
-    saves++;
-    return route.fulfill({ json: { ok: true } });
+for (const status of [502, 206, 200]) {
+  test(`a failed refresh after a confirmed config save never asks for another save: ${status}`, async ({
+    page,
+    request,
+  }) => {
+    const state = structuredClone(await fixture(page, request));
+    state.config.assets[1].ip = '192.0.2.77';
+    let saves = 0;
+    await page.route('**/api/rpc', (route) => {
+      saves++;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route('**/api/state', (route) =>
+      route.fulfill({
+        status,
+        headers: status === 200 ? { 'Content-Range': 'bytes 0-20/100' } : {},
+        json: state,
+      }),
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: '配置 staging' }).click();
+    await page.getByLabel('IP 地址').fill('192.0.2.99');
+    await page.getByRole('button', { name: '保存配置' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByText('配置已保存，但界面未能刷新。', { exact: false })).toBeVisible();
+    expect(saves).toBe(1);
+    await page.getByRole('button', { name: '配置 staging' }).click();
+    await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.10');
   });
-  await page.route('**/api/state', (route) =>
-    route.fulfill({ status: 502, body: 'broken gateway' }),
-  );
-  await page.goto('/');
-  await page.getByRole('button', { name: '配置 staging' }).click();
-  await page.getByLabel('IP 地址').fill('192.0.2.99');
-  await page.getByRole('button', { name: '保存配置' }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByText('配置已保存，但界面未能刷新。', { exact: false })).toBeVisible();
-  expect(saves).toBe(1);
-});
+}
 
 for (const scenario of ['changed config', 'restored config', 'no-op save']) {
   test(`an older post-save read cannot replace a newer stream: ${scenario}`, async ({

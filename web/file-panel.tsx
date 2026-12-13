@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { isImeKey } from './keyboard';
 import { poll } from './poll';
+import { completeReply } from './rpc';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 
@@ -369,7 +370,7 @@ export function FilePanel({
           typeof message === 'string' && message ? message : '文件操作失败，请检查连接后重试。',
         );
       }
-      const complete = res.status === 200 && !res.headers.has('content-range');
+      const complete = completeReply(res);
       if (action === 'download') {
         if (
           !complete ||

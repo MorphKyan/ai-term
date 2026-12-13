@@ -18,7 +18,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
 import { assetOf, emptySessionGroup, groupSessions } from '../src/shared';
-import { call, leaseAction, takeover } from './rpc';
+import { call, completeReply, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalTargetKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
@@ -150,7 +150,7 @@ function useWorkspaceState() {
   const refresh = useCallback(async () => {
     const before = streamVersion.current;
     const response = await fetch('/api/state');
-    const next = response.ok ? parseSnapshot(await response.json()) : undefined;
+    const next = completeReply(response) ? parseSnapshot(await response.json()) : undefined;
     if (!next) throw new Error('invalid snapshot');
     // Config hashes can repeat and do not cover sessions or operation history.
     if (streamVersion.current === before) setState(next);
