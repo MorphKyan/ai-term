@@ -29,7 +29,10 @@ export function ConfigEditor({
   closeRequest: number;
   save: (config: Config) => Promise<unknown>;
 }) {
-  const [config, setConfig] = useState(initial);
+  const { assets, ...settings } = initial;
+  const originalAsset = assetIndex === undefined ? undefined : assets[assetIndex];
+  const [draft, setDraft] = useState(originalAsset);
+  const [config, setConfig] = useState(settings);
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [removed, setRemoved] = useState(false);
@@ -52,10 +55,10 @@ export function ConfigEditor({
     if (confirmClose) continueEditing.current?.focus();
   }, [confirmClose]);
   const duration = leaseDuration(config.leaseSeconds);
-  const originalAsset = assetIndex === undefined ? undefined : initial.assets[assetIndex];
   // Adding an asset starts with a blank placeholder, not a persisted entry.
   const discardedNewAsset = removed && !originalAsset?.name;
-  const formChanged = removed || JSON.stringify(config) !== JSON.stringify(initial);
+  const formChanged =
+    removed || JSON.stringify(draft ?? config) !== JSON.stringify(originalAsset ?? settings);
   const dirty = formChanged && !discardedNewAsset;
   useEffect(() => {
     if (!dirty) return;
@@ -66,7 +69,7 @@ export function ConfigEditor({
     window.addEventListener('beforeunload', protectDraft);
     return () => window.removeEventListener('beforeunload', protectDraft);
   }, [dirty]);
-  const asset = !removed && assetIndex !== undefined ? config.assets[assetIndex] : undefined;
+  const asset = removed ? undefined : draft;
   const multipleBastions = config.bastions.length > 1;
   const bastionHost =
     multipleBastions && asset && config.bastions.find((b) => b.id === asset.bastion)?.host;
@@ -74,7 +77,7 @@ export function ConfigEditor({
     if (!asset?.name) return;
     if (!identifierPattern.test(asset.name))
       return '服务器名称限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
-    if (config.assets.some((other, i) => i !== assetIndex && other.name === asset.name))
+    if (assets.some((other, i) => i !== assetIndex && other.name === asset.name))
       return '已有同名资产，请改用不同的名称。';
   }
   const invalidName = nameError();
@@ -82,7 +85,7 @@ export function ConfigEditor({
   const invalidIp = Boolean(asset?.ip && !assetIp.safeParse(asset.ip).success);
   const duplicateConnection =
     asset &&
-    config.assets.find(
+    assets.find(
       (other, index) =>
         index !== assetIndex &&
         other.bastion === asset.bastion &&
@@ -114,10 +117,7 @@ export function ConfigEditor({
     Boolean(duplicateConnection) ||
     idErrors.some(Boolean);
   function updateAsset(values: Partial<Asset>) {
-    setConfig({
-      ...config,
-      assets: config.assets.map((a, i) => (i === assetIndex ? { ...a, ...values } : a)),
-    });
+    if (asset) setDraft({ ...asset, ...values });
   }
   function dismiss() {
     if (busy) return;
@@ -139,12 +139,13 @@ export function ConfigEditor({
         if (cannotSave) return;
         setError('');
         try {
-          // Keep the edited row intact for undo until deletion is actually submitted.
-          await save(
-            removed
-              ? { ...config, assets: config.assets.filter((_, i) => i !== assetIndex) }
-              : config,
-          );
+          // Rebuild the list only when submitting an asset edit or deletion.
+          const nextAssets = removed
+            ? assets.filter((_, i) => i !== assetIndex)
+            : draft
+              ? assets.map((row, i) => (i === assetIndex ? draft : row))
+              : assets;
+          await save({ ...config, assets: nextAssets });
         } catch (error) {
           setError(error instanceof Error ? error.message : '保存失败，请重试。');
         }
@@ -165,9 +166,7 @@ export function ConfigEditor({
           <legend>堡垒机</legend>
           {config.bastions.map((bastion, index) => {
             const savedId = savedIds[index];
-            const linked = savedId
-              ? config.assets.filter((asset) => asset.bastion === savedId)
-              : [];
+            const linked = savedId ? assets.filter((asset) => asset.bastion === savedId) : [];
             const idError = linked.length ? undefined : idErrors[index];
             const hint = linked.length
               ? `linked-bastion-${index}`
@@ -270,10 +269,7 @@ export function ConfigEditor({
                 // Preserve the implicit enabled default when undoing a toggle.
                 const checked = event.target.checked;
                 updateAsset({
-                  enabled:
-                    checked && initial.assets[assetIndex].enabled === undefined
-                      ? undefined
-                      : checked,
+                  enabled: checked && originalAsset?.enabled === undefined ? undefined : checked,
                 });
               }}
             />
@@ -451,7 +447,8 @@ export function ConfigEditor({
           type="button"
           disabled={busy || !formChanged}
           onClick={() => {
-            setConfig(initial);
+            setConfig(settings);
+            setDraft(originalAsset);
             setSavedIds(initial.bastions.map((b) => b.id));
             setRemoved(false);
             setError('');
