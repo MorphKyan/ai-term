@@ -269,3 +269,30 @@ test('CLI rejects repeated scalar flags before a later value can conceal an earl
   }
   assert.deepEqual(readdirSync(root), []);
 });
+
+test('CLI never silently drops options meant for another command', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-misplaced-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [flag, ...args] of [
+    ['--config-file=fixture-value', 'list'],
+    ['--config-revision=fixture-value', 'status'],
+    ['--args-file=fixture-value', 'config'],
+    ['--commands-file=fixture-value', 'call', 'list'],
+    ['--snapshot', 'list'],
+    ['--submit', 'status'],
+    ['--socket=fixture-value', 'list'],
+    ['--name=fixture-value', 'config'],
+    ['--lease=fixture-value', 'watch', 'fixture'],
+    ['--cursor=3', 'list'],
+    ['--wait-ms=0', 'status'],
+  ]) {
+    await assert.rejects(run(root, ...args, flag), (e: Error & { stderr: string }) => {
+      const { error } = JSON.parse(e.stderr);
+      assert.equal(error.code, 'INVALID_REQUEST');
+      assert.ok(error.message.includes(flag.split('=')[0]));
+      assert.doesNotMatch(e.stderr, /fixture-value/);
+      return true;
+    });
+  }
+  assert.deepEqual(readdirSync(root), []);
+});

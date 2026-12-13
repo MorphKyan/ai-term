@@ -80,11 +80,11 @@ function listFlag(name: 'enabled' | 'occupied', value: string | undefined) {
   throw new ToolError('INVALID_REQUEST', `--${name} 只接受 true 或 false。`);
 }
 
-function executionAction(command: string) {
-  if (command === 'exec') return 'exec';
-  if (command === 'subshell-exec') return 'subshell_exec';
-  if (command === 'subshell-batch') return 'subshell_batch';
-}
+const executionActions = new Map<string, 'exec' | 'subshell_exec' | 'subshell_batch'>([
+  ['exec', 'exec'],
+  ['subshell-exec', 'subshell_exec'],
+  ['subshell-batch', 'subshell_batch'],
+]);
 
 async function main() {
   const {
@@ -130,7 +130,7 @@ async function main() {
       throw new ToolError('INVALID_REQUEST', `--${token.name} 只能指定一次。`);
     seen.add(token.name);
   }
-  const execution = executionAction(command);
+  const execution = executionActions.get(command);
   if (
     v.check &&
     execution !== 'subshell_batch' &&
@@ -140,21 +140,36 @@ async function main() {
       'INVALID_REQUEST',
       '--check 仅用于 config --config-file FILE 或 subshell-batch ASSET --commands-file FILE。',
     );
-  if (!execution) {
-    for (const name of ['cwd', 'request-id'] as const) {
-      if (v[name] !== undefined)
-        throw new ToolError(
-          'INVALID_REQUEST',
-          `--${name} 仅用于 exec、subshell-exec 和 subshell-batch。`,
-        );
-    }
+  function onlyFor(options: (keyof typeof v)[], ...commands: string[]) {
+    if (commands.includes(command)) return;
+    const misplaced = options.find((name) => v[name] !== undefined);
+    if (misplaced)
+      throw new ToolError('INVALID_REQUEST', `--${misplaced} 仅用于 ${commands.join('、')}。`);
   }
+  const executionCommands = [...executionActions.keys()];
+  onlyFor(['cwd', 'request-id'], ...executionCommands);
+  onlyFor(['wait-ms'], 'wait', ...executionCommands);
+  onlyFor(
+    ['lease'],
+    'confirm',
+    'renew',
+    'release',
+    'send',
+    'key',
+    'read',
+    'wait',
+    ...executionCommands,
+  );
+  onlyFor(['cursor'], 'read', 'result');
+  onlyFor(['query', 'enabled', 'occupied'], 'list');
+  onlyFor(['purpose'], 'acquire');
+  onlyFor(['snapshot', 'config-file', 'config-revision'], 'config');
+  onlyFor(['commands-file'], 'subshell-batch');
+  onlyFor(['args-file'], 'call');
+  onlyFor(['socket', 'name'], 'import');
+  onlyFor(['submit'], 'send');
   if (v.cwd === '')
     throw new ToolError('INVALID_REQUEST', '--cwd 不能为空。要使用当前目录，请省略 --cwd。');
-  if (command !== 'acquire' && v.purpose !== undefined)
-    throw new ToolError('INVALID_REQUEST', '--purpose 仅用于 acquire。');
-  if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))
-    throw new ToolError('INVALID_REQUEST', '--query、--enabled 和 --occupied 仅用于 list。');
   const waitMs = numericOption('wait-ms', v['wait-ms']);
   const cursor = numericOption('cursor', v.cursor);
   if (command === 'serve') {
@@ -288,18 +303,11 @@ async function main() {
     if (p.length !== 2 || !actions.operation_read.shape.operationId.safeParse(operationId).success)
       throw new ToolError('INVALID_REQUEST', `${command} 需要且仅接受一个有效的 OPERATION ID。`);
     if (command === 'wait') {
-      if (cursor !== undefined)
-        throw new ToolError('INVALID_REQUEST', '分页读取请使用 result OPERATION --cursor N。');
       if (!actions.operation_wait.shape.leaseToken.safeParse(leaseToken).success)
         throw new ToolError('INVALID_REQUEST', '--lease 格式无效，请使用完整的 lease.token。');
       action = 'operation_wait';
       args = { operationId, waitMs, leaseToken };
     } else {
-      if (waitMs !== undefined || leaseToken !== undefined)
-        throw new ToolError(
-          'INVALID_REQUEST',
-          '等待或续期请使用 wait OPERATION [--wait-ms N] [--lease TOKEN]。',
-        );
       action = 'operation_read';
       args = { operationId, cursor };
     }
