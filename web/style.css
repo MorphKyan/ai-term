@@ -548,6 +548,7 @@ h1 {
   color: #8b7657;
 }
 .history {
+  container-type: inline-size;
   margin-top: 18px;
   background: white;
   border: 1px solid #dfe6eb;
@@ -583,6 +584,15 @@ h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@container (max-width: 480px) {
+  .history > button {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .history code {
+    white-space: normal;
+  }
 }
 .history p {
   font-size: 12px;

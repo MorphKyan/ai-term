@@ -185,6 +185,29 @@ function operations(count: number) {
   }));
 }
 
+test('narrow history rows wrap command previews and working directories without clipping', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const state = await workspace(page, request);
+  state.operations = [
+    {
+      ...operations(2)[1],
+      command: 'inspect ' + 'x'.repeat(88),
+      cwd: '/fixture/' + 'y'.repeat(90),
+      outputDropped: true,
+    },
+  ];
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  const preview = page.locator('.history > button code');
+  await expect(preview).toContainText(state.operations[0].cwd);
+  expect(
+    await preview.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+});
+
 test('identical history entries expose their operation IDs before opening a result', async ({
   page,
   request,
