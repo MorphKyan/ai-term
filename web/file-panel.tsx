@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
   name: string;
   path: string;
@@ -115,7 +116,11 @@ export function FilePanel({
   const [uploadResult, setUploadResult] = useState<{ destination: string; message: string }>();
   const [canStopBatch, setCanStopBatch] = useState(false);
   const stopAfterCurrent = useRef(false);
-  const [uploadDraft, setUploadDraft] = useState<{ files: File[]; destination: string }>();
+  const [uploadDraft, setUploadDraft] = useState<{
+    files: File[];
+    destination: string;
+    duplicate?: string;
+  }>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
@@ -349,7 +354,12 @@ export function FilePanel({
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (files.length) setUploadDraft({ files, destination: dir });
+                if (files.length)
+                  setUploadDraft({
+                    files,
+                    destination: dir,
+                    duplicate: duplicateUploadName(files),
+                  });
               }}
             />
             <button
@@ -367,12 +377,17 @@ export function FilePanel({
                 待上传：{uploadDraft.files.map((file) => file.name).join('、')} →{' '}
                 {uploadDraft.destination}
               </p>
+              {uploadDraft.duplicate !== undefined && (
+                <small role="alert">
+                  文件名重复：{uploadDraft.duplicate}。请重新选择文件，避免上传到同一路径。
+                </small>
+              )}
               <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
                 取消上传
               </button>
               <button
                 type="button"
-                disabled={!!busy}
+                disabled={!!busy || uploadDraft.duplicate !== undefined}
                 onClick={() => {
                   const { files, destination } = uploadDraft;
                   setUploadDraft(undefined);

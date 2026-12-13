@@ -312,6 +312,28 @@ test('malformed SFTP data keeps the last valid list and updates status separatel
   await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
 });
 
+test('duplicate upload names block the entire batch until files are reselected', async ({
+  page,
+  request,
+}) => {
+  const uploads: string[] = [];
+  const panel = await files(page, request, (_route, action, path) => {
+    if (action === 'upload') uploads.push(path);
+    return undefined;
+  });
+  const picker = panel.locator('input[type=file]');
+  const file = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('mock') });
+  await picker.setInputFiles([file('a.txt'), file('b.txt'), file('a.txt')]);
+  await expect(panel.getByRole('alert')).toContainText('文件名重复：a.txt');
+  const confirm = panel.getByRole('button', { name: '确认上传' });
+  await expect(confirm).toBeDisabled();
+  await picker.setInputFiles([file('a.txt'), file('A.txt')]);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await confirm.click();
+  await expect(panel.getByText('2 个文件已上传。')).toBeVisible();
+  expect(uploads).toEqual(['/a.txt', '/A.txt']);
+});
+
 test('a batch stops on an unconfirmed upload and reports what was completed', async ({
   page,
   request,
