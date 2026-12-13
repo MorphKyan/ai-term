@@ -775,3 +775,64 @@ test('completion exposes output appended after the last loaded page', async ({ p
     ['operation_read', 11],
   ]);
 });
+
+test('asset keys browse sorted matches without switching until Enter', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/?asset=demo');
+  await page.getByRole('button', { name: '按名称排序' }).click();
+  const search = page.getByLabel('搜索资产');
+  await search.fill('fixture');
+  const rows = page.locator('.asset-body');
+  await expect(rows.locator('strong')).toHaveText(['fixture-2', 'fixture-10']);
+  await search.press('ArrowDown');
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('fixture');
+  await search.press('ArrowUp');
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(rows.first()).toBeFocused();
+  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(page.locator('aside input:checked')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('h1')).toHaveText('fixture-2');
+});
+
+test('asset search keeps editing, IME and empty-result keystrokes local', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  const search = page.getByLabel('搜索资产');
+  await search.fill('fixture');
+  await search.press('Home');
+  await expect(search).toHaveJSProperty('selectionStart', 0);
+  await search.press('End');
+  await expect(search).toHaveJSProperty('selectionStart', 7);
+  await search.press('Shift+ArrowDown');
+  await expect(search).toBeFocused();
+  await search.dispatchEvent('keydown', { key: 'ArrowDown', isComposing: true });
+  await expect(search).toBeFocused();
+  await search.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  await expect(search).toHaveValue('fixture');
+  await search.fill('no-match');
+  await expect(page.locator('.asset-body')).toHaveCount(0);
+  await search.press('ArrowDown');
+  await search.press('ArrowUp');
+  await expect(search).toBeFocused();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('h1')).toHaveText('demo');
+});

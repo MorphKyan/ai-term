@@ -1,5 +1,5 @@
 import { FilePanel } from './file-panel';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
@@ -78,6 +78,7 @@ function App() {
   const batchRef = useRef('');
   const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
+  const assetList = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!modal) return;
@@ -113,6 +114,46 @@ function App() {
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
   }, [modal]);
+  function navigateAssets(event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    const fromSearch = event.currentTarget === searchInput.current;
+    if (event.key === 'Escape') {
+      if (fromSearch && !query) return;
+      event.preventDefault();
+      if (fromSearch) setQuery('');
+      else searchInput.current?.focus();
+      return;
+    }
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      (fromSearch || (event.key !== 'Home' && event.key !== 'End'))
+    )
+      return;
+    // Follow the rendered filter/sort order without activating a different session.
+    const rows = assetList.current?.querySelectorAll<HTMLButtonElement>('.asset-body');
+    if (!rows?.length) return;
+    const last = rows.length - 1;
+    const current = fromSearch
+      ? -1
+      : Array.from(rows).findIndex((row) => row === event.currentTarget);
+    if (!fromSearch && current < 0) return;
+    let next = 0;
+    if (event.key === 'End') next = last;
+    if (event.key === 'ArrowUp') next = fromSearch ? last : Math.max(0, current - 1);
+    if (event.key === 'ArrowDown') next = Math.min(last, current + 1);
+    event.preventDefault();
+    rows[next].focus();
+  }
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   useEffect(() => {
@@ -416,13 +457,8 @@ function App() {
               ref={searchInput}
               aria-label="搜索资产"
               aria-keyshortcuts="/"
-              title="按 / 聚焦，按 Esc 清空"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && query) {
-                  event.preventDefault();
-                  setQuery('');
-                }
-              }}
+              title="按 / 聚焦搜索，↑↓ 移到匹配项后按 Enter 切换资产，Esc 返回搜索或清空"
+              onKeyDown={navigateAssets}
               placeholder="名称、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -530,7 +566,7 @@ function App() {
               </button>
             </p>
           )}
-          <div className="assets">
+          <div className="assets" ref={assetList}>
             {visibleAssets.map(({ a, index, s, stats }) => {
               return (
                 <div className={`asset ${assetOf(asset) === a.name ? 'active' : ''}`} key={a.name}>
@@ -549,6 +585,7 @@ function App() {
                   />
                   <button
                     className="asset-body"
+                    onKeyDown={navigateAssets}
                     aria-current={assetOf(asset) === a.name ? 'true' : undefined}
                     onClick={() => {
                       setAsset(s.asset);
