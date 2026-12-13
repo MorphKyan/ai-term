@@ -17,7 +17,7 @@ export function WebTerminal({
   onConnection: (online: boolean) => void;
 }) {
   const mount = useRef<HTMLDivElement>(null);
-  const [readingHistory, setReadingHistory] = useState(false);
+  const [scrollback, setScrollback] = useState<'latest' | 'history' | 'unread'>('latest');
   const jumpToLatest = useRef<() => void>(undefined);
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -53,13 +53,16 @@ export function WebTerminal({
       terminal.focus();
     };
     // Rendering also covers buffer resets and resizes without a scroll event.
-    let wasReadingHistory = false;
+    let position: typeof scrollback = 'latest';
+    const updatePosition = (next: typeof scrollback) => {
+      if (position === next) return;
+      position = next;
+      setScrollback(next);
+    };
     const viewport = terminal.onRender(() => {
       const { viewportY, baseY } = terminal.buffer.active;
-      const inHistory = viewportY < baseY;
-      if (wasReadingHistory === inHistory) return;
-      wasReadingHistory = inHistory;
-      setReadingHistory(inHistory);
+      if (viewportY >= baseY) updatePosition('latest');
+      else if (position === 'latest') updatePosition('history');
     });
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/terminal/${encodeURIComponent(asset)}`;
     let socket: WebSocket | undefined;
@@ -116,10 +119,12 @@ export function WebTerminal({
         if (!message || typeof message !== 'object') return;
         const { text } = message;
         if (message.type === 'snapshot' && typeof text === 'string') {
+          updatePosition('latest');
           terminal.reset();
           terminal.write(text.replace(/\n\s*$/, '').replace(/\r?\n/g, '\r\n'));
         }
-        if (message.type === 'output' && typeof text === 'string')
+        if (message.type === 'output' && typeof text === 'string') {
+          if (text && position === 'history') updatePosition('unread');
           terminal.write(text, () => {
             if (socket === connection && connection.readyState === WebSocket.OPEN)
               connection.send(
@@ -129,6 +134,7 @@ export function WebTerminal({
                 }),
               );
           });
+        }
         if (message.type === 'error' && typeof message.message === 'string')
           report(message.message);
       };
@@ -188,9 +194,9 @@ export function WebTerminal({
         data-testid="terminal"
         data-font-size={fontSize}
       />
-      {readingHistory && (
+      {scrollback !== 'latest' && (
         <button type="button" className="terminal-latest" onClick={() => jumpToLatest.current?.()}>
-          ↓ 回到最新输出
+          {scrollback === 'unread' && '有新输出 · '}↓ 回到最新输出
         </button>
       )}
     </>

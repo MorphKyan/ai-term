@@ -15,9 +15,11 @@ test('return to latest output from scrollback without reconnecting or sending in
     }),
   );
   let connections = 0;
+  let sendOutput!: (text: string) => void;
   const inputs: string[] = [];
   await page.routeWebSocket('**/terminal/demo', (socket) => {
     connections++;
+    sendOutput = (text) => socket.send(JSON.stringify({ type: 'output', text }));
     socket.onMessage((frame) => {
       const message = JSON.parse(String(frame));
       if (message.type === 'input') inputs.push(message.text);
@@ -33,10 +35,20 @@ test('return to latest output from scrollback without reconnecting or sending in
   await terminal.locator('.xterm-screen').hover();
   await page.mouse.wheel(0, -1200);
   await expect(terminal).not.toContainText('latest row');
+  await expect(latest).toBeVisible();
+  await expect(latest).not.toContainText('有新输出');
+  sendOutput('\r\nfresh row');
+  await expect(latest).toContainText('有新输出');
+  await expect(terminal).not.toContainText('fresh row');
   await latest.click();
   await expect(terminal).toContainText('latest row');
   await expect(latest).toBeHidden();
   await expect(terminal.locator('textarea')).toBeFocused();
+  await expect(terminal).toContainText('fresh row');
+  await terminal.locator('.xterm-screen').hover();
+  await page.mouse.wheel(0, -1200);
+  await expect(latest).toBeVisible();
+  await expect(latest).not.toContainText('有新输出');
   expect(connections).toBe(1);
   expect(inputs).toEqual([]);
 });
