@@ -64,6 +64,11 @@ function readEdits(value: unknown): Edit[] {
   }
   return value;
 }
+// HTML collapses whitespace, so two different remote names can look identical.
+export function fileLabel(name: string) {
+  if (!/^"|^\s|\s$| {2}|[\t\r\n]/.test(name)) return name;
+  return JSON.stringify(name).replaceAll('␣', '\\u2423').replaceAll(' ', '␣');
+}
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function compareEntries(a: Entry, b: Entry, order: string) {
   return (
@@ -568,7 +573,7 @@ export function FilePanel({
                     disabled={!!busy || destination === dir}
                     onClick={() => visit(destination)}
                   >
-                    {segment}
+                    {fileLabel(segment)}
                   </button>
                 );
               })}
@@ -660,27 +665,30 @@ export function FilePanel({
                 {e.type === 'directory' ? (
                   <button
                     type="button"
-                    title={e.name}
+                    title={fileLabel(e.name)}
                     disabled={!!busy}
                     onClick={() => visit(e.path)}
                   >
                     <span aria-hidden="true">📁</span>
-                    {e.name}
+                    {fileLabel(e.name)}
                   </button>
                 ) : (
                   <div
                     className="file-name"
-                    title={e.name + (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')}
+                    title={
+                      fileLabel(e.name) +
+                      (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')
+                    }
                   >
                     <span aria-hidden="true">{e.type === 'file' ? '📄' : '↗'}</span>
-                    {e.name}
+                    {fileLabel(e.name)}
                   </div>
                 )}
                 {e.type === 'file' && <small>{size(e.size)}</small>}
                 {(e.type === 'file' || e.type === 'directory') && (
                   <button
                     type="button"
-                    aria-label={'复制路径 ' + e.name}
+                    aria-label={'复制路径 ' + fileLabel(e.name)}
                     title="复制完整远程路径"
                     onClick={() =>
                       copyPath(
@@ -698,7 +706,7 @@ export function FilePanel({
                     <button
                       type="button"
                       disabled={!!busy}
-                      aria-label={'编辑 ' + e.name}
+                      aria-label={'编辑 ' + fileLabel(e.name)}
                       title="打开本机编辑器，保存会同步到远端"
                       onClick={() =>
                         perform('正在打开…', async () => {
@@ -711,10 +719,10 @@ export function FilePanel({
                     </button>
                     <button
                       disabled={!!busy}
-                      aria-label={'下载 ' + e.name}
+                      aria-label={'下载 ' + fileLabel(e.name)}
                       title="下载"
                       onClick={() =>
-                        perform('正在下载：' + e.name, async () => {
+                        perform('正在下载：' + fileLabel(e.name), async () => {
                           const controller = new AbortController();
                           downloadController.current = controller;
                           setDownloading(true);

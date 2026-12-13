@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileDetails, fileSizeSummary, readEntries } from '../web/file-panel.js';
+import { fileDetails, fileLabel, fileSizeSummary, readEntries } from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
 
@@ -44,5 +44,21 @@ test('SFTP details strip file type bits, preserve special permissions and distin
   assert.equal(
     fileDetails({ ...file, mtime: 1e30, mode: -1, uid: '0', gid: {} }),
     '修改 未知 · 权限 未知 · UID 未知 · GID 未知',
+  );
+});
+
+test('SFTP labels distinguish whitespace without changing the remote path', () => {
+  const names = ['a b', 'a  b', ' a b', 'a b ', 'a\tb', '"a␣␣b"', 'a ␣b '];
+  const rows = readEntries(
+    names.map((name) => ({ ...file, name, path: '/' + name })),
+    '/',
+  );
+  const labels = rows.map((row) => fileLabel(row.name));
+  assert.equal(labels[0], 'a b');
+  assert.equal(labels[1], '"a␣␣b"');
+  assert.equal(new Set(labels).size, names.length);
+  assert.deepEqual(
+    rows.map((row) => row.path),
+    names.map((name) => '/' + name),
   );
 });
