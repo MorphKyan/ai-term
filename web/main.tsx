@@ -1,4 +1,4 @@
-import { matchingSession } from './asset-filter';
+import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
@@ -89,15 +89,6 @@ function readTerminalFont(): number {
 }
 
 const assetSortKey = 'aiterm:assetSort';
-const initialFilters = {
-  query: '',
-  bastionFilter: '',
-  assetAvailability: 'all',
-  favoriteOnly: false,
-  connectedOnly: false,
-  runningOnly: false,
-  occupiedOnly: false,
-};
 const filterToggles = [
   ['favoriteOnly', '只看收藏'],
   ['connectedOnly', '已连接'],
@@ -175,6 +166,7 @@ function App() {
     }
   }
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
+  const favoriteNames = useMemo(() => new Set(favorites), [favorites]);
   const localOnly = useRef(false);
   useEffect(() => {
     function syncFavorites(event: StorageEvent) {
@@ -187,7 +179,7 @@ function App() {
   function toggleFavorite(name: string) {
     // A storage event from another tab may still be queued when we click.
     const saved = localOnly.current ? favorites : readFavorites(favorites);
-    const next = favorites.includes(name)
+    const next = favoriteNames.has(name)
       ? saved.filter((entry) => entry !== name)
       : [...new Set([...saved, name])];
     setFavorites(next);
@@ -500,6 +492,14 @@ function App() {
     setStateStream('connecting');
     setConnectionAttempt((attempt) => attempt + 1);
   }
+  const { visibleAssets, enabledNames } = useMemo(
+    () => selectInventory(assets ?? [], groups, filters, favoriteNames, sortAssets),
+    [assets, groups, filters, favoriteNames, sortAssets],
+  );
+  const { checked, visibleSelection, hiddenSelection } = useMemo(
+    () => batchSelection(enabledNames, selected),
+    [enabledNames, selected],
+  );
   const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
   if (!state)
     return (
@@ -552,23 +552,6 @@ function App() {
       followIfStillSelected(key);
     });
   }
-  const visibleAssets = state.config.assets.flatMap((a, index) => {
-    if (bastionFilter && a.bastion !== bastionFilter) return [];
-    if (filters.favoriteOnly && !favorites.includes(a.name)) return [];
-    if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
-      return [];
-    const { rows, stats } = groups.get(a.name) ?? emptySessionGroup();
-    const s = matchingSession(
-      a,
-      rows.length ? rows : [{ asset: a.name, ip: a.ip, status: 'disconnected' }],
-      filters,
-    );
-    return s ? [{ a, index, s, stats }] : [];
-  });
-  if (sortAssets)
-    visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
-  const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
-  const { checked, visibleSelection, hiddenSelection } = batchSelection(enabledNames, selected);
   const filtering = Boolean(
     query.trim() ||
     bastionFilter ||
@@ -854,10 +837,10 @@ function App() {
                   <button
                     type="button"
                     aria-label={`收藏 ${a.name}`}
-                    aria-pressed={favorites.includes(a.name)}
+                    aria-pressed={favoriteNames.has(a.name)}
                     onClick={() => toggleFavorite(a.name)}
                   >
-                    {favorites.includes(a.name) ? '★' : '☆'}
+                    {favoriteNames.has(a.name) ? '★' : '☆'}
                   </button>
                   <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
                     配置

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accountLabel } from '../web/status-labels.js';
-import { matchingSession } from '../web/asset-filter.js';
-import type { SessionView } from '../src/shared.js';
+import { initialFilters, matchingSession, selectInventory } from '../web/asset-filter.js';
+import { groupSessions, type SessionView } from '../src/shared.js';
 
 test('connected search opens the matching live sibling and never combines sessions', () => {
   const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
@@ -139,4 +139,28 @@ test('only a live observed account is presented as the current identity', () => 
   assert.equal(accountLabel(closed, 'configured'), '配置账号：configured');
   assert.equal(accountLabel(closed), '门户自动选择');
   assert.equal(accountLabel(undefined, 'configured'), '配置账号：configured');
+});
+
+test('inventory keeps config indices, natural order and independent enabled batch order', () => {
+  const base = { ip: '192.0.2.1', bastion: 'fixture' };
+  const assets = ['host10', 'host3', 'host2', 'hidden'].map((name) => ({
+    ...base,
+    name,
+    enabled: name !== 'host3',
+  }));
+  const groups = groupSessions([
+    { asset: 'host2~log', ip: base.ip, status: 'ready', connected: true },
+  ]);
+  const favorites = new Set(['host2', 'host3', 'host10']);
+  const filters = { ...initialFilters, favoriteOnly: true };
+  const sorted = selectInventory(assets, groups, filters, favorites, true);
+  assert.deepEqual(
+    sorted.visibleAssets.map(({ index }) => index),
+    [2, 1, 0],
+  );
+  assert.deepEqual(sorted.enabledNames, ['host2', 'host10']);
+  assert.equal(sorted.visibleAssets[0].s.asset, 'host2~log');
+  assert.equal(sorted.visibleAssets[2].s.status, 'disconnected');
+  const original = selectInventory(assets, groups, filters, favorites, false);
+  assert.deepEqual(original.enabledNames, ['host10', 'host2']);
 });

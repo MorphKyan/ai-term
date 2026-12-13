@@ -1,10 +1,52 @@
-import { matchesAsset, type Asset, type SessionView } from '../src/shared';
+import {
+  emptySessionGroup,
+  matchesAsset,
+  type groupSessions,
+  type Asset,
+  type SessionView,
+} from '../src/shared';
 
-interface Filters {
-  connectedOnly: boolean;
-  occupiedOnly: boolean;
-  runningOnly: boolean;
-  query: string;
+export const initialFilters = {
+  query: '',
+  bastionFilter: '',
+  assetAvailability: 'all',
+  favoriteOnly: false,
+  connectedOnly: false,
+  runningOnly: false,
+  occupiedOnly: false,
+};
+type Filters = Pick<
+  typeof initialFilters,
+  'connectedOnly' | 'occupiedOnly' | 'runningOnly' | 'query'
+>;
+
+const nameOrder = new Intl.Collator(undefined, { numeric: true });
+
+export function selectInventory(
+  assets: readonly Asset[],
+  groups: ReturnType<typeof groupSessions>,
+  filters: typeof initialFilters,
+  favorites: ReadonlySet<string>,
+  sortByName: boolean,
+) {
+  const { bastionFilter, favoriteOnly, assetAvailability } = filters;
+  const visibleAssets = [];
+  for (const [index, a] of assets.entries()) {
+    if (bastionFilter && a.bastion !== bastionFilter) continue;
+    if (favoriteOnly && !favorites.has(a.name)) continue;
+    if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
+      continue;
+    const { rows, stats } = groups.get(a.name) ?? emptySessionGroup();
+    const s = matchingSession(
+      a,
+      rows.length ? rows : [{ asset: a.name, ip: a.ip, status: 'disconnected' }],
+      filters,
+    );
+    if (s) visibleAssets.push({ a, index, s, stats });
+  }
+  if (sortByName) visibleAssets.sort((x, y) => nameOrder.compare(x.a.name, y.a.name));
+  const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
+  return { visibleAssets, enabledNames };
 }
 
 // A sibling cannot satisfy a filter on behalf of the session we open.
