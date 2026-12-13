@@ -13,7 +13,7 @@ import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { localRequest } from './rpc';
 import { editPollMs, stopEditWarning } from './edit-status.js';
-import { duplicateUploadName } from './upload-draft.js';
+import { entryPath, fileLabel, isBasename, pathLabel, prepareUpload } from './file-names.js';
 
 const unconfirmed = {
   edit: '无法确认编辑器是否已打开，请核对编辑同步状态。',
@@ -65,20 +65,12 @@ function directoryPath(target: string) {
   }
   return '/' + parts.join('/');
 }
-function entryPath(directory: string, name: string) {
-  return directory === '/' ? '/' + name : directory + '/' + name;
-}
-
 export function readEntries(value: unknown, directory: string): Entry[] {
   return readRows(
     value,
     (e): e is Entry =>
       record(e) &&
-      typeof e.name === 'string' &&
-      e.name !== '' &&
-      e.name !== '.' &&
-      e.name !== '..' &&
-      !e.name.includes('/') &&
+      isBasename(e.name) &&
       e.path === entryPath(directory, e.name) &&
       typeof e.type === 'string' &&
       Number.isFinite(e.size) &&
@@ -126,30 +118,6 @@ function readEdits(value: unknown): Edit[] {
     (e) => e.remotePath,
     '无法确认编辑状态。',
   );
-}
-// Make collapsed whitespace and invisible direction changes visible in labels only.
-export function fileLabel(name: string) {
-  const invisible = /[\p{Bidi_Control}\u200b\ufeff]/gu;
-  if (!/^"|^\s|\s$| {2}|[\t\r\n]/.test(name) && !invisible.test(name)) return name;
-  return JSON.stringify(name)
-    .replace(invisible, (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
-    .replaceAll('␣', '\\u2423')
-    .replaceAll(' ', '␣');
-}
-function pathLabel(path: string) {
-  return path.split('/').map(fileLabel).join('/');
-}
-function prepareUpload(files: File[], destination: string) {
-  const duplicate = duplicateUploadName(files);
-  return {
-    destination,
-    duplicate: duplicate === undefined ? undefined : fileLabel(duplicate),
-    files: files.map((file) => ({
-      file,
-      label: fileLabel(file.name),
-      path: entryPath(destination, file.name),
-    })),
-  };
 }
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function fileKind(type: string) {
@@ -626,7 +594,7 @@ export function FilePanel({
     [request, transfer],
   );
   function confirmUpload() {
-    if (!uploadDraft || uploadDraft.duplicate !== undefined) return;
+    if (!uploadDraft || uploadDraft.warning) return;
     const { files, destination } = uploadDraft;
     setUploadDraft(undefined);
     return transfer('正在上传…', async (signal) => {
@@ -809,17 +777,13 @@ export function FilePanel({
                 待上传：{uploadDraft.files.map((item) => item.label).join('、')} →{' '}
                 {pathLabel(uploadDraft.destination)}
               </p>
-              {uploadDraft.duplicate !== undefined && (
-                <small role="alert">
-                  文件名重复：{uploadDraft.duplicate}。请重新选择文件，避免上传到同一路径。
-                </small>
-              )}
+              {uploadDraft.warning && <small role="alert">{uploadDraft.warning}</small>}
               <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
                 取消上传
               </button>
               <button
                 type="button"
-                disabled={!!busy || uploadDraft.duplicate !== undefined}
+                disabled={!!busy || !!uploadDraft.warning}
                 onClick={confirmUpload}
               >
                 确认上传

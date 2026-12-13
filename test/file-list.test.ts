@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  fileDetails,
-  fileLabel,
-  fileSizeSummary,
-  readEntries,
-  reconcileEntries,
-} from '../web/file-panel.js';
+import { fileLabel } from '../web/file-names.js';
+import { fileDetails, fileSizeSummary, readEntries, reconcileEntries } from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
 
@@ -21,6 +16,7 @@ test('SFTP rows bind the displayed basename to the requested directory', () => {
     { ...file, name: '..', path: '/..' },
     { ...file, name: '.', path: '/.' },
     { ...file, name: '', path: '/' },
+    { ...file, name: 'a\0b', path: '/a\0b' },
     file,
   ]) {
     assert.throws(() => readEntries([file, bad], '/'), /目录数据无效/);

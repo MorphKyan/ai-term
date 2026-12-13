@@ -588,6 +588,19 @@ test('upload labels reveal invisible characters while sending the exact selected
   await expect(panel.getByText(escaped + ' 已上传。')).toBeVisible();
 });
 
+test('a file without a single basename blocks the whole selection', async ({ page, request }) => {
+  const panel = await files(page, request);
+  const picker = panel.locator('input[type=file]');
+  await picker.evaluate((input: HTMLInputElement) => {
+    const transfer = new DataTransfer();
+    for (const name of ['report.txt', '..']) transfer.items.add(new File(['mock'], name));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(panel.getByRole('button', { name: '确认上传' })).toBeDisabled();
+  await expect(panel.getByRole('alert')).toContainText('文件名无效');
+});
+
 test('duplicate upload names block the entire batch until files are reselected', async ({
   page,
   request,
