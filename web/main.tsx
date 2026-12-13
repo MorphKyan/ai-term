@@ -396,6 +396,12 @@ function App() {
   }
   const config = state?.config;
   const configRevision = state?.configRevision;
+  // Card actions capture the displayed config and its revision together at click time.
+  // A pending render must never advance this pair ahead of the committed rows.
+  const displayedConfig = useRef({ config, configRevision });
+  useLayoutEffect(() => {
+    displayedConfig.current = { config, configRevision };
+  }, [config, configRevision]);
   const leaseSeconds = config?.leaseSeconds ?? 300;
   const assets = config?.assets;
   const assetName = assetOf(asset);
@@ -496,13 +502,11 @@ function App() {
     },
     [],
   );
-  const openConfig = useCallback(
-    (index?: number | 'new') => {
-      if (!config || !configRevision) return;
-      setModal({ kind: 'config', initial: config, revision: configRevision, index });
-    },
-    [config, configRevision],
-  );
+  const openConfig = useCallback((index?: number | 'new') => {
+    const { config, configRevision } = displayedConfig.current;
+    if (!config || !configRevision) return;
+    setModal({ kind: 'config', initial: config, revision: configRevision, index });
+  }, []);
   const saveAndRefresh = useCallback(
     async (config: Config, expectedRevision: string) => {
       await call('config_save', { config, expectedRevision });
@@ -518,13 +522,14 @@ function App() {
   );
   const setEnabled = useCallback(
     (enabled: boolean, name?: string) => {
+      const { config, configRevision } = displayedConfig.current;
       if (!config || !configRevision) return;
       const assets = config.assets.map((a) =>
         name === undefined || a.name === name ? { ...a, enabled } : a,
       );
       return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
     },
-    [config, configRevision, perform, saveAndRefresh],
+    [perform, saveAndRefresh],
   );
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));

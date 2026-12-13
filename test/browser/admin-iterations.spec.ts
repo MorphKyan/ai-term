@@ -431,6 +431,39 @@ test('an externally changed config cannot be overwritten from a stale editor', a
   expect(saves).toBe(0);
 });
 
+test('unchanged asset cards edit and toggle against the latest displayed settings', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const saves: unknown[] = [];
+  await page.route('**/api/rpc', (route) => {
+    saves.push(route.request().postDataJSON().args);
+    return route.fulfill({
+      status: 409,
+      json: { ok: false, error: { code: 'CONFIG_CONFLICT', message: '未保存' } },
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: '配置 staging' })).toBeVisible();
+  state.config.leaseSeconds = 412;
+  state.configRevision = 'c'.repeat(64);
+  state.portal[state.config.bastions[0].id].status = 'awaiting_code';
+  await page.getByRole('button', { name: '重新连接' }).click();
+  await expect(page.getByRole('button', { name: '门户待验证码' })).toBeVisible();
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '保存配置' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('未保存');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('switch', { name: '连接开关 staging' }).click();
+  await expect(page.getByRole('alert')).toContainText('未保存');
+  const latest = { config: state.config, expectedRevision: state.configRevision };
+  const enabled = structuredClone(latest);
+  enabled.config.assets[1].enabled = true;
+  expect(saves).toEqual([latest, enabled]);
+});
+
 test('the daemon rejects the second window even when its state stream is stale', async ({
   page,
   request,
