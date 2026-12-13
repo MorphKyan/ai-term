@@ -334,13 +334,11 @@ export function CommandPanel({
       if (cursor === undefined) setPollIssue(undefined);
     });
   }
-  async function run() {
-    await perform(async () => {
+  function run() {
+    return perform(async () => {
       const requestId = crypto.randomUUID();
-      const uncertain = '无法确认操作结果，请先查看操作历史，不要直接重跑。';
-      let response: unknown;
       try {
-        response = await call(subshell ? 'subshell_exec' : 'exec', {
+        const response = await call(subshell ? 'subshell_exec' : 'exec', {
           asset,
           command,
           cwd: cwd || undefined,
@@ -348,27 +346,20 @@ export function CommandPanel({
           requestId,
           waitMs: 30000,
         });
+        const pending = pendingConnection(response, asset);
+        if (pending) return notice(`需要人工完成连接：${labels[pending]}`);
+        setResult(readResult(response, asset, { requestId }));
       } catch (error) {
+        // Only a confirmed rejection rules out recovery by this request ID.
         if (
           error instanceof ToolError &&
-          (error.code === 'SERVICE_UNREACHABLE' || error.code === 'INVALID_RESPONSE')
-        ) {
-          setUnconfirmed(requestId);
-          notice(error.message + uncertain);
-          return;
-        }
-        throw error;
-      }
-      const pending = pendingConnection(response, asset);
-      if (pending) {
-        notice(`需要人工完成连接：${labels[pending]}`);
-        return;
-      }
-      try {
-        setResult(readResult(response, asset, { requestId }));
-      } catch {
+          error.code !== 'SERVICE_UNREACHABLE' &&
+          error.code !== 'INVALID_RESPONSE'
+        )
+          throw error;
+        const reason = error instanceof ToolError ? error.message : '';
         setUnconfirmed(requestId);
-        notice(uncertain);
+        notice(reason + '无法确认操作结果，请先查看操作历史，不要直接重跑。');
       }
     });
   }
