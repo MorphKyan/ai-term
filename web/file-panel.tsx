@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
@@ -137,6 +137,93 @@ export function fileSizeSummary(entries: readonly Entry[]) {
   }
   return bytes === null ? null : size(bytes);
 }
+const FileRow = memo(function FileRow({
+  entry,
+  busy,
+  showDetails,
+  visit,
+  copyPath,
+  changeEdit,
+  download,
+}: {
+  entry: Entry;
+  busy: boolean;
+  showDetails: boolean;
+  visit: (path: string) => void;
+  copyPath: (path: string, success: string, failure: string) => void;
+  changeEdit: (action: 'edit', path: string) => void;
+  download: (entry: Entry) => void;
+}) {
+  const label = fileLabel(entry.name);
+  return (
+    <div tabIndex={-1}>
+      {entry.type === 'directory' ? (
+        <button type="button" title={label} disabled={busy} onClick={() => visit(entry.path)}>
+          <span aria-hidden="true">📁</span>
+          {label}
+        </button>
+      ) : (
+        <div
+          className="file-name"
+          title={label + (knownTime(entry.mtime) ? ' · ' + listingDate.format(entry.mtime) : '')}
+        >
+          <span aria-hidden="true">
+            {entry.type === 'file' ? '📄' : entry.type === 'link' ? '↗' : '◇'}
+          </span>
+          {label}
+        </div>
+      )}
+      {entry.type !== 'directory' && (
+        <small>
+          {entry.type === 'file'
+            ? size(entry.size)
+            : entry.type === 'link'
+              ? '符号链接'
+              : '其他条目'}
+        </small>
+      )}
+      {(entry.type === 'file' || entry.type === 'directory') && (
+        <button
+          type="button"
+          aria-label={'复制路径 ' + label}
+          title="复制完整远程路径"
+          onClick={() =>
+            copyPath(
+              entry.path,
+              entry.type === 'directory' ? '已复制目录路径。' : '已复制文件路径。',
+              '无法访问剪贴板。',
+            )
+          }
+        >
+          路径
+        </button>
+      )}
+      {entry.type === 'file' && (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={'编辑 ' + label}
+            title="打开本机编辑器，保存会同步到远端"
+            onClick={() => changeEdit('edit', entry.path)}
+          >
+            编辑
+          </button>
+          <button
+            disabled={busy}
+            aria-label={'下载 ' + label}
+            title="下载"
+            onClick={() => download(entry)}
+          >
+            ↓
+          </button>
+        </>
+      )}
+      {showDetails && <small className="file-details">{fileDetails(entry)}</small>}
+    </div>
+  );
+});
+
 export function FilePanel({
   asset,
   token,
@@ -179,7 +266,7 @@ export function FilePanel({
   const [failedList, setFailedList] = useState<{ target: string; draft?: symbol }>();
   const [copyMessage, setCopyMessage] = useState('');
   const copyRevision = useRef(0);
-  async function copyPath(value: string, success: string, failure: string) {
+  const copyPath = useCallback(async (value: string, success: string, failure: string) => {
     const revision = ++copyRevision.current;
     setCopyMessage('');
     try {
@@ -188,7 +275,7 @@ export function FilePanel({
     } catch {
       if (revision === copyRevision.current) setCopyMessage(failure);
     }
-  }
+  }, []);
   const [uploadResult, setUploadResult] = useState<{
     destination: string;
     message: string;
@@ -382,28 +469,34 @@ export function FilePanel({
     };
   }, [request, online, collapsed, statusRevision]);
   // perform serializes user actions. Only one transfer can own cancellation at a time.
-  function transfer(message: string, task: (signal: AbortSignal) => Promise<void>) {
-    return perform(message, async () => {
-      const controller = new AbortController();
-      activeTransfer.current = controller;
-      try {
-        await task(controller.signal);
-      } finally {
-        activeTransfer.current = undefined;
-        setStopAction(undefined);
-      }
-    });
-  }
-  function download(entry: Entry) {
-    return transfer('正在下载：' + fileLabel(entry.name), async (signal) => {
-      setStopAction('download');
-      try {
-        await request('download', entry.path, undefined, signal);
-      } catch (error) {
-        if (!signal.aborted) throw error;
-      }
-    });
-  }
+  const transfer = useCallback(
+    (message: string, task: (signal: AbortSignal) => Promise<void>) => {
+      return perform(message, async () => {
+        const controller = new AbortController();
+        activeTransfer.current = controller;
+        try {
+          await task(controller.signal);
+        } finally {
+          activeTransfer.current = undefined;
+          setStopAction(undefined);
+        }
+      });
+    },
+    [perform],
+  );
+  const download = useCallback(
+    (entry: Entry) => {
+      return transfer('正在下载：' + fileLabel(entry.name), async (signal) => {
+        setStopAction('download');
+        try {
+          await request('download', entry.path, undefined, signal);
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
+      });
+    },
+    [request, transfer],
+  );
   function confirmUpload() {
     if (!uploadDraft) return;
     const { files, destination } = uploadDraft;
@@ -458,22 +551,25 @@ export function FilePanel({
       }
     });
   }
-  function changeEdit(action: 'edit' | 'stop', remotePath: string) {
-    return perform(action === 'edit' ? '正在打开…' : '停止中…', async () => {
-      try {
-        const result: unknown = await request(action, remotePath);
-        if (action === 'edit') {
-          if (!record(result) || typeof result.file !== 'string' || !result.file)
-            throw new Error('无法确认编辑器是否已打开，请核对编辑同步状态。');
-        } else if (!record(result) || result.ok !== true) {
-          throw new Error('无法确认同步是否已停止，请核对编辑同步状态。');
+  const changeEdit = useCallback(
+    (action: 'edit' | 'stop', remotePath: string) => {
+      return perform(action === 'edit' ? '正在打开…' : '停止中…', async () => {
+        try {
+          const result: unknown = await request(action, remotePath);
+          if (action === 'edit') {
+            if (!record(result) || typeof result.file !== 'string' || !result.file)
+              throw new Error('无法确认编辑器是否已打开，请核对编辑同步状态。');
+          } else if (!record(result) || result.ok !== true) {
+            throw new Error('无法确认同步是否已停止，请核对编辑同步状态。');
+          }
+        } finally {
+          // The server may have applied the change even if its reply was lost.
+          setStatusRevision((n) => n + 1);
         }
-      } finally {
-        // The server may have applied the change even if its reply was lost.
-        setStatusRevision((n) => n + 1);
-      }
-    });
-  }
+      });
+    },
+    [perform, request],
+  );
   const term = filter.trim().toLowerCase();
   const sorted = useMemo(
     () => entries.slice().sort((a, b) => compareEntries(a, b, sortOrder)),
@@ -780,75 +876,16 @@ export function FilePanel({
           )}
           <div key={dir} className="file-list" ref={fileList}>
             {visible.slice(0, rowLimit).map((e) => (
-              <div key={e.path} tabIndex={-1}>
-                {e.type === 'directory' ? (
-                  <button
-                    type="button"
-                    title={fileLabel(e.name)}
-                    disabled={!!busy}
-                    onClick={() => visit(e.path)}
-                  >
-                    <span aria-hidden="true">📁</span>
-                    {fileLabel(e.name)}
-                  </button>
-                ) : (
-                  <div
-                    className="file-name"
-                    title={
-                      fileLabel(e.name) +
-                      (knownTime(e.mtime) ? ' · ' + listingDate.format(e.mtime) : '')
-                    }
-                  >
-                    <span aria-hidden="true">
-                      {e.type === 'file' ? '📄' : e.type === 'link' ? '↗' : '◇'}
-                    </span>
-                    {fileLabel(e.name)}
-                  </div>
-                )}
-                {e.type !== 'directory' && (
-                  <small>
-                    {e.type === 'file' ? size(e.size) : e.type === 'link' ? '符号链接' : '其他条目'}
-                  </small>
-                )}
-                {(e.type === 'file' || e.type === 'directory') && (
-                  <button
-                    type="button"
-                    aria-label={'复制路径 ' + fileLabel(e.name)}
-                    title="复制完整远程路径"
-                    onClick={() =>
-                      copyPath(
-                        e.path,
-                        e.type === 'directory' ? '已复制目录路径。' : '已复制文件路径。',
-                        '无法访问剪贴板。',
-                      )
-                    }
-                  >
-                    路径
-                  </button>
-                )}
-                {e.type === 'file' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      aria-label={'编辑 ' + fileLabel(e.name)}
-                      title="打开本机编辑器，保存会同步到远端"
-                      onClick={() => changeEdit('edit', e.path)}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      disabled={!!busy}
-                      aria-label={'下载 ' + fileLabel(e.name)}
-                      title="下载"
-                      onClick={() => download(e)}
-                    >
-                      ↓
-                    </button>
-                  </>
-                )}
-                {showDetails && <small className="file-details">{fileDetails(e)}</small>}
-              </div>
+              <FileRow
+                key={e.path}
+                entry={e}
+                busy={!!busy}
+                showDetails={showDetails}
+                visit={visit}
+                copyPath={copyPath}
+                changeEdit={changeEdit}
+                download={download}
+              />
             ))}
             {visible.length > rowLimit && (
               <button
