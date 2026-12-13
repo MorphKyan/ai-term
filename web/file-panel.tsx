@@ -205,14 +205,16 @@ export function FilePanel({
           .join('/');
       const signal = listing.current?.signal;
       if (!signal || signal.aborted) return;
-      let items: Entry[];
+      let items: Entry[] | undefined;
       try {
         items = readEntries(await request('list', normalized, undefined, signal));
       } catch (error) {
-        if (signal.aborted) return;
-        throw error;
+        // Keep failed destinations editable. A cancelled visit instead resumes the
+        // last confirmed directory on reconnect, unless the user typed a newer draft.
+        if (!signal.aborted) throw error;
       }
-      if (signal.aborted) return;
+      if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
+      if (signal.aborted || !items) return;
       setEntries(items);
       if (listedDir.current !== normalized) {
         setFilter('');
@@ -224,8 +226,6 @@ export function FilePanel({
       setDir(normalized);
       copyRevision.current++;
       setCopyMessage('');
-      // Only a successful visit consumes the submitted draft, never newer typing.
-      if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
       if (!pathDraft.current) setPath(normalized);
     },
     [request],

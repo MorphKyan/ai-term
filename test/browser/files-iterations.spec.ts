@@ -458,7 +458,7 @@ test('releasing the owning session stops a queued batch before its next upload',
   }
 });
 
-for (const pending of ['list', 'edit'] as const) {
+for (const pending of ['list', 'list with newer typing', 'edit'] as const) {
   test(
     'relogin resumes the last confirmed directory during pending ' + pending,
     async ({ page, request }) => {
@@ -513,7 +513,7 @@ for (const pending of ['list', 'edit'] as const) {
       await panel.getByLabel('文件类型').selectOption('file');
       await panel.getByLabel('筛选当前目录文件').fill('.txt');
       try {
-        if (pending === 'list') {
+        if (pending !== 'edit') {
           await panel.getByLabel('远程目录').fill('/unconfirmed');
           await panel.getByRole('button', { name: '打开', exact: true }).click();
         } else {
@@ -521,6 +521,7 @@ for (const pending of ['list', 'edit'] as const) {
           await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
         }
         await expect.poll(() => actions.length).toBe(3);
+        if (pending === 'list with newer typing') await panel.getByLabel('远程目录').fill('/draft');
         state.portal[id] = { status: 'logged_out', url: 'https://portal.example.test' };
         await expect(panel.getByText('登录门户以连接 SFTP')).toBeVisible();
         state.portal[id] = { status: 'logged_in', url: 'https://portal.example.test' };
@@ -535,14 +536,14 @@ for (const pending of ['list', 'edit'] as const) {
         if (pending === 'edit') await expect(panel.getByRole('alert')).toHaveText('编辑未完成');
         else await expect(panel.getByRole('alert')).toHaveCount(0);
         await expect(panel.getByLabel('远程目录')).toHaveValue(
-          pending === 'edit' ? '/draft' : '/restored',
+          pending === 'list' ? '/restored' : '/draft',
         );
         await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('.txt');
         await expect(panel.getByLabel('文件类型')).toHaveValue('file');
         expect(actions).toEqual([
           'list:/',
           'list:/restored',
-          pending === 'list' ? 'list:/unconfirmed' : 'edit:/restored/alpha.txt',
+          pending === 'edit' ? 'edit:/restored/alpha.txt' : 'list:/unconfirmed',
           'list:/restored',
         ]);
       } finally {
