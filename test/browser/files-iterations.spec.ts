@@ -192,6 +192,29 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   expect(lists).toBe(1);
 });
 
+test('details reveal long file and directory names without hovering', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const longNames = entries.slice(0, 2).map((entry) => {
+    const name = 'x'.repeat(160) + entry.name;
+    return { ...entry, name, path: '/' + name };
+  });
+  const panel = await files(
+    page,
+    request,
+    (route, action) => (action === 'list' ? route.fulfill({ json: longNames }) : undefined),
+    2,
+  );
+  const names = panel.locator('.file-list > div > :first-child');
+  const clipped = () =>
+    names.evaluateAll((items) => items.map((item) => item.scrollWidth > item.clientWidth));
+  await expect(names).toHaveCount(2);
+  expect(await clipped()).toEqual([true, true]);
+  await panel.getByLabel('显示详情').check();
+  expect(await clipped()).toEqual([false, false]);
+  await panel.getByLabel('显示详情').uncheck();
+  expect(await clipped()).toEqual([true, true]);
+});
+
 test('type and name filters compose without hiding original totals', async ({ page, request }) => {
   const panel = await files(page, request);
   await panel.getByLabel('文件类型').selectOption('file');
