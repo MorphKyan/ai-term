@@ -107,16 +107,15 @@ const streamFrame = z.union([
       totalBytes: byteCount.nullable(),
     }),
   }),
-  z.strictObject({ ok: z.literal(true), result: z.unknown().nonoptional() }),
-  z.strictObject({
-    ok: z.literal(false),
-    error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
-  }),
+  rpcEnvelope,
 ]);
 
-function parseFrame(line: string) {
+function parseFrame(line: string, statusCode: number | undefined) {
   try {
-    return streamFrame.parse(JSON.parse(line));
+    const frame = streamFrame.parse(JSON.parse(line));
+    if (statusCode !== 200 && ('progress' in frame || frame.ok))
+      throw new Error('Unexpected stream status');
+    return frame;
   } catch {
     throw new ToolError('INVALID_STREAM_RESPONSE', '后台操作回执格式无效。');
   }
@@ -160,7 +159,7 @@ export function streamRpc(
             pending += chunk;
             let newline: number;
             while (!settled && (newline = pending.indexOf('\n')) !== -1) {
-              const message = parseFrame(pending.slice(0, newline));
+              const message = parseFrame(pending.slice(0, newline), res.statusCode);
               pending = pending.slice(newline + 1);
               if ('progress' in message) {
                 options.progress?.(message.progress);

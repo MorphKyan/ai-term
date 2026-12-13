@@ -9,8 +9,8 @@ import { ToolError } from '../src/shared.js';
 const progress = { phase: 'download', transferredBytes: 3, totalBytes: null };
 const update = JSON.stringify({ progress }) + '\n';
 
-function fixture(t: TestContext) {
-  const response = Object.assign(new EventEmitter(), { setEncoding() {} });
+function fixture(t: TestContext, statusCode = 200) {
+  const response = Object.assign(new EventEmitter(), { statusCode, setEncoding() {} });
   const request = Object.assign(new EventEmitter(), {
     setTimeout(_ms: number, expire: () => void) {
       request.once('timeout', expire);
@@ -42,7 +42,7 @@ test('SFTP reports split progress once and ignores data after success', async (t
 });
 
 test('SFTP preserves daemon errors and stops progress at the first error', async (t) => {
-  const { response, seen, result } = fixture(t);
+  const { response, seen, result } = fixture(t, 400);
   const error = { code: 'SFTP_NOT_FOUND', message: 'missing', details: { count: 1 } };
   response.emit('data', JSON.stringify({ ok: false, error }) + '\n' + update);
   response.emit('data', update);
@@ -56,6 +56,7 @@ for (const [kind, data] of Object.entries({
   progress: '{"progress":{"phase":"private-text"}}\n',
   success: '{"ok":true}\n',
   error: '{"ok":false,"error":{}}\n',
+  emptyCode: '{"ok":false,"error":{"code":"","message":"private-text"}}\n',
   ambiguous: JSON.stringify({ progress, ok: true, result: 1 }) + '\n',
 })) {
   test('SFTP rejects invalid ' + kind + ' without echoing the body', async (t) => {
@@ -71,6 +72,19 @@ for (const [kind, data] of Object.entries({
         !err.message.includes('private-text') &&
         err.details === undefined,
     );
+    assert.deepEqual(seen, []);
+  });
+}
+
+for (const [kind, first] of [
+  ['success', ''],
+  ['progress', update],
+]) {
+  test('SFTP refuses ' + kind + ' on partial HTTP responses', async (t) => {
+    const { response, seen, result } = fixture(t, 206);
+    response.emit('data', first + '{"ok":true,"result":"private-text"}\n');
+    response.emit('end');
+    await assert.rejects(result, { code: 'INVALID_STREAM_RESPONSE' });
     assert.deepEqual(seen, []);
   });
 }
