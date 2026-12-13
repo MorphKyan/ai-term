@@ -26,6 +26,30 @@ test('web RPC does not report ambiguous or pending operations as confirmed', asy
   assert.equal(fetch.mock.callCount(), 8);
 });
 
+test('ranged errors are inconclusive even on HTTP failures; complete errors remain definitive', async (t) => {
+  const error = { code: 'LEASE_INVALID', message: '失效' };
+  let forgotten = 0;
+  const release = () => leaseAction('release', 'demo', 'old', () => forgotten++);
+  for (const status of [200, 400, 409, 500]) {
+    let ranged = true;
+    const fetch = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json(
+        { ok: false, error },
+        { status, headers: ranged ? { 'Content-Range': 'bytes 0-15/55' } : {} },
+      ),
+    );
+    const before = forgotten;
+    await assert.rejects(call('exec'), { code: 'INVALID_RESPONSE' });
+    await assert.rejects(release(), { code: 'INVALID_RESPONSE' });
+    assert.equal(forgotten, before);
+    ranged = false;
+    await assert.rejects(release(), error);
+    assert.equal(forgotten, before + 1);
+    assert.equal(fetch.mock.callCount(), 3);
+    fetch.mock.restore();
+  }
+});
+
 test('terminal controls discard rejected leases immediately but retain busy or uncertain leases', async (t) => {
   const rejected = (code: string) => Response.json({ ok: false, error: { code, message: '拒绝' } });
   const replies = [
