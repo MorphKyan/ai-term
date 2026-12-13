@@ -1,4 +1,46 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function mockPortal(page: Page, status: 'logged_out' | 'awaiting_code', saved = false) {
+  const state = {
+    config: {
+      bastions: [{ id: 'demo', name: 'Demo', host: 'portal.example.test' }],
+      assets: [{ name: 'local', ip: '192.0.2.1', bastion: 'demo', enabled: false }],
+      leaseSeconds: 300,
+      maxSshConnections: 1,
+      port: 8766,
+    },
+    configRevision: 'a'.repeat(64),
+    sessions: [],
+    operations: [],
+    batches: [],
+    portal: { demo: { status, url: 'https://portal.example.test' } },
+    portalCredentials: { demo: saved },
+  };
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+}
+
+for (const saved of [false, true]) {
+  test(`portal login: blank password requires a saved credential (saved=${saved})`, async ({
+    page,
+  }) => {
+    await mockPortal(page, 'logged_out', saved);
+    await page.goto('/');
+    await page.getByRole('button', { name: '门户未登录' }).click();
+    await page.getByLabel('门户用户名').fill('tester');
+    const password = page.getByLabel('门户密码');
+    const submit = page.getByRole('button', { name: '登录门户' });
+    await expect(submit).toBeEnabled({ enabled: saved });
+    await password.fill('   ');
+    await expect(submit).toBeEnabled({ enabled: saved });
+    await password.fill('synthetic');
+    await expect(submit).toBeEnabled();
+  });
+}
 
 for (const scenario of [
   'rejected',
@@ -7,27 +49,7 @@ for (const scenario of [
   'validate and trim',
 ]) {
   test(`portal code: ${scenario}`, async ({ page }) => {
-    const state = {
-      config: {
-        bastions: [{ id: 'demo', name: 'Demo', host: 'portal.example.test' }],
-        assets: [{ name: 'local', ip: '192.0.2.1', bastion: 'demo', enabled: false }],
-        leaseSeconds: 300,
-        maxSshConnections: 1,
-        port: 8766,
-      },
-      configRevision: 'a'.repeat(64),
-      sessions: [],
-      operations: [],
-      batches: [],
-      portal: { demo: { status: 'awaiting_code', url: 'https://portal.example.test' } },
-      portalCredentials: {},
-    };
-    await page.route('**/api/events', (route) =>
-      route.fulfill({
-        contentType: 'text/event-stream',
-        body: 'data: ' + JSON.stringify(state) + '\n\n',
-      }),
-    );
+    await mockPortal(page, 'awaiting_code');
     const pending = Promise.withResolvers<void>();
     const error = { code: 'PORTAL_CODE_FAILED', message: '请重新输入验证码' };
     let submissions = 0;

@@ -27,7 +27,10 @@ export function PortalDialog({
   const showCodeError = code.length > 0 && !validCode;
   const [remember, setRemember] = useState(saved);
 
+  const canLogin = !busy && !!username.trim() && (saved || !!password.trim());
+
   async function login() {
+    if (!canLogin) return;
     const result: PortalState | undefined = await perform(() =>
       call('portal_login', {
         bastion: bastion.id,
@@ -144,6 +147,7 @@ export function PortalDialog({
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password"
+              required={!saved}
               placeholder={saved ? '已记住；留空使用已保存密码' : '输入门户密码'}
             />
           </label>
@@ -156,7 +160,7 @@ export function PortalDialog({
             记住密码（保存在本机私有文件）
           </label>
           <div className="modal-actions">
-            <button className="primary" disabled={busy || !username.trim()}>
+            <button className="primary" disabled={!canLogin}>
               登录门户
             </button>
           </div>
