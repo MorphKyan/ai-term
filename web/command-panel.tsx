@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import {
   commandLimit,
   commandCwdLimit,
@@ -197,27 +206,6 @@ export function CommandPanel({
   }
   const commandInput = useRef<HTMLTextAreaElement>(null);
   const historyPanel = useRef<HTMLDetailsElement>(null);
-  const historySearch = useRef<HTMLInputElement>(null);
-  const [view, setView] = useState({ ...clearFilters, sort: 'recent', limit: historyPageSize });
-  function updateView(change: Partial<typeof clearFilters & { sort: string }>) {
-    setView((current) => ({ ...current, ...change, limit: historyPageSize }));
-  }
-  const firstNewRow = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (view.limit > historyPageSize) firstNewRow.current?.focus();
-  }, [view.limit]);
-  const filtering =
-    view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
-  const history = filterHistory(
-    operations,
-    view.query,
-    view.status,
-    view.mode,
-    view.day,
-    view.field,
-  );
-  if (view.sort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
-  if (view.sort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
   const resultStatus = useRef<HTMLElement>(null);
   const historyOrigin = useRef<HTMLButtonElement | null>(null);
@@ -274,19 +262,25 @@ export function CommandPanel({
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
-  async function readOperation(id: string, cursor?: number) {
-    const response = await call('operation_read', { operationId: id, cursor });
-    return readResult(response, asset, { id, cursor });
-  }
-  function openOperation(operation: Operation, origin?: HTMLButtonElement) {
-    return perform(async () => {
-      const next = await readOperation(operation.id);
-      historyOrigin.current = origin ?? null;
-      setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
-      setPollIssue(undefined);
-      if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
-    });
-  }
+  const readOperation = useCallback(
+    async (id: string, cursor?: number) => {
+      const response = await call('operation_read', { operationId: id, cursor });
+      return readResult(response, asset, { id, cursor });
+    },
+    [asset],
+  );
+  const openOperation = useCallback(
+    (operation: Operation, origin?: HTMLButtonElement) => {
+      return perform(async () => {
+        const next = await readOperation(operation.id);
+        historyOrigin.current = origin ?? null;
+        setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
+        setPollIssue(undefined);
+        if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
+      });
+    },
+    [perform, readOperation, unconfirmed],
+  );
   async function run() {
     await perform(async () => {
       const requestId = crypto.randomUUID();
@@ -519,161 +513,213 @@ export function CommandPanel({
           </div>
         )}
       </section>
-      <details ref={historyPanel} className="history">
-        <summary>最近操作 ({operations.length})</summary>
-        {operations.length > 0 && (
-          <>
-            <select
-              aria-label="最近操作搜索范围"
-              value={view.field}
-              onChange={(e) => updateView({ field: e.target.value as HistoryField })}
-            >
-              <option value="all">全部字段</option>
-              <option value="command">仅命令</option>
-              <option value="cwd">仅工作目录</option>
-              <option value="id">仅操作编号</option>
-              <option value="requestId">仅请求编号（精确匹配）</option>
-            </select>
-            <input
-              type="search"
-              ref={historySearch}
-              aria-label="筛选最近操作"
-              placeholder={
-                view.field === 'all'
-                  ? '命令、工作目录、操作编号或完整请求编号'
-                  : view.field === 'requestId'
-                    ? '粘贴完整请求编号（区分大小写）'
-                    : '输入关键词'
-              }
-              value={view.query}
-              onChange={(event) => updateView({ query: event.target.value })}
-            />
-            <select
-              aria-label="操作状态"
-              value={view.status}
-              onChange={(e) => updateView({ status: e.target.value })}
-            >
-              <option value="all">全部结果</option>
-              <option value="running">执行中</option>
-              <option value="completed">已完成</option>
-              <option value="nonzero">非零退出码</option>
-              <option value="dropped">部分输出未保存</option>
-              <option value="interrupted">已中断</option>
-              <option value="unknown">结果未知</option>
-              {historyExitCodes(operations, view.status).map((code) => (
-                <option key={code} value={`exit:${code}`}>
-                  退出码 {code}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="执行环境"
-              value={view.mode}
-              onChange={(e) => updateView({ mode: e.target.value })}
-            >
-              <option value="all">全部执行环境</option>
-              <option value="session">当前 Shell</option>
-              <option value="subshell">独立子 Shell</option>
-              <option value="unspecified">未记录执行环境</option>
-            </select>
-            <label>
-              开始日期（本地时间）
-              <input
-                type="date"
-                value={view.day}
-                onChange={(e) => updateView({ day: e.target.value })}
-              />
-            </label>
-            <select
-              aria-label="操作排序"
-              value={view.sort}
-              onChange={(e) => updateView({ sort: e.target.value })}
-            >
-              <option value="recent">最近操作优先</option>
-              <option value="oldest">最早开始优先</option>
-              <option value="duration">耗时最长优先（无耗时置后）</option>
-            </select>
-          </>
-        )}
-        {operations.length > 0 && filtering && (
-          <p>
-            匹配 {history.length} / {operations.length} 条{' '}
-            <button
-              type="button"
-              onClick={() => {
-                updateView(clearFilters);
-                historySearch.current?.focus();
-              }}
-            >
-              清除操作筛选
-            </button>
-          </p>
-        )}
-        {!history.length && (
-          <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
-        )}
-        {history.slice(0, view.limit).map((o, index) => (
-          <button
-            key={o.id}
-            ref={index === view.limit - historyPageSize ? firstNewRow : undefined}
-            aria-pressed={result?.id === o.id}
-            disabled={busy}
-            onClick={(event) => openOperation(o, event.currentTarget)}
-          >
-            <span>
-              {o.asset}
-              {executionLabel(o) && (
-                <small>
-                  <br />
-                  {executionLabel(o)}
-                </small>
-              )}
-            </span>
-            <code>
-              <span className="history-command">
-                {commandPreview(
-                  o.command,
-                  view.field === 'all' || view.field === 'command' ? view.query : '',
-                )}
-              </span>
-              {o.cwd && (
-                <small title={o.cwd}>
-                  <br />
-                  工作目录：{o.cwd}
-                </small>
-              )}
-            </code>
-            <span>
-              {labels[o.status]}
-              {o.exitCode !== null ? ` (${o.exitCode})` : ''}
-              {elapsed(o) && ' · ' + elapsed(o)}
-              {o.outputDropped && ' · 部分输出未保存'}
-            </span>
-            <small className="history-id">
-              {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
-              {o.requestId &&
-                (view.field === 'requestId' ||
-                  (view.field === 'all' && view.query === o.requestId)) && (
-                  <>
-                    {' '}
-                    · 请求编号：<span>{o.requestId}</span>
-                  </>
-                )}
-            </small>
-          </button>
-        ))}
-        {history.length > view.limit && (
-          <p>
-            <button
-              type="button"
-              onClick={() => setView((v) => ({ ...v, limit: v.limit + historyPageSize }))}
-            >
-              显示更多操作
-            </button>{' '}
-            · 已显示 {view.limit} / {history.length}
-          </p>
-        )}
-      </details>
+      <OperationHistory
+        historyPanel={historyPanel}
+        operations={operations}
+        busy={busy}
+        activeId={result?.id}
+        openOperation={openOperation}
+      />
     </>
   );
 }
+
+const OperationHistory = memo(function OperationHistory({
+  historyPanel,
+  operations,
+  busy,
+  activeId,
+  openOperation,
+}: {
+  historyPanel: RefObject<HTMLDetailsElement | null>;
+  operations: Operation[];
+  busy: boolean;
+  activeId?: string;
+  openOperation: (operation: Operation, origin: HTMLButtonElement) => void;
+}) {
+  const historySearch = useRef<HTMLInputElement>(null);
+  const [view, setView] = useState({ ...clearFilters, sort: 'recent', limit: historyPageSize });
+  function updateView(change: Partial<typeof clearFilters & { sort: string }>) {
+    setView((current) => ({ ...current, ...change, limit: historyPageSize }));
+  }
+  const firstNewRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (view.limit > historyPageSize) firstNewRow.current?.focus();
+  }, [view.limit]);
+  const filtering =
+    view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
+  const history = useMemo(() => {
+    const rows = filterHistory(
+      operations,
+      view.query,
+      view.status,
+      view.mode,
+      view.day,
+      view.field,
+    );
+    if (view.sort === 'oldest') rows.sort((a, b) => a.createdAt - b.createdAt);
+    if (view.sort === 'duration') rows.sort(longestFirst);
+    return rows;
+  }, [operations, view.query, view.status, view.mode, view.day, view.field, view.sort]);
+  const exitCodes = useMemo(
+    () => historyExitCodes(operations, view.status),
+    [operations, view.status],
+  );
+  return (
+    <details ref={historyPanel} className="history">
+      <summary>最近操作 ({operations.length})</summary>
+      {operations.length > 0 && (
+        <>
+          <select
+            aria-label="最近操作搜索范围"
+            value={view.field}
+            onChange={(e) => updateView({ field: e.target.value as HistoryField })}
+          >
+            <option value="all">全部字段</option>
+            <option value="command">仅命令</option>
+            <option value="cwd">仅工作目录</option>
+            <option value="id">仅操作编号</option>
+            <option value="requestId">仅请求编号（精确匹配）</option>
+          </select>
+          <input
+            type="search"
+            ref={historySearch}
+            aria-label="筛选最近操作"
+            placeholder={
+              view.field === 'all'
+                ? '命令、工作目录、操作编号或完整请求编号'
+                : view.field === 'requestId'
+                  ? '粘贴完整请求编号（区分大小写）'
+                  : '输入关键词'
+            }
+            value={view.query}
+            onChange={(event) => updateView({ query: event.target.value })}
+          />
+          <select
+            aria-label="操作状态"
+            value={view.status}
+            onChange={(e) => updateView({ status: e.target.value })}
+          >
+            <option value="all">全部结果</option>
+            <option value="running">执行中</option>
+            <option value="completed">已完成</option>
+            <option value="nonzero">非零退出码</option>
+            <option value="dropped">部分输出未保存</option>
+            <option value="interrupted">已中断</option>
+            <option value="unknown">结果未知</option>
+            {exitCodes.map((code) => (
+              <option key={code} value={`exit:${code}`}>
+                退出码 {code}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="执行环境"
+            value={view.mode}
+            onChange={(e) => updateView({ mode: e.target.value })}
+          >
+            <option value="all">全部执行环境</option>
+            <option value="session">当前 Shell</option>
+            <option value="subshell">独立子 Shell</option>
+            <option value="unspecified">未记录执行环境</option>
+          </select>
+          <label>
+            开始日期（本地时间）
+            <input
+              type="date"
+              value={view.day}
+              onChange={(e) => updateView({ day: e.target.value })}
+            />
+          </label>
+          <select
+            aria-label="操作排序"
+            value={view.sort}
+            onChange={(e) => updateView({ sort: e.target.value })}
+          >
+            <option value="recent">最近操作优先</option>
+            <option value="oldest">最早开始优先</option>
+            <option value="duration">耗时最长优先（无耗时置后）</option>
+          </select>
+        </>
+      )}
+      {operations.length > 0 && filtering && (
+        <p>
+          匹配 {history.length} / {operations.length} 条{' '}
+          <button
+            type="button"
+            onClick={() => {
+              updateView(clearFilters);
+              historySearch.current?.focus();
+            }}
+          >
+            清除操作筛选
+          </button>
+        </p>
+      )}
+      {!history.length && (
+        <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
+      )}
+      {history.slice(0, view.limit).map((o, index) => (
+        <button
+          key={o.id}
+          ref={index === view.limit - historyPageSize ? firstNewRow : undefined}
+          aria-pressed={activeId === o.id}
+          disabled={busy}
+          onClick={(event) => openOperation(o, event.currentTarget)}
+        >
+          <span>
+            {o.asset}
+            {executionLabel(o) && (
+              <small>
+                <br />
+                {executionLabel(o)}
+              </small>
+            )}
+          </span>
+          <code>
+            <span className="history-command">
+              {commandPreview(
+                o.command,
+                view.field === 'all' || view.field === 'command' ? view.query : '',
+              )}
+            </span>
+            {o.cwd && (
+              <small title={o.cwd}>
+                <br />
+                工作目录：{o.cwd}
+              </small>
+            )}
+          </code>
+          <span>
+            {labels[o.status]}
+            {o.exitCode !== null ? ` (${o.exitCode})` : ''}
+            {elapsed(o) && ' · ' + elapsed(o)}
+            {o.outputDropped && ' · 部分输出未保存'}
+          </span>
+          <small className="history-id">
+            {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
+            {o.requestId &&
+              (view.field === 'requestId' ||
+                (view.field === 'all' && view.query === o.requestId)) && (
+                <>
+                  {' '}
+                  · 请求编号：<span>{o.requestId}</span>
+                </>
+              )}
+          </small>
+        </button>
+      ))}
+      {history.length > view.limit && (
+        <p>
+          <button
+            type="button"
+            onClick={() => setView((v) => ({ ...v, limit: v.limit + historyPageSize }))}
+          >
+            显示更多操作
+          </button>{' '}
+          · 已显示 {view.limit} / {history.length}
+        </p>
+      )}
+    </details>
+  );
+});

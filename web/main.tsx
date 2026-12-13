@@ -2,6 +2,7 @@ import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -424,21 +425,24 @@ function App() {
     };
   }, [portalKey]);
   const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
-  async function perform<T>(fn: () => Promise<T>, errors: 'notice' | 'propagate' = 'notice') {
-    if (requestPending.current) return;
-    requestPending.current = true;
-    setBusy(true);
-    if (errors === 'notice') setNotice('');
-    try {
-      return await fn();
-    } catch (error) {
-      if (errors === 'propagate') throw error;
-      setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
-    } finally {
-      requestPending.current = false;
-      setBusy(false);
-    }
-  }
+  const perform = useCallback(
+    async <T,>(fn: () => Promise<T>, errors: 'notice' | 'propagate' = 'notice') => {
+      if (requestPending.current) return;
+      requestPending.current = true;
+      setBusy(true);
+      if (errors === 'notice') setNotice('');
+      try {
+        return await fn();
+      } catch (error) {
+        if (errors === 'propagate') throw error;
+        setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
+      } finally {
+        requestPending.current = false;
+        setBusy(false);
+      }
+    },
+    [],
+  );
   function openConfig(index?: number, add = false) {
     if (!state) return;
     const draft = structuredClone(state.config);
@@ -500,6 +504,10 @@ function App() {
     () => batchSelection(enabledNames, selected),
     [enabledNames, selected],
   );
+  const recent = useMemo(
+    () => state?.operations.filter((o) => o.asset === asset) ?? [],
+    [state?.operations, asset],
+  );
   const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
   if (!state)
     return (
@@ -558,7 +566,6 @@ function App() {
     assetAvailability !== 'all' ||
     filterToggles.some(([key]) => filters[key]),
   );
-  const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
   return (
