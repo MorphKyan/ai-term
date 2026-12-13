@@ -161,3 +161,23 @@ test('a blocked URL update does not close the workspace or prevent the next sele
   await expect(page.locator('h1')).toHaveText('demo~other');
   await expect(page).toHaveURL('/?asset=demo%7Eother&view=full#shell');
 });
+
+test('bastion filter scopes search and batch selection without switching sessions', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo'], {}, true);
+  await page.goto('/?asset=demo');
+  const filter = page.getByLabel('按堡垒机筛选资产');
+  await page.getByRole('button', { name: '全选', exact: true }).click();
+  await filter.selectOption({ label: 'Fixture（backup）' });
+  await expect(page.locator('.asset-body strong')).toHaveText(['replica']);
+  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(page.getByText('另有 1 个已选资产被筛选隐藏，不会加入本批。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
+  await page.getByLabel('搜索资产').fill('demo');
+  await expect(page.locator('.asset-body')).toHaveCount(0);
+  await page.getByRole('button', { name: '显示当前资产' }).click();
+  await expect(filter).toHaveValue('');
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'replica']);
+  await expect(page.getByRole('button', { name: '串行登录 (2)' })).toBeEnabled();
+});

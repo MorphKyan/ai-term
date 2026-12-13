@@ -92,6 +92,7 @@ function App() {
   const [connectedOnly, setConnectedOnly] = useState(false);
   const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [runningOnly, setRunningOnly] = useState(false);
+  const [bastionFilter, setBastionFilter] = useState('');
   const [assetAvailability, setAssetAvailability] = useState('all');
   const [sortAssets, setSortAssets] = useState(false);
   const [favoriteOnly, setFavoriteOnly] = useState(false);
@@ -424,7 +425,7 @@ function App() {
       </main>
     );
   const routes =
-    state.config.bastions.length > 1
+    state.config.bastions.length > 1 || bastionFilter
       ? new Map(
           state.config.bastions.map(({ id, name }) => [
             id,
@@ -453,6 +454,7 @@ function App() {
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
+    if (bastionFilter && a.bastion !== bastionFilter) return [];
     if (favoriteOnly && !favorites.includes(a.name)) return [];
     if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
       return [];
@@ -473,12 +475,14 @@ function App() {
     occupiedOnly ||
     runningOnly ||
     favoriteOnly ||
+    bastionFilter ||
     assetAvailability !== 'all',
   );
   function clearAssetFilters() {
     setQuery('');
     setConnectedOnly(false);
     setOccupiedOnly(false);
+    setBastionFilter('');
     setAssetAvailability('all');
     setFavoriteOnly(false);
     setRunningOnly(false);
@@ -588,6 +592,25 @@ function App() {
             </button>
           </div>
           <div className="select-tools">
+            {routes && (
+              <select
+                aria-label="按堡垒机筛选资产"
+                value={bastionFilter}
+                onChange={(event) => setBastionFilter(event.target.value)}
+              >
+                <option value="">全部堡垒机</option>
+                {bastionFilter && !routes.has(bastionFilter) && (
+                  <option disabled value={bastionFilter}>
+                    已移除：{bastionFilter}
+                  </option>
+                )}
+                {Array.from(routes, ([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               aria-label="资产启用状态"
               value={assetAvailability}
