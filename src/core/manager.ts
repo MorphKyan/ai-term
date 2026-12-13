@@ -38,14 +38,7 @@ export function terminalVisible(status?: SessionStatus) {
   return status === 'ready' || status === 'recovering' || status === 'needs_attention';
 }
 
-type ExecuteArgs = {
-  asset: string;
-  command: string;
-  cwd?: string;
-  leaseToken?: string;
-  requestId?: string;
-  waitMs?: number;
-};
+type BatchArgs = ActionArgs<'subshell_batch'>;
 type Job = {
   operation: Operation;
   frame: CommandFrame;
@@ -78,6 +71,10 @@ type Session = {
   redactor: Redactor;
 };
 type StoredOperation = Operation & { signature?: string; owner?: string };
+
+function publicOperation({ signature: _signature, owner: _owner, ...operation }: StoredOperation) {
+  return operation;
+}
 
 export class Manager extends EventEmitter {
   readonly sessions = new Map<string, Session>();
@@ -852,7 +849,7 @@ export class Manager extends EventEmitter {
     }
   }
   async execute(
-    args: ExecuteArgs,
+    args: ActionArgs<'subshell_exec'>,
     owner: string,
     executionMode: ExecutionMode = 'session',
     touchLease = true,
@@ -996,9 +993,8 @@ export class Manager extends EventEmitter {
     }
     // A batch is one synchronous read. Never retain this snapshot across requests.
     secrets ??= Object.values(this.store.credentials()).map((c) => c.password);
-    const { signature: _signature, owner: _owner, ...publicOperation } = o;
     const result: OperationResult = {
-      ...publicOperation,
+      ...publicOperation(o),
       output: cleanOutput(redact(buf.toString('utf8'), secrets)),
       cursor: cursor + buf.length,
       totalBytes: total,
@@ -1058,18 +1054,7 @@ export class Manager extends EventEmitter {
     if (active() && token && s?.lease?.token === token) result.leaseToken = token;
     return result;
   }
-  async executeSubshellBatch(
-    args: {
-      asset: string;
-      commands: string[];
-      cwd?: string;
-      leaseToken?: string;
-      requestId?: string;
-      stopOnError?: boolean;
-      waitMs?: number;
-    },
-    owner: string,
-  ) {
+  async executeSubshellBatch(args: BatchArgs, owner: string) {
     if (args.leaseToken)
       this.checkLease(this.session(args.asset), args.leaseToken, undefined, false);
     if (!args.commands.length || args.commands.length > 100)
@@ -1132,11 +1117,7 @@ export class Manager extends EventEmitter {
     if (!created.existing) void this.runCommandBatch(created.id!, args, owner);
     return this.wait(created.id!, args.waitMs ?? 30000, created.token);
   }
-  private async runCommandBatch(
-    id: string,
-    args: { asset: string; commands: string[]; cwd?: string; stopOnError?: boolean },
-    owner: string,
-  ) {
+  private async runCommandBatch(id: string, args: BatchArgs, owner: string) {
     const operation = this.operations.get(id)!;
     const group = this.commandBatches.get(id)!;
     const s = this.session(args.asset);
@@ -1458,10 +1439,7 @@ export class Manager extends EventEmitter {
       ),
       webUrl: this.webUrl(),
       portal: this.portalFiles.state(config.bastions),
-      operations: this.recentIds.map((id) => {
-        const { signature: _signature, owner: _owner, ...operation } = this.operations.get(id)!;
-        return operation;
-      }),
+      operations: this.recentIds.map((id) => publicOperation(this.operations.get(id)!)),
     };
   }
   async call(action: string, args: any = {}, owner = 'Agent'): Promise<unknown> {
