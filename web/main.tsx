@@ -200,10 +200,11 @@ function App() {
       else searchInput.current?.focus();
       return;
     }
+    const paging = event.key === 'PageDown' || event.key === 'PageUp';
     if (
       event.key !== 'ArrowDown' &&
       event.key !== 'ArrowUp' &&
-      (fromSearch || (event.key !== 'Home' && event.key !== 'End'))
+      (fromSearch || (!paging && event.key !== 'Home' && event.key !== 'End'))
     )
       return;
     // Follow the rendered filter/sort order without activating a different session.
@@ -215,6 +216,20 @@ function App() {
       : Array.from(rows).findIndex((row) => row === event.currentTarget);
     if (!fromSearch && current < 0) return;
     let next = 0;
+    if (paging) {
+      // Cards vary in height and the narrow layout scrolls horizontally.
+      const list = assetList.current!;
+      const horizontal = getComputedStyle(list).display === 'flex';
+      const span = horizontal ? list.clientWidth : window.innerHeight;
+      const position = (i: number) => rows[i].getBoundingClientRect()[horizontal ? 'left' : 'top'];
+      const origin = position(current);
+      const step = event.key === 'PageDown' ? 1 : -1;
+      next = current;
+      while (next + step >= 0 && next + step <= last) {
+        if (next !== current && Math.abs(position(next + step) - origin) >= span) break;
+        next += step;
+      }
+    }
     if (event.key === 'End') next = last;
     if (event.key === 'ArrowUp') next = fromSearch ? last : Math.max(0, current - 1);
     if (event.key === 'ArrowDown') next = Math.min(last, current + 1);
@@ -535,7 +550,7 @@ function App() {
               ref={searchInput}
               aria-label="搜索资产"
               aria-keyshortcuts="/"
-              title="按 / 聚焦搜索，↑↓ 移到匹配项后按 Enter 切换资产，Esc 返回搜索或清空"
+              title="按 / 聚焦搜索，↑↓ 移到匹配项，PgUp/PgDn 翻页，按 Enter 切换资产，Esc 返回搜索或清空"
               onKeyDown={navigateAssets}
               placeholder="名称、连接名、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}

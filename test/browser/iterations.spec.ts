@@ -1240,3 +1240,36 @@ test('recover a lost reply by exact request ID, not the newest identical command
   await expect(recover).toBeHidden();
   expect(actions).toEqual(['subshell_exec', 'operation_read']);
 });
+
+test('paging moves focus by a screen of matches without opening or selecting assets', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  for (let i = 0; i < 24; i++) {
+    const name = 'group-' + i;
+    state.config.assets.push({ ...state.config.assets[0], name });
+    state.sessions.push({ asset: name, ip: state.config.assets[0].ip, status: 'disconnected' });
+  }
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/?asset=demo');
+  const search = page.getByLabel('搜索资产');
+  await search.fill('group-');
+  const rows = page.locator('.asset-body');
+  await expect(rows).toHaveCount(24);
+  for (const width of [1280, 650]) {
+    await page.setViewportSize({ width, height: 800 });
+    await search.press('ArrowDown');
+    await page.keyboard.press('PageDown');
+    const index = await rows.evaluateAll((items) => items.indexOf(document.activeElement!));
+    expect(index).toBeGreaterThan(1);
+    expect(index).toBeLessThan(23);
+    await page.keyboard.press('PageUp');
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('End');
+    await page.keyboard.press('PageDown');
+    await expect(rows.last()).toBeFocused();
+  }
+  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(page.locator('aside input:checked')).toHaveCount(0);
+});
