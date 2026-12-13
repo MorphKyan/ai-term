@@ -121,6 +121,9 @@ test('CLI checks batch requests offline without echoing commands or starting a d
   assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, '');
   assert.match(JSON.parse(invalid.stderr).error.message, /第 2 条/);
+  const duplicate = check(['true'], '--request-id=fixture-content', '--request-id', 'second');
+  assert.equal(duplicate.status, 1);
+  assert.match(JSON.parse(duplicate.stderr).error.message, /--request-id 只能指定一次/);
   const badRequest = check(['true'], '--request-id=');
   assert.equal(badRequest.status, 1);
   assert.equal(JSON.parse(badRequest.stderr).error.code, 'INVALID_REQUEST');

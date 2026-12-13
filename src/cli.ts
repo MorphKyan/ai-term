@@ -80,6 +80,12 @@ function listFlag(name: 'enabled' | 'occupied', value: string | undefined) {
   throw new ToolError('INVALID_REQUEST', `--${name} 只接受 true 或 false。`);
 }
 
+function executionAction(command: string) {
+  if (command === 'exec') return 'exec';
+  if (command === 'subshell-exec') return 'subshell_exec';
+  if (command === 'subshell-batch') return 'subshell_batch';
+}
+
 async function main() {
   const {
     positionals: p,
@@ -122,21 +128,30 @@ async function main() {
     'commands-file',
     'lease',
     'cwd',
+    'request-id',
   ]) {
     if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
       throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
+  const execution = executionAction(command);
   if (
     v.check &&
-    command !== 'subshell-batch' &&
+    execution !== 'subshell_batch' &&
     (command !== 'config' || !v['config-file']?.trim())
   )
     throw new ToolError(
       'INVALID_REQUEST',
       '--check 仅用于 config --config-file FILE 或 subshell-batch ASSET --commands-file FILE。',
     );
-  if (v.cwd !== undefined && !['exec', 'subshell-exec', 'subshell-batch'].includes(command))
-    throw new ToolError('INVALID_REQUEST', '--cwd 仅用于 exec、subshell-exec 和 subshell-batch。');
+  if (!execution) {
+    for (const name of ['cwd', 'request-id'] as const) {
+      if (v[name] !== undefined)
+        throw new ToolError(
+          'INVALID_REQUEST',
+          `--${name} 仅用于 exec、subshell-exec 和 subshell-batch。`,
+        );
+    }
+  }
   if (v.cwd === '')
     throw new ToolError('INVALID_REQUEST', '--cwd 不能为空。要使用当前目录，请省略 --cwd。');
   if (command !== 'acquire' && v.purpose !== undefined)
@@ -171,40 +186,25 @@ async function main() {
     if (!parsed.success) throw new ToolError('INVALID_REQUEST', '--query 不能超过 200 个字符。');
     action = 'list';
     args = parsed.data;
-  } else if (command === 'exec' || command === 'subshell-exec') {
-    const execution = command === 'exec' ? 'exec' : 'subshell_exec';
-    if (command === 'exec' && !leaseToken)
+  } else if (execution) {
+    if (execution === 'exec' && !leaseToken)
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
+    let input: { command: string } | { commands: unknown };
+    if (execution === 'subshell_batch') {
+      if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
+      if (p.length > 2)
+        throw new ToolError(
+          'INVALID_REQUEST',
+          'subshell-batch 仅接受一个 ASSET，请用 --commands-file FILE 指定命令文件。',
+        );
+      const commandsFile = v['commands-file'];
+      if (!commandsFile?.trim())
+        throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
+      input = { commands: readJsonFile('--commands-file', commandsFile) };
+    } else input = { command: p[2] };
     const parsed = actions[execution].safeParse({
       asset,
-      command: p[2],
-      cwd: v.cwd,
-      leaseToken,
-      requestId: v['request-id'],
-      waitMs,
-    });
-    if (!parsed.success) {
-      const field = parsed.error.issues[0]?.path[0];
-      if (field === 'asset' || field === 'command')
-        throw new ToolError('INVALID_REQUEST', `${command} 需要有效的 ${field.toUpperCase()}。`);
-      throw new ToolError('INVALID_REQUEST', `${command} 参数无效，请使用 --help 检查。`);
-    }
-    action = execution;
-    args = parsed.data;
-  } else if (command === 'subshell-batch') {
-    if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
-    if (p.length > 2)
-      throw new ToolError(
-        'INVALID_REQUEST',
-        'subshell-batch 仅接受一个 ASSET，请用 --commands-file FILE 指定命令文件。',
-      );
-    const commandsFile = v['commands-file'];
-    if (!commandsFile?.trim())
-      throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
-    const commands = readJsonFile('--commands-file', commandsFile);
-    const parsed = actions.subshell_batch.safeParse({
-      asset,
-      commands,
+      ...input,
       cwd: v.cwd,
       leaseToken,
       requestId: v['request-id'],
@@ -219,20 +219,18 @@ async function main() {
             ? `--commands-file 第 ${index + 1} 条命令无效，请提供 1 至 65536 个字符且不含空字符的字符串。`
             : '--commands-file 必须是包含 1 至 100 条命令的 JSON 数组。',
         );
-      throw new ToolError(
-        'INVALID_REQUEST',
-        field === 'asset'
-          ? 'subshell-batch 需要有效的 ASSET。'
-          : 'subshell-batch 参数无效，请使用 --help 检查。',
-      );
+      if (field === 'asset' || field === 'command')
+        throw new ToolError('INVALID_REQUEST', `${command} 需要有效的 ${field.toUpperCase()}。`);
+      throw new ToolError('INVALID_REQUEST', `${command} 参数无效，请使用 --help 检查。`);
     }
     if (v.check) {
+      if (!('commands' in parsed.data)) throw new ToolError('INVALID_REQUEST', '缺少命令数组。');
       process.stdout.write(
         JSON.stringify({ valid: true, commands: parsed.data.commands.length }) + '\n',
       );
       return;
     }
-    action = 'subshell_batch';
+    action = execution;
     args = parsed.data;
   } else if (command === 'acquire') {
     if (p.length > 2)

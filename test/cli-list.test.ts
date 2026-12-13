@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 function run(root: string, ...args: string[]) {
@@ -211,4 +211,36 @@ test('CLI result and wait reject ambiguous operation IDs and ignored options loc
       args: { operationId, waitMs: 0, leaseToken: other },
     },
   );
+});
+
+test('CLI execution modes agree on request identity, directory and wait options', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-execution-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const leaseToken = '00000000-0000-4000-8000-000000000001';
+  const requestId = ' Exact-Request ';
+  const cwd = '/fixture dir';
+  const file = path.join(root, 'input.json');
+  await assert.rejects(
+    run(root, 'list', '--request-id', requestId),
+    (e: Error & { stderr: string }) => {
+      assert.match(e.stderr, /--request-id/);
+      assert.doesNotMatch(e.stderr, /Exact-Request/);
+      return true;
+    },
+  );
+  assert.deepEqual(readdirSync(root), []);
+  writeFileSync(file, JSON.stringify(['fixture']));
+  const options = ['--request-id', requestId, '--cwd', cwd, '--lease', leaseToken, '--wait-ms=0'];
+  const expected = { asset: 'demo', leaseToken, cwd, requestId, waitMs: 0 };
+  for (const action of ['exec', 'subshell_exec', 'subshell_batch']) {
+    const batch = action === 'subshell_batch';
+    const input = batch ? ['--commands-file', file] : ['fixture'];
+    const command = action.replace('_', '-');
+    const { stdout } = await run(root, command, 'demo', ...input, ...options);
+    assert.deepEqual(JSON.parse(stdout), {
+      action,
+      owner: 'CLI',
+      args: { ...expected, ...(batch ? { commands: ['fixture'] } : { command: 'fixture' }) },
+    });
+  }
 });
