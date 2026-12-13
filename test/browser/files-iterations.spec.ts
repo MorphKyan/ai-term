@@ -294,6 +294,30 @@ test('only a confirmed directory change resets both SFTP filters but not sorting
   await expect(panel.getByTitle('child')).toBeVisible();
 });
 
+test('refresh updates a sorted, filtered directory and both totals together', async ({
+  page,
+  request,
+}) => {
+  let current = entries;
+  const panel = await files(page, request, (route, action) =>
+    action === 'list' ? route.fulfill({ json: current }) : undefined,
+  );
+  await panel.getByLabel('文件排序').selectOption('size');
+  await panel.getByLabel('筛选当前目录文件').fill('.TXT');
+  const rows = panel.locator('.file-name');
+  await expect(rows).toHaveText([/omega.txt/, /alpha.txt/]);
+  current = [
+    { ...entries[1], size: 32 },
+    { ...entries[2], size: 8 },
+    { ...entries[2], name: 'hidden', path: '/hidden' },
+  ];
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(rows).toHaveText([/alpha.txt/, /omega.txt/]);
+  await expect(
+    panel.getByText('0 个目录 · 3 个文件 · 共 3 项 · 匹配 2 项 · 匹配文件合计 40 B'),
+  ).toBeVisible();
+});
+
 test('copy directory copies the confirmed path, not a typed unsaved path', async ({
   page,
   request,

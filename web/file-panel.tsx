@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
@@ -475,17 +475,28 @@ export function FilePanel({
     });
   }
   const term = filter.trim().toLowerCase();
-  const visible = entries
-    .filter(
-      (entry) =>
-        (entryType === 'all' || fileKind(entry.type) === entryType) &&
-        (!term || entry.name.toLowerCase().includes(term)),
-    )
-    .sort((a, b) => compareEntries(a, b, sortOrder));
+  const sorted = useMemo(
+    () => entries.slice().sort((a, b) => compareEntries(a, b, sortOrder)),
+    [entries, sortOrder],
+  );
   const isFiltered = Boolean(term || entryType !== 'all');
-  const totalSize = fileSizeSummary(visible);
-  const counts = { directory: 0, file: 0, link: 0, other: 0 };
-  for (const entry of entries) counts[fileKind(entry.type)]++;
+  const visible = useMemo(
+    () =>
+      isFiltered
+        ? sorted.filter(
+            (entry) =>
+              (entryType === 'all' || fileKind(entry.type) === entryType) &&
+              (!term || entry.name.toLowerCase().includes(term)),
+          )
+        : sorted,
+    [sorted, isFiltered, entryType, term],
+  );
+  const totalSize = useMemo(() => fileSizeSummary(visible), [visible]);
+  const counts = useMemo(() => {
+    const result = { directory: 0, file: 0, link: 0, other: 0 };
+    for (const entry of entries) result[fileKind(entry.type)]++;
+    return result;
+  }, [entries]);
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
