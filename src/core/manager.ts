@@ -854,6 +854,30 @@ export class Manager extends EventEmitter {
       this.change(s);
     });
   }
+  private operationDraft(
+    s: Session,
+    args: ActionArgs<'subshell_exec'> | BatchArgs,
+    owner: string,
+    executionMode: ExecutionMode,
+    signature: string,
+  ): StoredOperation {
+    const batch = 'commands' in args;
+    return {
+      id: randomUUID(),
+      executionMode,
+      asset: args.asset,
+      command: this.safe(s, batch ? args.commands.join('\n') : args.command),
+      cwd: args.cwd,
+      ...(batch ? { kind: 'batch', steps: [] } : {}),
+      status: 'running',
+      exitCode: null,
+      createdAt: Date.now(),
+      requestId: args.requestId,
+      outputDropped: false,
+      signature,
+      owner,
+    };
+  }
   private recordOperation(operation: StoredOperation) {
     const { id } = operation;
     // Like Map.set, replacing a restored record must not move it to the front.
@@ -953,21 +977,8 @@ export class Manager extends EventEmitter {
       }
       // Capture yields; expiry or takeover must not authorize a stale write.
       this.checkLease(s, token!, undefined, false);
-      const id = randomUUID();
-      const operation = {
-        id,
-        executionMode,
-        asset: args.asset,
-        command: this.safe(s, args.command),
-        cwd: args.cwd,
-        status: 'running' as const,
-        exitCode: null,
-        createdAt: Date.now(),
-        requestId: args.requestId,
-        outputDropped: false,
-        signature,
-        owner,
-      };
+      const operation = this.operationDraft(s, args, owner, executionMode, signature);
+      const { id } = operation;
       const framing = makeCommand(args.command, args.cwd, executionMode);
       const job: Job = {
         operation,
@@ -1144,22 +1155,7 @@ export class Manager extends EventEmitter {
         throw new ToolError('TERMINAL_BUSY', '终端未就绪。');
       }
       this.checkLease(s, token!, undefined, false);
-      const operation: Operation & { owner: string; signature: string } = {
-        id: randomUUID(),
-        executionMode: 'subshell',
-        asset: args.asset,
-        command: this.safe(s, args.commands.join('\n')),
-        cwd: args.cwd,
-        kind: 'batch',
-        steps: [],
-        status: 'running',
-        exitCode: null,
-        createdAt: Date.now(),
-        requestId: args.requestId,
-        outputDropped: false,
-        owner,
-        signature,
-      };
+      const operation = this.operationDraft(s, args, owner, 'subshell', signature);
       this.recordOperation(operation);
       this.commandBatches.set(operation.id, { token: token!, autoLease: !args.leaseToken });
       this.store.saveOperation(operation);
