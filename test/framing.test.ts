@@ -60,3 +60,22 @@ test('output cleaning retains ANSI state across chunks', () => {
     );
   }
 });
+
+test('frame buffering preserves UTF-8 output when the retained tail splits a surrogate pair', () => {
+  const { begin, end } = makeCommand('true');
+  const payload = '中文🌍𠮷'.repeat(24);
+  for (let split = 0; split <= payload.length; split++) {
+    const chunks: Buffer[] = [];
+    const exits: number[] = [];
+    const frame = new CommandFrame(
+      begin,
+      end,
+      (text) => chunks.push(Buffer.from(text)),
+      (code) => exits.push(code),
+    );
+    frame.push(begin + '\n' + payload.slice(0, split));
+    frame.push(payload.slice(split) + '\n' + end + ':0\n');
+    assert.equal(Buffer.concat(chunks).toString(), payload, `split ${split}`);
+    assert.deepEqual(exits, [0]);
+  }
+});

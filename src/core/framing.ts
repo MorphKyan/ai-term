@@ -103,8 +103,10 @@ export class CommandFrame {
       this.complete(Number(finish[1]));
       return;
     }
-    const keep = this.end.length + 16;
+    let keep = this.end.length + 16;
     if (this.pending.length > keep) {
+      // Each emitted chunk is encoded independently. Keep surrogate pairs together.
+      if (this.pending.codePointAt(this.pending.length - keep - 1)! > 0xffff) keep++;
       this.output(this.pending.slice(0, -keep));
       this.pending = this.pending.slice(-keep);
     }
