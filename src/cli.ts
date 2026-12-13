@@ -109,18 +109,14 @@ const executionActions = new Map<string, 'exec' | 'subshell_exec' | 'subshell_ba
   ['subshell-batch', 'subshell_batch'],
 ]);
 
+const leaseSessionCommands = ['confirm', 'renew', 'release', 'send', 'key', 'read'] as const;
 const sessionCommands = [
+  ...leaseSessionCommands,
   'watch',
   'connect',
   'reconnect',
   'takeover',
-  'release',
-  'renew',
   'close',
-  'confirm',
-  'send',
-  'key',
-  'read',
   'import',
 ] as const;
 
@@ -184,17 +180,7 @@ async function main() {
   const executionCommands = [...executionActions.keys()];
   onlyFor(['cwd', 'request-id'], ...executionCommands);
   onlyFor(['wait-ms'], 'wait', ...executionCommands);
-  onlyFor(
-    ['lease'],
-    'confirm',
-    'renew',
-    'release',
-    'send',
-    'key',
-    'read',
-    'wait',
-    ...executionCommands,
-  );
+  onlyFor(['lease'], ...leaseSessionCommands, 'wait', ...executionCommands);
   onlyFor(['cursor'], 'read', 'result');
   onlyFor(['query', 'enabled', 'occupied'], 'list');
   onlyFor(['purpose'], 'acquire');
@@ -256,6 +242,8 @@ async function main() {
   const direct = operation ?? sessionCommands.find((name) => name === command);
   const asset = p[1];
   const leaseToken = v.lease;
+  if ((execution === 'exec' || direct === 'key') && !leaseToken)
+    throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
   let action: string;
   let args: Record<string, unknown> = {};
   if (command === 'start' || command === 'status') action = 'state';
@@ -270,8 +258,6 @@ async function main() {
     action = 'list';
     args = parsed.data;
   } else if (execution) {
-    if (execution === 'exec' && !leaseToken)
-      throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
     let input: { command: string } | { commands: unknown };
     if (execution === 'subshell_batch') {
       if (!asset?.trim()) invalidRequest('subshell-batch 需要指定 ASSET。');
@@ -319,8 +305,6 @@ async function main() {
     action = 'acquire';
     args = parsed.data;
   } else if (direct) {
-    if (direct === 'key' && !leaseToken)
-      throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
     const target = operation ? 'OPERATION ID' : 'ASSET（资产名或资产名~标签）';
     const invalidTarget = `${command} 需要且仅接受一个有效的 ${target}。`;
     const field = direct === 'key' ? 'KEY' : direct === 'send' ? 'TEXT' : undefined;
