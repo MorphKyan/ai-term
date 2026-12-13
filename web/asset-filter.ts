@@ -22,8 +22,11 @@ export function matchingSession(
   );
   // A pasted connection key should open that shell, not a busy sibling
   // whose longer key or command also contains it. Keep bare asset ranking.
-  const key = query.trim();
-  if (key.includes('~')) {
+  const term = query.trim();
+  if (term && term.toLowerCase() !== a.name.toLowerCase()) {
+    // Accept a short label with or without its separator (log, ~log, demo~log).
+    const key =
+      term.includes('~') && !term.startsWith('~') ? term : a.name + '~' + term.replace(/^~/, '');
     const folded = key.toLowerCase();
     const exact =
       matching.find((row) => row.asset === key) ??

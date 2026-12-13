@@ -38,3 +38,18 @@ test('exact labeled targets beat running prefix matches only when eligible', () 
     target,
   );
 });
+
+test('exact short labels beat busy prefix matches without changing asset-wide searches', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
+  const target: SessionView = { asset: 'demo~log', ip: asset.ip, status: 'ready', connected: true };
+  const running = { ...target, asset: 'demo~logs', activeOperation: 'job' };
+  const rows = [running, target];
+  const filters = { connectedOnly: true, runningOnly: false, occupiedOnly: false };
+  for (const query of ['log', ' ~LOG ']) {
+    assert.equal(matchingSession(asset, rows, { ...filters, query }), target);
+    assert.equal(matchingSession(asset, rows, { ...filters, query, runningOnly: true }), running);
+  }
+  const sameName = { ...target, asset: 'demo~demo' };
+  assert.equal(matchingSession(asset, [running, sameName], { ...filters, query: 'DEMO' }), running);
+  assert.equal(matchingSession(asset, rows, { ...filters, query: 'lo' }), running);
+});
