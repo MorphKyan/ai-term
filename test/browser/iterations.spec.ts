@@ -475,6 +475,55 @@ test('terminal accepts valid output after malformed frames', async ({ page, requ
   expect(errors).toEqual([]);
 });
 
+test('a stalled terminal handshake retries without waiting for a close event', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    let attempts = 0;
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(target, args) {
+        if (!String(args[0]).endsWith('/terminal/demo')) return Reflect.construct(target, args);
+        document.body.dataset.attempts = String(++attempts);
+        if (attempts === 1) {
+          return {
+            readyState: target.CONNECTING,
+            close() {
+              document.body.dataset.cancelled = 'yes';
+            },
+          };
+        }
+        const socket = {
+          readyState: target.OPEN,
+          send() {},
+          close() {},
+          onopen: () => {},
+          onmessage: (_event: MessageEvent) => {},
+        };
+        queueMicrotask(() => {
+          socket.onopen();
+          const data = JSON.stringify({ type: 'snapshot', text: 'monitor resumed' });
+          socket.onmessage(new MessageEvent('message', { data }));
+        });
+        return socket;
+      },
+    });
+  });
+  await page.goto('/');
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-attempts', '1');
+  await page.clock.fastForward(15100);
+  expect(await body.getAttribute('data-cancelled')).toBe('yes');
+  expect(await body.getAttribute('data-attempts')).toBe('1');
+  await page.clock.fastForward(1100);
+  await expect(page.getByTestId('terminal')).toContainText('monitor resumed');
+  await expect(page.locator('.terminal-title')).toContainText('只读监控');
+  await page.clock.fastForward(16000);
+  expect(await body.getAttribute('data-attempts')).toBe('2');
+});
+
 test('a rapidly dropping terminal connection backs off its next automatic retry', async ({
   page,
   request,

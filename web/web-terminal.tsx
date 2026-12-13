@@ -49,6 +49,7 @@ export function WebTerminal({
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/terminal/${encodeURIComponent(asset)}`;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
+    let connectionTimer: number | undefined;
     let reconnectDelay = 1000;
     let lastSize: { cols: number; rows: number } | undefined;
     const resize = () => {
@@ -74,15 +75,16 @@ export function WebTerminal({
     const connect = () => {
       if (socket && socket.readyState < WebSocket.CLOSING) return;
       clearTimeout(retry);
+      clearTimeout(connectionTimer);
       const connection = new WebSocket(url);
       socket = connection;
       onConnection(false);
       syncInput();
       connection.onopen = () => {
         if (socket !== connection) return;
-        const healthySocket = connection;
-        window.setTimeout(() => {
-          if (socket === healthySocket && healthySocket.readyState === WebSocket.OPEN)
+        clearTimeout(connectionTimer);
+        connectionTimer = window.setTimeout(() => {
+          if (socket === connection && connection.readyState === WebSocket.OPEN)
             reconnectDelay = 1000;
         }, 5000);
         syncInput();
@@ -115,13 +117,22 @@ export function WebTerminal({
         if (message.type === 'error' && typeof message.message === 'string')
           report(message.message);
       };
-      connection.onclose = () => {
+      const disconnected = () => {
         if (socket !== connection) return;
+        clearTimeout(connectionTimer);
+        socket = undefined;
         syncInput();
         onConnection(false);
         retry = window.setTimeout(connect, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 8000);
       };
+      connection.onclose = disconnected;
+      connectionTimer = window.setTimeout(() => {
+        if (socket !== connection || connection.readyState !== WebSocket.CONNECTING) return;
+        // Invalidate first: close() may deliver its event after the next attempt starts.
+        disconnected();
+        connection.close();
+      }, 15_000);
     };
     const resume = () => {
       if (!document.hidden) connect();
@@ -141,6 +152,7 @@ export function WebTerminal({
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('online', resume);
       clearTimeout(retry);
+      clearTimeout(connectionTimer);
       syncInputRef.current = undefined;
       setFont.current = undefined;
       observer.disconnect();
