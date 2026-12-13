@@ -32,6 +32,45 @@ test('new asset defaults to disabled but can explicitly opt into connections', a
   await expect(enabled).toBeChecked();
 });
 
+test('discarded additions and failed switch saves leave the original configuration intact', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const attempts: unknown[] = [];
+  await page.route('**/api/rpc', (route) => {
+    attempts.push(route.request().postDataJSON().args.config.assets);
+    return route.fulfill({
+      status: 400,
+      json: { ok: false, error: { code: 'BUSY', message: '保存被拒绝' } },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '添加资产' }).click();
+  await page.getByLabel('服务器名称').fill('discard');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: '不保存' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'staging']);
+  const all = page.getByRole('switch', { name: '全部资产连接' });
+  const staging = page.getByRole('switch', { name: '连接开关 staging' });
+  await all.click();
+  await expect(page.getByRole('alert')).toContainText('保存被拒绝');
+  await expect(all).not.toBeChecked();
+  await expect(staging).not.toBeChecked();
+  const demo = page.getByRole('switch', { name: '连接开关 demo' });
+  await demo.click();
+  await expect(demo).toBeEnabled();
+  await expect(demo).toBeChecked();
+  const [first, second] = state.config.assets;
+  expect(attempts).toEqual([
+    [
+      { ...first, enabled: true },
+      { ...second, enabled: true },
+    ],
+    [{ ...first, enabled: false }, second],
+  ]);
+});
+
 test('a bastion with configured assets cannot be deleted accidentally', async ({
   page,
   request,

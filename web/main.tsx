@@ -443,20 +443,15 @@ function App() {
     },
     [],
   );
-  function openConfig(index?: number, add = false) {
+  function openConfig(index?: number | 'new') {
     if (!state) return;
-    const draft = structuredClone(state.config);
-    if (add) {
-      index = draft.assets.length;
-      draft.assets.push({ name: '', ip: '', bastion: draft.bastions[0]?.id ?? '', enabled: false });
+    const initial = { ...state.config };
+    if (index === 'new') {
+      index = initial.assets.length;
+      const blank = { name: '', ip: '', bastion: initial.bastions[0]?.id ?? '', enabled: false };
+      initial.assets = [...initial.assets, blank];
     }
-    setModal({
-      kind: 'config',
-      initial: draft,
-      revision: state.configRevision,
-      index,
-      closeRequest: 0,
-    });
+    setModal({ kind: 'config', initial, revision: state.configRevision, index, closeRequest: 0 });
   }
   async function saveAndRefresh(config: Config, expectedRevision: string) {
     await call('config_save', { config, expectedRevision });
@@ -472,11 +467,12 @@ function App() {
     }
   }
   function setEnabled(enabled: boolean, name?: string) {
-    const config = structuredClone(state!.config);
-    for (const a of config.assets) if (name === undefined || name === a.name) a.enabled = enabled;
-    return perform(async () => {
-      await saveAndRefresh(config, state!.configRevision);
-    });
+    if (!state) return;
+    const { config, configRevision } = state;
+    const assets = config.assets.map((a) =>
+      name === undefined || a.name === name ? { ...a, enabled } : a,
+    );
+    return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
   }
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
@@ -630,7 +626,7 @@ function App() {
                 {state.config.assets.length}
               </span>
             </h2>
-            <button onClick={() => openConfig(undefined, true)}>添加资产</button>
+            <button onClick={() => openConfig('new')}>添加资产</button>
           </div>
           <div className="asset-search">
             <input
