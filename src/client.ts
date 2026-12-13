@@ -21,83 +21,6 @@ const rpcEnvelope = z.discriminatedUnion('ok', [
   }),
 ]);
 
-export function rpc(
-  action: string,
-  args: unknown = {},
-  owner = 'CLI',
-  store = new Store(),
-): Promise<any> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let submitted = false;
-    function fail(error: ToolError) {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    }
-    function disconnected() {
-      fail(new ToolError('RPC_CONNECTION_LOST', '后台回执连接中断，操作结果未知，请先核对状态。'));
-    }
-    const req = http.request(
-      {
-        socketPath: store.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      },
-      (res) => {
-        submitted = true;
-        let text = '';
-        res.setEncoding('utf8');
-        res.on('error', disconnected);
-        res.on('aborted', disconnected);
-        res.on('close', disconnected);
-        if (res.statusCode === 413)
-          fail(new ToolError('RPC_REQUEST_TOO_LARGE', '后台请求超过 1 MiB 限制。'));
-        res.on('data', (chunk) => {
-          if (!settled) text += chunk;
-        });
-        res.on('end', () => {
-          if (settled) return;
-          try {
-            const reply = rpcEnvelope.parse(JSON.parse(text));
-            // The local daemon only returns complete successful RPC results on HTTP 200.
-            if (reply.ok && res.statusCode !== 200) throw new Error('Unexpected RPC status');
-            if (!reply.ok) {
-              const { code, message, details } = reply.error;
-              return fail(new ToolError(code, message, details));
-            }
-            settled = true;
-            resolve(reply.result);
-          } catch {
-            fail(
-              new ToolError(
-                'INVALID_RPC_RESPONSE',
-                '后台回执格式无效，操作结果未知，请先核对状态。',
-              ),
-            );
-          }
-        });
-      },
-    );
-    req.on('finish', () => {
-      submitted = true;
-    });
-    req.on('error', (error: NodeJS.ErrnoException) => {
-      // Only a missing or refused socket can signal daemon startup or shutdown.
-      if (!submitted && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED'))
-        return fail(new ToolError('DAEMON_UNAVAILABLE', '后台未运行。'));
-      disconnected();
-    });
-    req.on('close', disconnected);
-    req.setTimeout(70000, () => {
-      if (settled) return;
-      disconnected();
-      req.destroy();
-    });
-    req.end(JSON.stringify({ action, args, owner }));
-  });
-}
 const byteCount = z.int().nonnegative();
 const streamFrame = z.union([
   z.strictObject({
@@ -125,6 +48,15 @@ interface StreamOptions {
   signal?: AbortSignal;
   progress?: (value: SftpProgress) => void;
 }
+export function rpc(
+  action: string,
+  args: unknown = {},
+  owner = 'CLI',
+  store = new Store(),
+): Promise<any> {
+  return post(action, args, owner, store);
+}
+
 export function streamRpc(
   action: 'sftp',
   args: unknown,
@@ -132,15 +64,33 @@ export function streamRpc(
   options: StreamOptions = {},
   store = new Store(),
 ): Promise<unknown> {
-  return new Promise((resolve, reject) => {
+  return post(action, args, owner, store, options);
+}
+
+// Both transports submit once and settle once. Only the stream accepts progress frames.
+function post(action: string, args: unknown, owner: string, store: Store, options?: StreamOptions) {
+  return new Promise<unknown>((resolve, reject) => {
     let settled = false;
+    let submitted = false;
     function fail(error: unknown) {
       if (settled) return;
       settled = true;
       reject(error);
     }
+    function finish(reply: z.infer<typeof rpcEnvelope>) {
+      if (!reply.ok) {
+        const { code, message, details } = reply.error;
+        return fail(new ToolError(code, message, details));
+      }
+      settled = true;
+      resolve(reply.result);
+    }
     function disconnected() {
       if (settled) return;
+      if (!options)
+        return fail(
+          new ToolError('RPC_CONNECTION_LOST', '后台回执连接中断，操作结果未知，请先核对状态。'),
+        );
       // A fully buffered response can close without HTTP emitting the request's AbortError.
       if (options.signal?.aborted)
         return fail(
@@ -154,14 +104,44 @@ export function streamRpc(
     const req = http.request(
       {
         socketPath: store.socketPath,
-        path: '/stream',
+        path: options ? '/stream' : '/rpc',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: options.signal,
+        signal: options?.signal,
       },
       (res) => {
-        let pending = '';
+        submitted = true;
         res.setEncoding('utf8');
+        res.on('error', disconnected);
+        res.on('aborted', disconnected);
+        res.on('close', disconnected);
+        if (!options) {
+          let text = '';
+          if (res.statusCode === 413)
+            fail(new ToolError('RPC_REQUEST_TOO_LARGE', '后台请求超过 1 MiB 限制。'));
+          res.on('data', (chunk) => {
+            if (!settled) text += chunk;
+          });
+          res.on('end', () => {
+            if (settled) return;
+            try {
+              const reply = rpcEnvelope.parse(JSON.parse(text));
+              // The local daemon only returns complete successful RPC results on HTTP 200.
+              if (reply.ok && res.statusCode !== 200) throw new Error('Unexpected RPC status');
+              finish(reply);
+            } catch {
+              fail(
+                new ToolError(
+                  'INVALID_RPC_RESPONSE',
+                  '后台回执格式无效，操作结果未知，请先核对状态。',
+                ),
+              );
+            }
+          });
+          return;
+        }
+        res.on('end', disconnected);
+        let pending = '';
         res.on('data', (chunk: string) => {
           if (settled) return;
           try {
@@ -181,27 +161,27 @@ export function streamRpc(
                 options.progress?.(message.progress);
                 continue;
               }
-              if (!message.ok) {
-                const { code, message: text, details } = message.error;
-                return fail(new ToolError(code, text, details));
-              }
-              settled = true;
-              return resolve(message.result);
+              return finish(message);
             }
           } catch (error) {
             fail(error);
             req.destroy();
           }
         });
-        res.on('error', disconnected);
-        res.on('aborted', disconnected);
-        res.on('close', disconnected);
-        res.on('end', disconnected);
       },
     );
-    req.on('error', fail);
+    req.on('finish', () => {
+      submitted = true;
+    });
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      if (options) return fail(error);
+      // Only a missing or refused socket can signal daemon startup or shutdown.
+      if (!submitted && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED'))
+        return fail(new ToolError('DAEMON_UNAVAILABLE', '后台未运行。'));
+      disconnected();
+    });
     req.on('close', disconnected);
-    req.setTimeout(600_000, () => {
+    req.setTimeout(options ? 600_000 : 70_000, () => {
       if (settled) return;
       disconnected();
       req.destroy();
@@ -209,6 +189,7 @@ export function streamRpc(
     req.end(JSON.stringify({ action, args, owner }));
   });
 }
+
 export async function ensureDaemon() {
   const store = new Store();
   try {
