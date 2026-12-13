@@ -560,7 +560,7 @@ function App() {
     () => selectInventory(order, groups, filters, requiredFavorites),
     [order, groups, filters, requiredFavorites],
   );
-  const { checked, visibleSelection, hiddenSelection } = useMemo(
+  const { checked, visibleSelection, hiddenSelection, allVisible, toggleVisible } = useMemo(
     () => batchSelection(enabledNames, selected),
     [enabledNames, selected],
   );
@@ -718,19 +718,8 @@ function App() {
             <button type="button" aria-pressed={sortAssets} onClick={toggleAssetSort}>
               按名称排序
             </button>
-            <button
-              disabled={!enabledNames.length}
-              onClick={() => {
-                setSelected(
-                  visibleSelection.length === enabledNames.length
-                    ? hiddenSelection
-                    : [...hiddenSelection, ...enabledNames],
-                );
-              }}
-            >
-              {visibleSelection.length && visibleSelection.length === enabledNames.length
-                ? '清空'
-                : '全选'}
+            <button disabled={!enabledNames.length} onClick={() => setSelected(toggleVisible())}>
+              {allVisible ? '清空' : '全选'}
               {filtering ? '匹配项' : ''}
             </button>
             <button

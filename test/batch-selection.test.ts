@@ -19,6 +19,19 @@ test('a filter hiding every check yields no batch targets', () => {
   assert.deepEqual(hiddenSelection, ['one', 'two']);
 });
 
+test('select all toggles only the visible eligible scope, preserving hidden checks', () => {
+  const names = ['z', 'a'];
+  const some = batchSelection(names, ['a', 'hidden']);
+  assert.equal(some.allVisible, false);
+  const all = batchSelection(names, some.toggleVisible());
+  assert.equal(all.allVisible, true);
+  assert.deepEqual(all.visibleSelection, names);
+  assert.deepEqual(all.toggleVisible(), ['hidden']);
+  const none = batchSelection([], all.toggleVisible());
+  assert.equal(none.allVisible, false);
+  assert.deepEqual(none.toggleVisible(), ['hidden']);
+});
+
 test('completed batches distinguish skipped and occupied targets without losing details', () => {
   const results = [
     { asset: 'a', outcome: '已连接' },

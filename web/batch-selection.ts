@@ -9,17 +9,23 @@ export function retainEnabled(selected: string[], assets: readonly Asset[]) {
   return selected.every(eligible) ? selected : selected.filter(eligible);
 }
 
-// Batch login follows the displayed order, not the order in which boxes were checked.
+// Submit visible names in display order; the daemon schedules them in configuration order.
 export function batchSelection(enabledNames: readonly string[], selected: readonly string[]) {
   const checked = new Set(selected);
-  if (!checked.size) return { checked, visibleSelection: [], hiddenSelection: [] };
   // Index the matching checks, not every unselected asset in the inventory.
-  const visibleSelection = enabledNames.filter((name) => checked.has(name));
-  const visible = new Set(visibleSelection);
+  const visibleSelection = checked.size ? enabledNames.filter((name) => checked.has(name)) : [];
+  const hiddenSelection: string[] = [];
+  if (checked.size) {
+    const visible = new Set(visibleSelection);
+    for (const name of selected) if (!visible.has(name)) hiddenSelection.push(name);
+  }
+  const allVisible = enabledNames.length > 0 && visibleSelection.length === enabledNames.length;
   return {
     checked,
     visibleSelection,
-    hiddenSelection: selected.filter((name) => !visible.has(name)),
+    hiddenSelection,
+    allVisible,
+    toggleVisible: () => (allVisible ? hiddenSelection : [...hiddenSelection, ...enabledNames]),
   };
 }
 
