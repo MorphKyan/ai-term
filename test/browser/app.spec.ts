@@ -55,6 +55,8 @@ test('slash focuses asset search and Escape clears its query', async ({ page }) 
   await page.goto('/');
   const search = page.getByLabel('搜索资产');
   await expect(search).toBeVisible();
+  await page.locator('body').dispatchEvent('keydown', { key: '/', keyCode: 229 });
+  await expect(search).not.toBeFocused();
   await page.keyboard.press('/');
   await expect(search).toBeFocused();
   await search.fill('no-matching-test-asset');
@@ -369,6 +371,7 @@ test('Escape during IME composition leaves the asset draft and focus intact', as
   const name = modal.getByLabel('服务器名称');
   await name.fill('草稿');
   await name.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  await name.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 });
   await expect(modal.getByRole('alert')).toHaveCount(0);
   await expect(name).toBeFocused();
   await expect(name).toHaveValue('草稿');

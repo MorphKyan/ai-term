@@ -29,6 +29,11 @@ const terminalFontKey = 'aiterm:terminalFont';
 const terminalFontSizes = [11, 13, 15, 17, 19];
 const defaultTerminalFont = 13;
 
+function isImeKey(event: KeyboardEvent) {
+  // Some browsers report only 229 on the first or last key of a composition.
+  return event.isComposing || event.keyCode === 229;
+}
+
 function readTerminalFont(): number {
   try {
     const saved = localStorage.getItem(terminalFontKey);
@@ -148,7 +153,7 @@ function App() {
       if (
         modal ||
         event.defaultPrevented ||
-        event.isComposing ||
+        isImeKey(event) ||
         event.repeat ||
         event.key !== '/' ||
         event.altKey ||
@@ -172,8 +177,7 @@ function App() {
   function navigateAssets(event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) {
     if (
       event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229 ||
+      isImeKey(event.nativeEvent) ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -1067,7 +1071,7 @@ function App() {
                 }
                 return;
               }
-              if (event.key !== 'Escape' || event.nativeEvent.isComposing || busy) return;
+              if (event.key !== 'Escape' || isImeKey(event.nativeEvent) || busy) return;
               event.preventDefault();
               if (modal === 'config') setCloseRequest((n) => n + 1);
               else setModal(undefined);
