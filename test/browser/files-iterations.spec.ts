@@ -1339,3 +1339,31 @@ test('editor labels and stop warning expose direction changes but send the origi
   expect(warning).toContain(label);
   await expect.poll(() => stops).toEqual([remotePath]);
 });
+
+test('retry and back labels expose invisible directory characters without changing the path', async ({
+  page,
+  request,
+}) => {
+  const paths: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    paths.push(path);
+    if (paths.length === 2) return route.fulfill({ status: 503, json: {} });
+  });
+  const raw = '/a\u202eb/c  d';
+  const label = '/"a\\u202eb"/"c␣␣d"';
+  const input = panel.getByLabel('远程目录');
+  await input.fill('/ignored/../.' + raw);
+  await input.press('Enter');
+  const retry = panel.getByRole('button', { name: /重试读取目录/ });
+  await expect(retry).toHaveText('重试读取目录：' + label);
+  await expect(retry).toHaveAttribute('title', label);
+  await retry.click();
+  await expect(input).toHaveValue(raw);
+  await panel.getByRole('button', { name: '根目录' }).click();
+  const back = panel.getByRole('button', { name: '返回上一目录' });
+  await expect(back).toHaveAttribute('title', label);
+  await back.click();
+  await expect(input).toHaveValue(raw);
+  expect(paths).toEqual(['/', raw, raw, '/', raw]);
+});

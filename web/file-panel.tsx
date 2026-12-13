@@ -55,6 +55,14 @@ function readRows<T>(
   }
   return value;
 }
+function directoryPath(target: string) {
+  const parts: string[] = [];
+  for (const part of target.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return '/' + parts.join('/');
+}
 function entryPath(directory: string, name: string) {
   return directory === '/' ? '/' + name : directory + '/' + name;
 }
@@ -417,17 +425,7 @@ export function FilePanel({
   }, []);
   const list = useCallback(
     async (target: string, submittedDraft?: symbol) => {
-      const normalized =
-        '/' +
-        target
-          .split('/')
-          .filter(Boolean)
-          .reduce<string[]>((out, part) => {
-            if (part === '..') out.pop();
-            else if (part !== '.') out.push(part);
-            return out;
-          }, [])
-          .join('/');
+      const normalized = directoryPath(target);
       const signal = listing.current?.signal;
       if (!signal || signal.aborted) return;
       let items: Entry[] | undefined;
@@ -617,6 +615,8 @@ export function FilePanel({
     for (const entry of entries) result[fileKind(entry.type)]++;
     return result;
   }, [entries]);
+  const retryLabel = failedList && pathLabel(failedList.target);
+  const canVisit = Boolean(path.trim()) && path !== dir;
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
@@ -649,8 +649,7 @@ export function FilePanel({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (path.trim() && path !== dir)
-                void visit(path.startsWith('/') ? path : dir + '/' + path);
+              if (canVisit) void visit(path.startsWith('/') ? path : dir + '/' + path);
             }}
           >
             <button
@@ -675,7 +674,7 @@ export function FilePanel({
                 setPath(e.target.value);
               }}
             />
-            <button type="submit" disabled={!!busy || !path.trim() || path === dir}>
+            <button type="submit" disabled={!!busy || !canVisit}>
               打开
             </button>
             <button
@@ -734,7 +733,7 @@ export function FilePanel({
               <button
                 type="button"
                 disabled={!!busy}
-                title={previousDir}
+                title={pathLabel(previousDir)}
                 onClick={() => visit(previousDir)}
               >
                 返回上一目录
@@ -921,10 +920,10 @@ export function FilePanel({
       {online && !busy && failedList && (
         <button
           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-          title={failedList.target}
+          title={retryLabel}
           onClick={() => perform('正在读取目录…', () => list(failedList.target, failedList.draft))}
         >
-          重试读取目录：{failedList.target}
+          重试读取目录：{retryLabel}
         </button>
       )}
       <footer>
