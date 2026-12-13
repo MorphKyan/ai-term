@@ -319,7 +319,12 @@ export function CommandPanel({
               label="已加载输出"
               feedback="已复制当前已加载的输出。"
             />
-            <pre className={wrapOutput ? 'wrap-output' : undefined}>
+            <pre
+              role="region"
+              aria-label="操作输出"
+              tabIndex={0}
+              className={wrapOutput ? 'wrap-output' : undefined}
+            >
               {result.output || '（暂无输出）'}
             </pre>
             {result.message && <p>{result.message}</p>}

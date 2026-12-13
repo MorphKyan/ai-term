@@ -178,7 +178,8 @@ h2 {
   padding: 6px 8px;
   font-size: 11px;
 }
-.asset-search button[aria-pressed='true'] {
+.asset-search button[aria-pressed='true'],
+.result button[aria-pressed='true'] {
   background: #eaf3ef;
   color: #17665d;
   border-color: #85b4a9;
@@ -524,10 +525,16 @@ h1 {
 .last-script summary {
   cursor: pointer;
 }
-.last-script pre,
 .result pre {
+  white-space: pre;
+}
+.last-script pre,
+.result pre.wrap-output {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.last-script pre,
+.result pre {
   background: #f4f7f8;
   padding: 14px;
   border-radius: 7px;
@@ -975,11 +982,6 @@ select:focus-visible {
   .terminal-shell {
     flex: auto;
   }
-}
-
-.result pre.wrap-output {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .file-path {
