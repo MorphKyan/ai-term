@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { actions } from './actions.js';
-import { assetOf, ToolError } from './shared.js';
+import { assetOf, isRemoteFilePath, ToolError } from './shared.js';
 import type { Manager } from './core/manager.js';
 
 async function openEditor(file: string) {
@@ -50,16 +50,25 @@ export function registerFiles(
     reply.header('Cache-Control', 'no-store');
     let dir = '';
     let retained = false;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, shutdown.signal]);
-    const cancel = () => controller.abort();
-    reply.raw.once('close', cancel);
     let detach = () => {};
     try {
       const { asset, leaseToken, action, remotePath } = request.parse(
         JSON.parse(decodeURIComponent(String(req.headers['x-file-request']))),
       );
       const target = manager.webFileTarget(asset, leaseToken);
+      if (action === 'status')
+        return [...edits.values()]
+          .filter((e) => e.token === leaseToken)
+          .map(({ remotePath, status, file }) => ({ remotePath, status, file }));
+      const key = JSON.stringify([leaseToken, remotePath]);
+      if (action === 'stop') {
+        edits.get(key)?.stop();
+        return { ok: true };
+      }
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, shutdown.signal]);
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
       const check = () => {
         signal.throwIfAborted();
         if (manager.webFileTarget(asset, leaseToken) !== target)
@@ -78,15 +87,6 @@ export function registerFiles(
         clearInterval(timer);
         manager.off('change', guard);
       };
-      const key = JSON.stringify([leaseToken, remotePath]);
-      if (action === 'status')
-        return [...edits.values()]
-          .filter((e) => e.token === leaseToken)
-          .map(({ remotePath, status, file }) => ({ remotePath, status, file }));
-      if (action === 'stop') {
-        edits.get(key)?.stop();
-        return { ok: true };
-      }
       let account: string | undefined;
       const run = async (
         op: 'list' | 'upload' | 'download',
@@ -110,13 +110,7 @@ export function registerFiles(
         return result;
       };
       if (action === 'list') return (await run('list')).entries;
-      if (
-        remotePath
-          .split('/')
-          .slice(1)
-          .some((p) => !p || p === '.' || p === '..')
-      )
-        throw new ToolError('PATH', '文件路径无效。');
+      if (!isRemoteFilePath(remotePath)) throw new ToolError('PATH', '文件路径无效。');
       if (action === 'edit' && (pending.has(key) || edits.has(key)))
         throw new ToolError('OPEN', '文件已打开。');
       if (action === 'edit') pending.add(key);

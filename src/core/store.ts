@@ -4,7 +4,13 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Asset, Config, Binding, Operation } from '../shared.js';
-import { ToolError, accountNamePattern, identifierPattern } from '../shared.js';
+import {
+  ToolError,
+  accountNamePattern,
+  identifierPattern,
+  indexAssetIdentities,
+  settingLimits,
+} from '../shared.js';
 
 export function findAsset(assets: Asset[], nameOrIp: string): Asset {
   const named = assets.find((asset) => asset.name === nameOrIp);
@@ -55,17 +61,20 @@ export const configSchema = z
     ),
     assets: z.array(assetSchema),
     maxSshConnections: z.number().int().positive().default(3),
-    leaseSeconds: z.number().int().min(10).max(86400),
-    port: z.number().int().min(1024).max(65535),
+    leaseSeconds: z
+      .number()
+      .int()
+      .min(settingLimits.leaseSeconds.min)
+      .max(settingLimits.leaseSeconds.max),
+    port: z.number().int().min(settingLimits.port.min).max(settingLimits.port.max),
   })
   .superRefine((c, ctx) => {
-    if (
-      new Set(c.assets.map((a) => a.name)).size !== c.assets.length ||
-      new Set(c.bastions.map((b) => b.id)).size !== c.bastions.length
-    )
+    const bastionIds = new Set(c.bastions.map((b) => b.id));
+    const { names, connections } = indexAssetIdentities(c.assets);
+    if (names.size !== c.assets.length || bastionIds.size !== c.bastions.length)
       ctx.addIssue({ code: 'custom', message: 'Names must be unique.' });
     for (const a of c.assets) {
-      if (!c.bastions.some((b) => b.id === a.bastion))
+      if (!bastionIds.has(a.bastion))
         ctx.addIssue({ code: 'custom', message: `Unknown bastion for ${a.name}.` });
       if (a.promptPattern)
         try {
@@ -82,8 +91,7 @@ export const configSchema = z
         } catch {
           ctx.addIssue({ code: 'custom', message: `Invalid portal URL for ${b.id}.` });
         }
-    const keys = c.assets.map((a) => `${a.bastion}:${a.ip}:${a.username ?? ''}`);
-    if (new Set(keys).size !== keys.length)
+    if (connections.size !== c.assets.length)
       ctx.addIssue({
         code: 'custom',
         message: 'Duplicate asset connection identities are not allowed.',
@@ -152,8 +160,13 @@ export class Store {
   config(): Config {
     return configSchema.parse(this.read(this.configPath, defaultConfig));
   }
-  saveConfig(value: unknown): Config {
+  saveConfig(
+    value: unknown,
+    checkAssets?: (assets: readonly Readonly<Asset>[]) => undefined,
+  ): Config {
     const c = configSchema.parse(value);
+    // Run the owner's synchronous guard against exactly the rows that will be written.
+    checkAssets?.(c.assets);
     this.write(this.configPath, c);
     return c;
   }
@@ -179,11 +192,54 @@ export class Store {
     this.write(path.join(this.operationDir, `${o.id}.json`), o);
   }
   operations(): Operation[] {
-    return fs
-      .readdirSync(this.operationDir)
-      .filter((f) => /^[a-f0-9-]+\.json$/.test(f))
-      .map((f) => this.read<Operation | null>(path.join(this.operationDir, f), null))
-      .filter((operation) => operation !== null);
+    const directory = this.operationDir;
+    const operations: Operation[] = [];
+    for (const name of fs.readdirSync(directory)) {
+      if (!/^[a-f0-9-]+\.json$/.test(name)) continue;
+      const operation = this.read<Operation | null>(path.join(directory, name), null);
+      if (operation !== null) operations.push(operation);
+    }
+    return operations;
+  }
+  readOutput(id: string, cursor: number, maxBytes: number, context: { scratch?: Buffer }) {
+    let fd: number;
+    try {
+      fd = fs.openSync(this.outputPath(id), 'r');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { output: '', cursor, totalBytes: 0, truncated: false };
+      throw error;
+    }
+    try {
+      const totalBytes = fs.fstatSync(fd).size;
+      cursor = Math.max(0, Math.min(totalBytes, cursor));
+      const length = Math.min(Math.max(1, maxBytes), 1024 * 1024, totalBytes - cursor);
+      if (!length) return { output: '', cursor, totalBytes, truncated: false };
+      if (!context.scratch || context.scratch.length < length)
+        context.scratch = Buffer.alloc(length);
+      const buf = context.scratch;
+      let bytes = 0;
+      while (bytes < length) {
+        const read = fs.readSync(fd, buf, bytes, length - bytes, cursor + bytes);
+        if (!read) break;
+        bytes += read;
+      }
+      if (cursor + bytes < totalBytes) {
+        let end = bytes;
+        while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
+        if (end > 0 && buf[end - 1] >= 0xc0) end--;
+        if (end > 0) bytes = end;
+      }
+      cursor += bytes;
+      return {
+        output: buf.toString('utf8', 0, bytes),
+        cursor,
+        totalBytes,
+        truncated: cursor < totalBytes,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
   }
   outputPath(id: string) {
     if (!/^[a-f0-9-]+$/.test(id)) throw new ToolError('INVALID_OPERATION', 'Invalid operation ID.');

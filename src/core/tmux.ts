@@ -11,6 +11,22 @@ import { decodeTmuxBytes } from './framing.js';
 const exec = promisify(execFile);
 type SendOptions = { submit?: boolean; bracketedPaste?: boolean };
 
+const keys: Record<string, string> = {
+  'Ctrl-C': 'C-c',
+  'Ctrl-D': 'C-d',
+  'Ctrl-Z': 'C-z',
+  'Ctrl-L': 'C-l',
+  Enter: 'Enter',
+  Tab: 'Tab',
+  Escape: 'Escape',
+  Up: 'Up',
+  Down: 'Down',
+  Left: 'Left',
+  Right: 'Right',
+  Backspace: 'BSpace',
+};
+export const controlKeys = Object.freeze(Object.keys(keys));
+
 export interface TerminalBridge extends EventEmitter {
   readonly ready: Promise<void>;
   close(): void;
@@ -115,20 +131,6 @@ export class Tmux implements Terminal {
     }
   }
   async key(b: Binding, key: string) {
-    const keys: Record<string, string> = {
-      'Ctrl-C': 'C-c',
-      'Ctrl-D': 'C-d',
-      'Ctrl-Z': 'C-z',
-      'Ctrl-L': 'C-l',
-      Enter: 'Enter',
-      Tab: 'Tab',
-      Escape: 'Escape',
-      Up: 'Up',
-      Down: 'Down',
-      Left: 'Left',
-      Right: 'Right',
-      Backspace: 'BSpace',
-    };
     if (!Object.hasOwn(keys, key)) throw new ToolError('INVALID_KEY', 'Unsupported control key.');
     await this.run(b.socket, ['send-keys', '-t', b.pane, keys[key]]);
   }

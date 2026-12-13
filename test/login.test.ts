@@ -1,3 +1,4 @@
+import { actions } from '../src/actions.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -240,4 +241,91 @@ test('a failed portal login does not consume an SSH slot', async (t) => {
   login();
   await manager.ensure('one');
   assert.equal(store.bindings().length, 1);
+});
+
+test('concurrent and stale batch actions cannot skip the next login', async (t) => {
+  const { manager } = await fixture(t, false);
+  const batch = await manager.startBatch(['one', 'two']);
+  await eventually(
+    () => batch.status,
+    (s) => s === 'paused',
+  );
+  const skip = actions.batch_action.parse({ id: batch.id, action: 'skip', expectedIndex: 0 });
+  const first = manager.call('batch_action', skip);
+  await assert.rejects(manager.call('batch_action', skip), { code: 'BATCH_BUSY' });
+  await first;
+  await eventually(
+    () => batch.status,
+    (s) => s === 'paused',
+  );
+  for (const action of ['skip', 'retry', 'cancel']) {
+    await assert.rejects(manager.call('batch_action', { ...skip, action }), {
+      code: 'BATCH_CHANGED',
+    });
+  }
+  assert.equal(batch.index, 1);
+  assert.equal(batch.status, 'paused');
+  assert.deepEqual(batch.results, [{ asset: 'one', outcome: '已跳过' }]);
+  await manager.call('batch_action', { ...skip, expectedIndex: 1, action: 'cancel' });
+  assert.equal(batch.status, 'cancelled');
+});
+
+test('failed close does not record a skip or block a later batch action', async (t) => {
+  const { manager } = await fixture(t, false);
+  const batch = await manager.startBatch(['one']);
+  await eventually(
+    () => batch.status,
+    (s) => s === 'paused',
+  );
+  t.mock.method(
+    manager,
+    'close',
+    async () => {
+      throw new Error('close failed');
+    },
+    { times: 1 },
+  );
+  await assert.rejects(manager.batchAction(batch.id, 'skip'), /close failed/);
+  assert.deepEqual(batch.results, []);
+  assert.equal(batch.index, 0);
+  await manager.batchAction(batch.id, 'skip');
+  await eventually(
+    () => batch.status,
+    (s) => s === 'completed',
+  );
+  assert.equal(batch.results.length, 1);
+});
+
+test('skipping a connecting login does not reconnect the skipped asset', async (t) => {
+  const { manager, gateway } = await fixture(t);
+  gateway.initialScreen = 'Connecting';
+  const batch = await manager.startBatch(['one', 'two']);
+  await eventually(() => gateway.bridges.has('one'), Boolean);
+  gateway.initialScreen = '[tester@local ~]$';
+  await manager.call('batch_action', { id: batch.id, action: 'skip', expectedIndex: 0 });
+  await eventually(
+    () => batch.status,
+    (s) => s === 'completed',
+  );
+  assert.equal(gateway.screens.has('one'), false);
+  assert.deepEqual(batch.results, [
+    { asset: 'one', outcome: '已跳过' },
+    { asset: 'two', outcome: '已连接' },
+  ]);
+});
+
+test('a skip finishing during the queued batch pass still advances the next asset', async (t) => {
+  const { manager } = await fixture(t, false);
+  const failed = await manager.ensure('one');
+  await manager.ensure('two');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.method(manager, 'close', async () => ({ ...failed, status: 'disconnected' }));
+  const starting = manager.startBatch(['one', 'two']);
+  const { id } = manager.state().batches[0];
+  await manager.batchAction(id, 'skip', 0);
+  const batch = await starting;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(batch.index, 1);
+  assert.equal(batch.status, 'paused');
+  assert.deepEqual(batch.results, [{ asset: 'one', outcome: '已跳过' }]);
 });

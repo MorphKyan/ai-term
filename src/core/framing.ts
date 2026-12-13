@@ -5,15 +5,19 @@ import type { ExecutionMode } from '../shared.js';
 export function shellQuote(s: string): string {
   return "'" + s.replaceAll("'", "'\\''") + "'";
 }
+function stripControls(s: string) {
+  // Preserve only tabs and line feeds among ASCII controls, including for CRLF.
+  return s.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+}
 export function cleanOutput(s: string): string {
-  return stripVTControlCharacters(s)
-    .replaceAll('\r\n', '\n')
-    .replace(/\r/g, '')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+  return stripControls(stripVTControlCharacters(s));
 }
 export class OutputCleaner {
   private state: 'text' | 'esc' | 'csi' | 'string' | 'stringEsc' | 'charset' = 'text';
   push(text: string) {
+    // A chunk without ESC may still be part of an earlier control sequence.
+    if (text.length >= 16 && this.state === 'text' && !text.includes('\x1b'))
+      return stripControls(text);
     let output = '';
     for (const char of text) {
       if (this.state === 'text') {
@@ -21,14 +25,10 @@ export class OutputCleaner {
         else if (char === '\n' || char === '\t' || (char.charCodeAt(0) >= 32 && char !== '\x7f'))
           output += char;
       } else if (this.state === 'esc') {
-        this.state =
-          char === '['
-            ? 'csi'
-            : [']', 'P', '^', '_'].includes(char)
-              ? 'string'
-              : ['(', ')', '*', '+', '-', '.', '/'].includes(char)
-                ? 'charset'
-                : 'text';
+        if (char === '[') this.state = 'csi';
+        else if (']P^_'.includes(char)) this.state = 'string';
+        else if ('()*+-./'.includes(char)) this.state = 'charset';
+        else this.state = 'text';
       } else if (this.state === 'csi') {
         if (char >= '@' && char <= '~') this.state = 'text';
       } else if (this.state === 'string') {
@@ -103,8 +103,10 @@ export class CommandFrame {
       this.complete(Number(finish[1]));
       return;
     }
-    const keep = this.end.length + 16;
+    let keep = this.end.length + 16;
     if (this.pending.length > keep) {
+      // Each emitted chunk is encoded independently. Keep surrogate pairs together.
+      if (this.pending.codePointAt(this.pending.length - keep - 1)! > 0xffff) keep++;
       this.output(this.pending.slice(0, -keep));
       this.pending = this.pending.slice(-keep);
     }
@@ -115,6 +117,10 @@ export class CommandFrame {
   }
 }
 
+function octalDigit(byte: number) {
+  return byte >= 48 && byte <= 55;
+}
+
 export function decodeTmuxBytes(data: Buffer): Buffer {
   const bytes = Buffer.allocUnsafe(data.length);
   let length = 0;
@@ -122,12 +128,9 @@ export function decodeTmuxBytes(data: Buffer): Buffer {
     if (
       data[i] === 92 &&
       i + 3 < data.length &&
-      data[i + 1] >= 48 &&
-      data[i + 1] <= 55 &&
-      data[i + 2] >= 48 &&
-      data[i + 2] <= 55 &&
-      data[i + 3] >= 48 &&
-      data[i + 3] <= 55
+      octalDigit(data[i + 1]) &&
+      octalDigit(data[i + 2]) &&
+      octalDigit(data[i + 3])
     ) {
       bytes[length++] = ((data[i + 1] - 48) << 6) | ((data[i + 2] - 48) << 3) | (data[i + 3] - 48);
       i += 3;

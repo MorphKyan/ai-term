@@ -46,6 +46,10 @@ select:focus-visible {
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* Override xterm's injected animation, including application-requested blinking. */
+  .terminal-container .xterm-cursor {
+    animation: none !important;
+  }
   button,
   .switch-track,
   .switch-knob {
@@ -178,7 +182,8 @@ h2 {
   padding: 6px 8px;
   font-size: 11px;
 }
-.asset-search button[aria-pressed='true'] {
+.asset-search button[aria-pressed='true'],
+.result button[aria-pressed='true'] {
   background: #eaf3ef;
   color: #17665d;
   border-color: #85b4a9;
@@ -186,6 +191,17 @@ h2 {
 .asset-empty {
   font-size: 12px;
   color: #627681;
+}
+.asset-empty summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.asset-empty ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  max-height: 9em;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .select-tools {
   display: flex;
@@ -308,6 +324,8 @@ h2 {
   color: #526e7c;
   margin-top: 8px;
 }
+.asset-route,
+.asset-body .asset-target,
 .asset-body .asset-lease {
   overflow-wrap: anywhere;
 }
@@ -373,6 +391,7 @@ h1 {
   font-size: 11px;
 }
 .terminal-shell {
+  position: relative;
   border-radius: 10px;
   overflow: hidden;
   background: #101821;
@@ -390,6 +409,14 @@ h1 {
 .terminal-title > span:first-child {
   color: #698090;
   letter-spacing: 4px;
+}
+.terminal-latest {
+  position: absolute;
+  right: 24px;
+  bottom: 12px;
+  z-index: 5;
+  font-size: 12px;
+  padding: 6px 10px;
 }
 .terminal-container {
   height: clamp(340px, 55dvh, 800px);
@@ -498,13 +525,44 @@ h1 {
   font-size: 12px;
   color: #35585a;
 }
+.result-command {
+  font-size: 12px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.result-command code {
+  display: block;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.result-command summary,
 .last-script summary {
   cursor: pointer;
 }
-.last-script pre,
+.output-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.output-search input {
+  flex: 1 1 230px;
+  min-width: 0;
+}
 .result pre {
+  position: relative;
+  white-space: pre;
+}
+.last-script pre,
+.result pre.wrap-output {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.last-script pre,
+.result pre {
   background: #f4f7f8;
   padding: 14px;
   border-radius: 7px;
@@ -518,6 +576,7 @@ h1 {
   color: #8b7657;
 }
 .history {
+  container-type: inline-size;
   margin-top: 18px;
   background: white;
   border: 1px solid #dfe6eb;
@@ -529,9 +588,9 @@ h1 {
   cursor: pointer;
 }
 .history > button {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 15px;
   width: 100%;
   border: 0;
   border-bottom: 1px solid #e9eff2;
@@ -540,11 +599,32 @@ h1 {
   text-align: left;
   margin-top: 8px;
 }
+.history-id {
+  grid-column: 1 / -1;
+  color: #546b7b;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.history-id span {
+  font-family: monospace;
+}
 .history code {
-  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.history-command {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 480px) {
+  .history > button {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .history code {
+    white-space: normal;
+  }
 }
 .history p {
   font-size: 12px;
@@ -562,16 +642,22 @@ h1 {
   padding: 4px 8px;
   font-size: 11px;
 }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
+.modal-backdrop::backdrop {
   background: #132b3c66;
   backdrop-filter: blur(3px);
+}
+.modal-backdrop[open] {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  color: inherit;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 10;
 }
 .modal {
   width: 460px;
@@ -886,6 +972,23 @@ select:focus-visible {
   color: #586e7e;
   font-size: 12px;
 }
+.files:has(.upload-preview) {
+  overflow: auto;
+}
+.files:has(.upload-preview) > * {
+  flex-shrink: 0;
+}
+.files:has(.upload-preview) .file-list {
+  min-height: 6em;
+}
+.upload-preview p,
+.upload-preview [role='region'] {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  max-height: 4.5em;
+  overflow: auto;
+}
 .file-list {
   flex: 1;
   min-height: 0;
@@ -893,6 +996,19 @@ select:focus-visible {
 }
 .file-list > div {
   border-bottom: 1px solid #edf1f4;
+}
+.file-list > div:has(.file-details) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.file-list > div:has(.file-details) > :first-child {
+  flex-basis: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.file-list .file-details {
+  flex: 0 0 100%;
+  padding-bottom: 6px;
 }
 .file-list button {
   border: 0;
@@ -938,11 +1054,6 @@ select:focus-visible {
   }
 }
 
-.result pre.wrap-output {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .file-path {
   display: flex;
   gap: 4px;
@@ -950,6 +1061,9 @@ select:focus-visible {
   max-height: 65px;
   overflow: auto;
   flex-shrink: 0;
+}
+.file-path select {
+  width: 7em;
 }
 .file-path button {
   max-width: 100%;

@@ -1,16 +1,46 @@
+import { dequal } from 'dequal/lite';
+import { isImeKey } from './keyboard';
+import { onVisibleResume } from './resume';
+import { initialFilters, inventoryOrder, selectInventory } from './asset-filter';
+import { batchReport, batchSelection, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
-import { useEffect, useRef, useState } from 'react';
+import { AssetCards, ConnectionSwitch } from './asset-card';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import { Dialog } from './dialog';
 import { ConfigEditor } from './config-editor';
-import { ToolError, matchesAsset, assetOf, connectionStats, groupSessions } from '../src/shared';
-import { call, takeover } from './rpc';
+import {
+  acceptsTerminalText,
+  batchActive,
+  assetOf,
+  emptySessionGroup,
+  groupSessions,
+  terminalVisible,
+} from '../src/shared';
+import { call, localRequest, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
-import { PortalDialog } from './portal-dialog';
+import { PortalDialog, portalTargetKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
-import { labels } from './status-labels';
-import type { Config, SessionView, Binding, PortalState } from '../src/shared';
-import { parseSnapshot, type Snapshot } from './snapshot';
+import { accountLabel, labels } from './status-labels';
+import type { Batch, Config, PortalState } from '../src/shared';
+import {
+  parseSnapshot,
+  readImportChoices,
+  reconcileWorkspace,
+  type ImportChoice,
+} from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -23,71 +53,260 @@ const stateStreamLabels = {
   reconnecting: '重连中',
   disconnected: '已断开',
 };
-function App() {
-  const [state, setState] = useState<Snapshot>();
-  const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
-  const [query, setQuery] = useState('');
-  const [occupiedOnly, setOccupiedOnly] = useState(false);
-  const [runningOnly, setRunningOnly] = useState(false);
-  const [assetAvailability, setAssetAvailability] = useState('all');
-  const [sortAssets, setSortAssets] = useState(false);
-  const [favoriteOnly, setFavoriteOnly] = useState(false);
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem('aiterm:favorites') ?? '[]');
+const terminalFontKey = 'aiterm:terminalFont';
+const terminalFontSizes = [11, 13, 15, 17, 19];
+const defaultTerminalFont = 13;
+
+function BatchReport({ batch }: { batch: Batch }) {
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState('');
+  const { rows, counts, summary } = useMemo(() => batchReport(batch), [batch]);
+  const filter = counts.has(category) ? category : '';
+  const visible = open ? rows(filter) : [];
+  return (
+    <details className="history" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        上次批量登录：{labels[batch.status]} · {summary}
+      </summary>
+      {open && counts.size > 1 && (
+        <label>
+          筛选结果{' '}
+          <select
+            aria-label="筛选批量登录结果"
+            value={filter}
+            onChange={(event) => setCategory(event.target.value)}
+          >
+            <option value="">全部（{batch.assets.length}）</option>
+            {Array.from(counts, ([label, count]) => (
+              <option key={label} value={label}>
+                {label}（{count}）
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {visible.map((r) => (
+        <p key={r.asset}>
+          {r.asset} · {r.outcome}
+        </p>
+      ))}
+    </details>
+  );
+}
+const BatchHistory = memo(BatchReport, dequal);
+
+function skipAssetShortcut(event: KeyboardEvent) {
+  return event.altKey || event.ctrlKey || event.metaKey || isImeKey(event);
+}
+
+const assetSortKey = 'aiterm:assetSort';
+const favoritesKey = 'aiterm:favorites';
+const noFavorites = new Set<string>();
+
+// Stable handlers must observe the committed rows, never a pending render.
+function useDisplayed<T>(value: T) {
+  const ref = useRef(value);
+  useLayoutEffect(() => {
+    ref.current = value;
+  }, [value]);
+  return ref;
+}
+
+function readPreference<T>(key: string, parse: (value: string | null) => T, fallback: T) {
+  try {
+    return parse(localStorage.getItem(key));
+  } catch {
+    return fallback;
+  }
+}
+
+function writePreference(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readFavorites(fallback: string[] = []) {
+  return readPreference(
+    favoritesKey,
+    (value) => {
+      const saved: unknown = JSON.parse(value ?? '[]');
       return Array.isArray(saved)
         ? saved.filter((entry): entry is string => typeof entry === 'string')
         : [];
-    } catch {
-      return [];
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem('aiterm:favorites', JSON.stringify(favorites));
-    } catch {
-      /* persistence is optional */
-    }
-  }, [favorites]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [tokens, setTokens] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState('');
+    },
+    fallback,
+  );
+}
+
+const filterToggles = [
+  ['favoriteOnly', '只看收藏'],
+  ['connectedOnly', '已连接'],
+  ['runningOnly', '执行中'],
+  ['occupiedOnly', '占用中'],
+] as const;
+
+// A new or restored SSH can be below the fold. Only scroll this grid when the selected
+// card mounts or changes, not on every snapshot while someone browses other sessions.
+function revealConnection(card: HTMLButtonElement | null) {
+  const grid = card?.parentElement;
+  if (!card || !grid) return;
+  const top = grid.getBoundingClientRect().top + grid.clientTop;
+  const bounds = card.getBoundingClientRect();
+  if (bounds.top < top) grid.scrollTop += bounds.top - top;
+  else if (bounds.bottom > top + grid.clientHeight)
+    grid.scrollTop += bounds.bottom - top - grid.clientHeight;
+}
+
+type Modal =
+  | { kind: 'portal' }
+  | { kind: 'config'; initial: Config; revision: string; index?: number | 'new' }
+  | { kind: 'import'; choices: ImportChoice[]; index: number; failure?: string };
+
+function useWorkspaceState() {
+  const [state, setState] = useReducer(reconcileWorkspace, undefined);
+  const streamVersion = useRef(0);
+  const refresh = useCallback(async () => {
+    const before = streamVersion.current;
+    const { response, kind } = await localRequest('/api/state');
+    const next = kind === 'ok' ? parseSnapshot(await response.json()) : undefined;
+    if (!next) throw new Error('invalid snapshot');
+    // Config hashes can repeat and do not cover sessions or operation history.
+    if (streamVersion.current === before) setState(next);
+  }, []);
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
+  useEffect(() => {
+    const events = new EventSource('/api/events');
+    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
+    events.onmessage = (event) => {
+      try {
+        const next = parseSnapshot(JSON.parse(event.data));
+        if (!next) throw new Error('invalid snapshot');
+        clearTimeout(initialTimeout);
+        streamVersion.current++;
+        setState(next);
+        setStateStream('online');
+      } catch {
+        setStateStream('reconnecting');
+      }
+    };
+    events.onerror = () => {
+      clearTimeout(initialTimeout);
+      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
+    };
+    return () => {
+      clearTimeout(initialTimeout);
+      events.onmessage = events.onerror = null;
+      events.close();
+    };
+  }, [connectionAttempt]);
+  function reconnectStateStream() {
+    setStateStream('connecting');
+    setConnectionAttempt((attempt) => attempt + 1);
+  }
+  const retry = (stateStream === 'reconnecting' || stateStream === 'disconnected') && (
+    <button type="button" onClick={reconnectStateStream}>
+      重新连接
+    </button>
+  );
+  return { state, stateStream, retry, refresh };
+}
+
+function App() {
+  const { state, stateStream, retry, refresh } = useWorkspaceState();
+  const [selection, setSelection] = useState(() => ({
+    asset: new URLSearchParams(location.search).get('asset') ?? '',
+  }));
+  const { asset } = selection;
+  const setAsset = useCallback((next: string) => {
+    setSelection({ asset: next });
+  }, []);
+  function followIfStillSelected(next: string) {
+    // Identity distinguishes leaving and returning to the same connection during a request.
+    setSelection((current) => (current === selection ? { asset: next } : current));
+  }
+  const [filters, setFilters] = useState(initialFilters);
+  const { query, bastionFilter, assetAvailability } = filters;
+  const updateFilters = useCallback((change: Partial<typeof initialFilters>) => {
+    setFilters((current) => ({ ...current, ...change }));
+  }, []);
+  function clearAssetFilters() {
+    setFilters(initialFilters);
+  }
+  const [sortAssets, setSortAssets] = useState(() =>
+    readPreference(assetSortKey, (value) => value === 'name', false),
+  );
+  function toggleAssetSort() {
+    setSortAssets(!sortAssets);
+    writePreference(assetSortKey, sortAssets ? null : 'name');
+  }
+  const [favorites, setFavorites] = useState<string[]>(readFavorites);
+  const displayedFavorites = useDisplayed(favorites);
+  const favoriteNames = useMemo(() => new Set(favorites), [favorites]);
+  const localOnly = useRef(false);
+  useEffect(() => {
+    function syncFavorites(event: StorageEvent) {
+      if (!localOnly.current && (event.key === favoritesKey || event.key === null))
+        setFavorites(readFavorites());
+    }
+    window.addEventListener('storage', syncFavorites);
+    return () => window.removeEventListener('storage', syncFavorites);
+  }, []);
+  const toggleFavorite = useCallback(
+    (name: string, marked: boolean) => {
+      // Merge pending cross-tab edits, but toggle what the user actually saw.
+      const local = displayedFavorites.current;
+      const saved = localOnly.current ? local : readFavorites(local);
+      const next = marked
+        ? saved.filter((entry) => entry !== name)
+        : [...new Set([...saved, name])];
+      setFavorites(next);
+      if (!localOnly.current && !writePreference(favoritesKey, JSON.stringify(next)))
+        localOnly.current = true;
+    },
+    [displayedFavorites],
+  );
+  const [selected, setSelected] = useState<string[]>([]);
+  const checkAsset = useCallback((name: string, checked: boolean) => {
+    setSelected((current) =>
+      checked ? [...current, name] : current.filter((item) => item !== name),
+    );
+  }, []);
+  const [tokens, setTokens] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState('');
   const [terminalOnline, setTerminalOnline] = useState(false);
-  const [terminalFont, setTerminalFont] = useState(13);
-  const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
-  const [configIndex, setConfigIndex] = useState<number>();
-  const [configInitial, setConfigInitial] = useState<Config>();
-  const configRevisionAtOpen = useRef<string>(undefined);
-  const [closeRequest, setCloseRequest] = useState(0);
+  const [terminalFont, setTerminalFont] = useState(() =>
+    readPreference(
+      terminalFontKey,
+      (value) => terminalFontSizes.find((size) => String(size) === value) ?? defaultTerminalFont,
+      defaultTerminalFont,
+    ),
+  );
+  function changeTerminalFont(size: number) {
+    setTerminalFont(size);
+    writePreference(terminalFontKey, String(size));
+  }
+  const [modal, setModal] = useState<Modal>();
   const [busy, setBusy] = useState(false);
+  const importLauncher = useRef<HTMLButtonElement>(null);
   const requestPending = useRef(false);
-  const [discovered, setDiscovered] = useState<Binding[]>([]);
-  const [importIndex, setImportIndex] = useState(0);
   const batchRef = useRef('');
   const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
-  const dialog = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!modal) return;
-    const launcher = document.activeElement;
-    dialog.current?.focus();
-    return () => {
-      if (launcher instanceof HTMLElement && launcher.isConnected) launcher.focus();
-    };
-  }, [modal]);
+  const assetList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
         modal ||
         event.defaultPrevented ||
-        event.isComposing ||
         event.repeat ||
         event.key !== '/' ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey
+        skipAssetShortcut(event)
       )
         return;
       const target = event.target;
@@ -102,42 +321,84 @@ function App() {
     }
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
-  }, [modal]);
-  const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
-  const leaseSeconds = state?.config.leaseSeconds ?? 300;
-  useEffect(() => {
-    const events = new EventSource('/api/events');
-    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
-    events.onmessage = (event) => {
-      try {
-        const next = parseSnapshot(JSON.parse(event.data));
-        if (!next) throw new Error('invalid snapshot');
-        clearTimeout(initialTimeout);
-        setState(next);
-        setStateStream('online');
-      } catch {
-        setStateStream('reconnecting');
+  }, [modal?.kind]);
+  const navigateAssets = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+      if (event.defaultPrevented || event.shiftKey || skipAssetShortcut(event.nativeEvent)) return;
+      const fromSearch = event.currentTarget === searchInput.current;
+      if (event.key === 'Escape') {
+        if (fromSearch && !event.currentTarget.value) return;
+        event.preventDefault();
+        if (fromSearch) updateFilters({ query: '' });
+        else searchInput.current?.focus();
+        return;
       }
-    };
-    events.onerror = () => {
-      clearTimeout(initialTimeout);
-      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
-    };
-    return () => {
-      clearTimeout(initialTimeout);
-      events.close();
-    };
-  }, [connectionAttempt]);
+      let key = event.key;
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const list = assetList.current;
+        if (fromSearch || !list || getComputedStyle(list).display !== 'flex') return;
+        key = key === 'ArrowLeft' ? 'ArrowUp' : 'ArrowDown';
+      }
+      const paging = key === 'PageDown' || key === 'PageUp';
+      if (
+        key !== 'ArrowDown' &&
+        key !== 'ArrowUp' &&
+        (fromSearch || (!paging && key !== 'Home' && key !== 'End'))
+      )
+        return;
+      // Follow the rendered order. Arrow keys need only the adjacent card, not the whole list.
+      const list = assetList.current;
+      if (!list) return;
+      const previous = key === 'ArrowUp' || key === 'PageUp';
+      const adjacent = (card: Element) =>
+        previous ? card.previousElementSibling : card.nextElementSibling;
+      const body = (card: Element) => card.querySelector<HTMLButtonElement>('.asset-body');
+      let card: Element | null;
+      if (fromSearch || key === 'Home' || key === 'End') {
+        card = key === 'End' || previous ? list.lastElementChild : list.firstElementChild;
+      } else {
+        const current = event.currentTarget.closest('.asset');
+        if (!current) return;
+        card = adjacent(current) ?? current;
+        if (paging && card !== current) {
+          // Cards vary in height and the narrow layout scrolls horizontally.
+          const horizontal = getComputedStyle(list).display === 'flex';
+          const span = horizontal ? list.clientWidth : window.innerHeight;
+          const axis = horizontal ? 'left' : 'top';
+          const origin = event.currentTarget.getBoundingClientRect()[axis];
+          for (let next = adjacent(card); next; next = adjacent(next)) {
+            const target = body(next);
+            if (!target || Math.abs(target.getBoundingClientRect()[axis] - origin) >= span) break;
+            card = next;
+          }
+        }
+      }
+      const target = card && body(card);
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    },
+    [updateFilters],
+  );
+  const activeBatch = state?.batches.find(batchActive);
+  function controlBatch(action: 'retry' | 'skip' | 'cancel') {
+    if (!activeBatch) return;
+    const { id, index } = activeBatch;
+    return perform(() => call('batch_action', { id, action, expectedIndex: index }));
+  }
+  const config = state?.config;
+  const displayed = useDisplayed(state);
+  const leaseSeconds = config?.leaseSeconds ?? 300;
+  const assets = config?.assets;
+  const assetName = assetOf(asset);
+  const configAsset = useMemo(() => assets?.find((a) => a.name === assetName), [assets, assetName]);
   useEffect(() => {
-    if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
-      setAsset(state.config.assets[0]?.name ?? '');
-    if (state)
-      setSelected((names) =>
-        names.filter((name) =>
-          state.config.assets.some((a) => a.name === name && a.enabled !== false),
-        ),
-      );
-  }, [state, asset]);
+    const fallback = assets?.[0]?.name ?? '';
+    if (assets && !configAsset && asset !== fallback) setAsset(fallback);
+  }, [assets, asset, configAsset]);
+  useEffect(() => {
+    if (assets) setSelected((names) => retainEnabled(names, assets));
+  }, [assets]);
   useEffect(() => {
     if (!activeBatch) return;
     const key = `${activeBatch.id}:${activeBatch.index}`;
@@ -151,50 +412,51 @@ function App() {
     if (!Object.keys(tokens).length) return;
     const renew = () => {
       for (const [name, token] of Object.entries(tokens))
-        void call('renew', { asset: name, leaseToken: token }).catch((error) => {
-          if (
-            !(error instanceof ToolError) ||
-            !['LEASE_INVALID', 'NOT_CONNECTED', 'UNKNOWN_ASSET'].includes(error.code)
-          )
-            return;
-          setTokens((t) => {
-            if (t[name] !== token) return t;
-            const n = { ...t };
-            delete n[name];
-            return n;
-          });
-        });
-    };
-    const resume = () => {
-      if (!document.hidden) renew();
+        void leaseAction('renew', name, token, forgetToken).catch(() => {});
     };
     const timer = setInterval(renew, Math.min(15000, (leaseSeconds * 1000) / 3));
-    document.addEventListener('visibilitychange', resume);
-    window.addEventListener('pageshow', resume);
-    window.addEventListener('online', resume);
+    const stopResume = onVisibleResume(renew);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('pageshow', resume);
-      window.removeEventListener('online', resume);
+      stopResume();
     };
   }, [tokens, leaseSeconds]);
   useEffect(() => {
-    if (!state || (asset && !state.config.assets.some((a) => a.name === assetOf(asset)))) return;
+    if (!state || (asset && !configAsset)) return;
     const url = new URL(location.href);
     if (asset) url.searchParams.set('asset', asset);
     else url.searchParams.delete('asset');
-    if (url.href !== location.href) history.replaceState(history.state, '', url);
-  }, [asset, state]);
-  const current = state?.sessions.find((s) => s.asset === asset);
-  const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
+    if (url.href === location.href) return;
+    try {
+      history.replaceState(history.state, '', url);
+    } catch {
+      // Browsers may throttle history writes. Keep the workspace and retry on the next snapshot.
+    }
+  }, [asset, state, configAsset]);
+  const groups = useMemo(() => groupSessions(state?.sessions ?? []), [state?.sessions]);
+  const {
+    rows: connections,
+    stats: { usedSlots, runningCount },
+  } = groups.get(assetName) ?? emptySessionGroup();
+  const current = connections.find((s) => s.asset === asset);
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
-  const allEnabled =
-    Boolean(state?.config.assets.length) &&
-    (state?.config.assets.every((a) => a.enabled !== false) ?? false);
-  const portalBastion = state?.config.bastions.find(
-    (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
+  const availability = useMemo(() => {
+    if (assets?.length && assets.every((a) => a.enabled !== false)) return 'all';
+    return assets?.some((a) => a.enabled !== false) ? 'partial' : 'none';
+  }, [assets]);
+  const bastions = config?.bastions;
+  const portalId = configAsset?.bastion ?? bastions?.[0]?.id;
+  const portalBastion = useMemo(
+    () => bastions?.find((b) => b.id === portalId),
+    [bastions, portalId],
   );
+  const showRoutes = Boolean(bastionFilter) || (bastions?.length ?? 0) > 1;
+  const routes = useMemo(() => {
+    if (!bastions || !showRoutes) return;
+    return new Map(
+      bastions.map(({ id, name }) => [id, name && name !== id ? `${name}（${id}）` : id]),
+    );
+  }, [bastions, showRoutes]);
   const draftKey = JSON.stringify([
     asset,
     configAsset?.ip,
@@ -204,94 +466,113 @@ function App() {
     portalBastion?.portalUrl,
   ]);
   const portal = portalBastion ? state?.portal?.[portalBastion.id] : undefined;
-  const token = tokens[asset];
-  async function perform<T>(fn: () => Promise<T>) {
-    if (requestPending.current) return;
-    requestPending.current = true;
-    setBusy(true);
-    setNotice('');
-    try {
-      return await fn();
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
-    } finally {
-      requestPending.current = false;
-      setBusy(false);
-    }
-  }
-  function openConfig(index?: number, add = false) {
-    configRevisionAtOpen.current = state!.configRevision;
-    const draft = structuredClone(state!.config);
-    if (add) {
-      index = draft.assets.length;
-      draft.assets.push({ name: '', ip: '', bastion: draft.bastions[0]?.id ?? '', enabled: false });
-    }
-    setConfigInitial(draft);
-    setConfigIndex(index);
-    setCloseRequest(0);
-    setModal('config');
-  }
-  async function saveAndRefresh(config: Config, expectedRevision: string) {
-    await call('config_save', { config, expectedRevision });
-    try {
-      const response = await fetch('/api/state');
-      const refreshed = response.ok ? parseSnapshot(await response.json()) : undefined;
-      if (!refreshed) throw new Error('invalid snapshot');
-      setState(refreshed);
-      return true;
-    } catch {
-      setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
-      return false;
-    }
-  }
-  function setEnabled(enabled: boolean, names?: string[]) {
-    const config = structuredClone(state!.config);
-    for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
-    return perform(async () => {
-      await saveAndRefresh(config, state!.configRevision);
-    });
-  }
+  const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
+  const perform = useCallback(
+    async <T,>(
+      fn: () => Promise<T>,
+      errors: ((message: string) => void) | 'propagate' = setNotice,
+    ) => {
+      if (requestPending.current) return;
+      requestPending.current = true;
+      setBusy(true);
+      if (errors !== 'propagate') setNotice('');
+      try {
+        return await fn();
+      } catch (error) {
+        if (errors === 'propagate') throw error;
+        errors(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
+      } finally {
+        requestPending.current = false;
+        setBusy(false);
+      }
+    },
+    [],
+  );
+  const openConfig = useCallback(
+    (index?: number | 'new') => {
+      if (!displayed.current) return;
+      const { config, configRevision } = displayed.current;
+      setModal({ kind: 'config', initial: config, revision: configRevision, index });
+    },
+    [displayed],
+  );
+  const saveAndRefresh = useCallback(
+    async (config: Config, expectedRevision: string) => {
+      await call('config_save', { config, expectedRevision });
+      try {
+        await refresh();
+        return true;
+      } catch {
+        setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
+        return false;
+      }
+    },
+    [refresh],
+  );
+  const setEnabled = useCallback(
+    (enabled: boolean, name?: string) => {
+      if (!displayed.current) return;
+      const { config, configRevision } = displayed.current;
+      const assets = config.assets.map((a) =>
+        name === undefined || a.name === name ? { ...a, enabled } : a,
+      );
+      return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
+    },
+    [displayed, perform, saveAndRefresh],
+  );
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
   }
-  function endInput(action: 'release' | 'confirm') {
-    return perform(async () => {
-      await call(action, { asset, leaseToken: token });
-      setTokens((tokens) => {
-        if (tokens[asset] !== token) return tokens;
-        const next = { ...tokens };
-        delete next[asset];
-        return next;
-      });
+  function forgetToken(name: string, expected: string) {
+    setTokens((tokens) => {
+      if (tokens[name] !== expected) return tokens;
+      const next = { ...tokens };
+      delete next[name];
+      return next;
     });
   }
-  function reconnectStateStream() {
-    setStateStream('connecting');
-    setConnectionAttempt((attempt) => attempt + 1);
+  function inputAction(action: 'release' | 'confirm' | 'interrupt') {
+    return perform(() => leaseAction(action, asset, token, forgetToken));
   }
-  const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
+  const order = useMemo(() => inventoryOrder(assets ?? [], sortAssets), [assets, sortAssets]);
+  const requiredFavorites = filters.favoriteOnly ? favoriteNames : noFavorites;
+  const { visibleAssets, enabledNames } = useMemo(
+    () => selectInventory(order, groups, filters, requiredFavorites),
+    [order, groups, filters, requiredFavorites],
+  );
+  const { checked, visibleSelection, hiddenSelection, allVisible, toggleVisible } = useMemo(
+    () => batchSelection(enabledNames, selected),
+    [enabledNames, selected],
+  );
+  const recent = useMemo(
+    () => state?.operations.filter((o) => o.asset === asset) ?? [],
+    [state?.operations, asset],
+  );
   if (!state)
     return (
       <main className="loading">
-        <p role="status">
-          {canRetryStateStream ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}
-        </p>
-        {canRetryStateStream && (
-          <button type="button" onClick={reconnectStateStream}>
-            重新连接
-          </button>
-        )}
+        <p role="status">{retry ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}</p>
+        {retry}
       </main>
     );
-  const groups = groupSessions(state.sessions);
-  const connections = groups.get(assetOf(asset)) ?? [];
-  const { usedSlots, runningCount } = connectionStats(connections);
+  const report = state.batches.filter((b) => !batchActive(b)).at(-1);
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
+  const canTakeOver = !current?.lease && terminalVisible(current?.status);
+  const acceptsText = acceptsTerminalText(current?.status);
+  function terminalStatus() {
+    if (!asset) return '请选择资产';
+    if (!terminalOnline) return '终端重连中…';
+    const status = labels[current?.status ?? 'disconnected'];
+    if (token) return acceptsText ? '你已获得输入权' : status + '，暂不可输入';
+    if (current?.lease) return `只读监控 · ${current.lease.owner} 占用中`;
+    if (!assetEnabled) return '只读监控 · 资产已停用';
+    return acceptsText ? '只读监控 · 接管后可输入' : `只读监控 · ${status}`;
+  }
   function addConnection() {
     if (!configAsset) return;
     if (portal?.status !== 'logged_in') {
-      setModal('portal');
+      setModal({ kind: 'portal' });
       return;
     }
     const key =
@@ -300,39 +581,15 @@ function App() {
         : configAsset.name + '~' + crypto.randomUUID().slice(0, 8);
     void perform(async () => {
       await call('connect', { asset: key });
-      setAsset(key);
+      followIfStillSelected(key);
     });
   }
-  const visibleAssets = state.config.assets.flatMap((a, index) => {
-    if (favoriteOnly && !favorites.includes(a.name)) return [];
-    if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
-      return [];
-    const rows: SessionView[] = groups.get(a.name) ?? [
-      { asset: a.name, ip: a.ip, status: 'disconnected' },
-    ];
-    const stats = connectionStats(rows);
-    const matching = rows.filter(
-      (row) =>
-        (!occupiedOnly || row.lease) &&
-        (!runningOnly || row.activeOperation) &&
-        matchesAsset(a, row, query),
-    );
-    const s =
-      matching.find((row) => row.activeOperation) ??
-      matching.find((row) => row.lease) ??
-      matching.find((row) => row.connected) ??
-      matching[0];
-    return s ? [{ a, index, s, stats }] : [];
-  });
-  if (sortAssets)
-    visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
-  const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
-  const visibleSelection = enabledNames.filter((name) => selected.includes(name));
   const filtering = Boolean(
-    query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
+    query.trim() ||
+    bastionFilter ||
+    assetAvailability !== 'all' ||
+    filterToggles.some(([key]) => filters[key]),
   );
-  const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
-  const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
   return (
@@ -347,37 +604,24 @@ function App() {
             <span className={`dot ${stateStream === 'online' ? 'on' : ''}`} />
             {stateStreamLabels[stateStream]}
           </span>
-          {canRetryStateStream && (
-            <button type="button" onClick={reconnectStateStream}>
-              重新连接
-            </button>
-          )}
+          {retry}
           {portalBastion && (
             <button
               type="button"
               className={`portal-status ${portal?.status ?? 'logged_out'}`}
-              onClick={() => setModal('portal')}
+              onClick={() => setModal({ kind: 'portal' })}
               title={portal?.message ?? `${portalBastion.name} 门户会话`}
             >
               <span className={`dot ${portal?.status === 'logged_in' ? 'on' : ''}`} />
               <span className="portal-label">{portalLabels[portal?.status ?? 'logged_out']}</span>
             </button>
           )}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={allEnabled}
-            aria-label="全部资产连接"
-            className={`switch global-switch ${allEnabled ? 'on' : ''}`}
+          <ConnectionSwitch
+            enabled={availability === 'all'}
+            partial={availability === 'partial'}
             disabled={busy || !state.config.assets.length}
-            title={allEnabled ? '停用全部资产连接' : '启用全部资产连接'}
-            onClick={() => void setEnabled(!allEnabled)}
-          >
-            <span className="switch-track">
-              <span className="switch-knob" />
-            </span>
-            <span className="switch-label">全部资产</span>
-          </button>
+            setEnabled={setEnabled}
+          />
           <button onClick={() => openConfig()}>系统配置</button>
         </div>
       </header>
@@ -392,12 +636,12 @@ function App() {
           <div className="section-top">
             <h2>
               资产会话{' '}
-              <span className="asset-count">
+              <span className="asset-count" aria-live="polite" aria-atomic="true">
                 {filtering && visibleAssets.length + '/'}
                 {state.config.assets.length}
               </span>
             </h2>
-            <button onClick={() => openConfig(undefined, true)}>添加资产</button>
+            <button onClick={() => openConfig('new')}>添加资产</button>
           </div>
           <div className="asset-search">
             <input
@@ -406,65 +650,56 @@ function App() {
               ref={searchInput}
               aria-label="搜索资产"
               aria-keyshortcuts="/"
-              title="按 / 聚焦，按 Esc 清空"
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && query) {
-                  event.preventDefault();
-                  setQuery('');
-                }
-              }}
-              placeholder="名称、IP、账号或用途"
-              onChange={(e) => setQuery(e.target.value)}
+              title="按 / 聚焦搜索，↑↓ 移到匹配项，横排卡片也可用 ←→，PgUp/PgDn 翻页，按 Enter 切换资产，Esc 返回搜索或清空"
+              onKeyDown={navigateAssets}
+              placeholder="名称、连接名、IP、账号或用途"
+              onChange={(e) => updateFilters({ query: e.target.value })}
             />
-            <button
-              type="button"
-              aria-pressed={favoriteOnly}
-              onClick={() => setFavoriteOnly(!favoriteOnly)}
-            >
-              只看收藏
-            </button>
-            <button
-              type="button"
-              aria-pressed={runningOnly}
-              onClick={() => setRunningOnly(!runningOnly)}
-            >
-              执行中
-            </button>
-            <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
-              占用中
-            </button>
+            {filterToggles.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={filters[key]}
+                onClick={() => setFilters((current) => ({ ...current, [key]: !current[key] }))}
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <div className="select-tools">
+            {routes && (
+              <select
+                aria-label="按堡垒机筛选资产"
+                value={bastionFilter}
+                onChange={(event) => updateFilters({ bastionFilter: event.target.value })}
+              >
+                <option value="">全部堡垒机</option>
+                {bastionFilter && !routes.has(bastionFilter) && (
+                  <option disabled value={bastionFilter}>
+                    已移除：{bastionFilter}
+                  </option>
+                )}
+                {Array.from(routes, ([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               aria-label="资产启用状态"
               value={assetAvailability}
-              onChange={(event) => setAssetAvailability(event.target.value)}
+              onChange={(event) => updateFilters({ assetAvailability: event.target.value })}
             >
               <option value="all">全部状态</option>
               <option value="enabled">已启用</option>
               <option value="disabled">已停用</option>
             </select>
-            <button
-              type="button"
-              aria-pressed={sortAssets}
-              onClick={() => setSortAssets(!sortAssets)}
-            >
+            <button type="button" aria-pressed={sortAssets} onClick={toggleAssetSort}>
               按名称排序
             </button>
-            <button
-              disabled={!enabledNames.length}
-              onClick={() => {
-                const hidden = selected.filter((name) => !enabledNames.includes(name));
-                setSelected(
-                  visibleSelection.length === enabledNames.length
-                    ? hidden
-                    : [...hidden, ...enabledNames],
-                );
-              }}
-            >
-              {visibleSelection.length && visibleSelection.length === enabledNames.length
-                ? '清空'
-                : '全选'}
+            <button disabled={!enabledNames.length} onClick={() => setSelected(toggleVisible())}>
+              {allVisible ? '清空' : '全选'}
               {filtering ? '匹配项' : ''}
             </button>
             <button
@@ -474,6 +709,17 @@ function App() {
             >
               串行登录 ({visibleSelection.length})
             </button>
+            {filtering && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearAssetFilters();
+                  searchInput.current?.focus();
+                }}
+              >
+                清除筛选
+              </button>
+            )}
           </div>
           {filtering &&
             configAsset &&
@@ -481,11 +727,11 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setQuery('');
-                  setOccupiedOnly(false);
-                  setAssetAvailability('all');
-                  setFavoriteOnly(false);
-                  setRunningOnly(false);
+                  // Mount the hidden row before focusing it, without activating its default session.
+                  flushSync(clearAssetFilters);
+                  assetList.current
+                    ?.querySelector<HTMLButtonElement>('.asset-body[aria-current="true"]')
+                    ?.focus();
                 }}
               >
                 显示当前资产
@@ -496,110 +742,54 @@ function App() {
               取消全部勾选 ({selected.length})
             </button>
           )}
-          {filtering && hiddenSelectionCount > 0 && (
-            <small role="status">
-              另有 {hiddenSelectionCount} 个已选资产被筛选隐藏，不会加入本批。
-            </small>
+          {filtering && hiddenSelection.length > 0 && (
+            <div className="asset-empty">
+              <div role="status">
+                另有 {hiddenSelection.length} 个已选资产被筛选隐藏，不会加入本批。
+              </div>
+              <details>
+                <summary>查看隐藏的已选资产</summary>
+                <ul aria-label="隐藏的已选资产">
+                  {hiddenSelection.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              </details>
+              {visibleSelection.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(visibleSelection);
+                    searchInput.current?.focus();
+                  }}
+                >
+                  取消隐藏项勾选 ({hiddenSelection.length})
+                </button>
+              )}
+            </div>
           )}
           {!state.config.assets.length && (
             <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
           )}
           {state.config.assets.length > 0 && filtering && !visibleAssets.length && (
-            <p className="asset-empty">
-              没有匹配的资产。
-              <button
-                onClick={() => {
-                  setQuery('');
-                  setOccupiedOnly(false);
-                  setAssetAvailability('all');
-                  setFavoriteOnly(false);
-                  setRunningOnly(false);
-                }}
-              >
-                清除筛选
-              </button>
-            </p>
+            <p className="asset-empty">没有匹配的资产。</p>
           )}
-          <div className="assets">
-            {visibleAssets.map(({ a, index, s, stats }) => {
-              return (
-                <div className={`asset ${assetOf(asset) === a.name ? 'active' : ''}`} key={a.name}>
-                  <input
-                    type="checkbox"
-                    aria-label={`选择 ${a.name}`}
-                    checked={a.enabled !== false && selected.includes(a.name)}
-                    disabled={a.enabled === false}
-                    onChange={(e) =>
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, a.name]
-                          : selected.filter((n) => n !== a.name),
-                      )
-                    }
-                  />
-                  <button
-                    className="asset-body"
-                    aria-current={assetOf(asset) === a.name ? 'true' : undefined}
-                    onClick={() => {
-                      setAsset(s.asset);
-                    }}
-                  >
-                    <strong>{a.name}</strong>
-                    <span>
-                      {a.ip} · {a.username ?? '门户自动选择'}
-                    </span>
-                    {s.lease && (
-                      <small className="asset-lease">
-                        {s.lease.purpose ? `${s.lease.purpose} · ` : ''}
-                        {s.lease.owner}
-                      </small>
-                    )}
-                    <small>
-                      <i className={`status-dot ${s.status}`} />
-                      {a.enabled === false ? '已停用' : labels[s.status]}
-                      {' · SSH ' +
-                        stats.connectionCount +
-                        '/' +
-                        limit +
-                        ' · ' +
-                        stats.runningCount +
-                        ' 执行中'}
-                    </small>
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={a.enabled !== false}
-                    aria-label={`连接开关 ${a.name}`}
-                    className={`switch asset-switch ${a.enabled !== false ? 'on' : ''}`}
-                    disabled={busy}
-                    title={a.enabled === false ? '启用此资产的连接' : '停用此资产的连接'}
-                    onClick={() => void setEnabled(a.enabled === false, [a.name])}
-                  >
-                    <span className="switch-track">
-                      <span className="switch-knob" />
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`收藏 ${a.name}`}
-                    aria-pressed={favorites.includes(a.name)}
-                    onClick={() =>
-                      setFavorites((saved) =>
-                        saved.includes(a.name)
-                          ? saved.filter((x) => x !== a.name)
-                          : [...saved, a.name],
-                      )
-                    }
-                  >
-                    {favorites.includes(a.name) ? '★' : '☆'}
-                  </button>
-                  <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
-                    配置
-                  </button>
-                </div>
-              );
-            })}
+          <div className="assets" ref={assetList}>
+            <AssetCards
+              rows={visibleAssets}
+              routes={routes}
+              active={assetName}
+              limit={limit}
+              checked={checked}
+              favorites={favoriteNames}
+              busy={busy}
+              onCheck={checkAsset}
+              setAsset={setAsset}
+              navigateAssets={navigateAssets}
+              setEnabled={setEnabled}
+              toggleFavorite={toggleFavorite}
+              openConfig={openConfig}
+            />
           </div>
         </aside>
         <main>
@@ -609,8 +799,13 @@ function App() {
               <h1>{asset || '请选择资产'}</h1>
               <p>
                 {configAsset?.ip} <span> / </span>
-                {current?.connectedUsername ?? configAsset?.username ?? '等待确定账号'}
+                {configAsset && accountLabel(current, configAsset.username)}
               </p>
+              {routes && configAsset && (
+                <p className="asset-route">
+                  堡垒机：{routes.get(configAsset.bastion) ?? configAsset.bastion}
+                </p>
+              )}
             </div>
             <span className={`badge ${current?.status}`}>
               {labels[current?.status ?? 'disconnected']}
@@ -644,6 +839,7 @@ function App() {
                 {connections.map((row) => (
                   <button
                     key={row.asset}
+                    ref={asset === row.asset ? revealConnection : undefined}
                     aria-pressed={asset === row.asset}
                     onClick={() => setAsset(row.asset)}
                     title={row.asset}
@@ -652,6 +848,9 @@ function App() {
                       {row.asset === configAsset.name ? '默认连接' : row.asset.split('~')[1]} ·{' '}
                       {labels[row.status]}
                     </strong>
+                    {row.connected && row.connectedUsername && (
+                      <span title={row.connectedUsername}>账号：{row.connectedUsername}</span>
+                    )}
                     <span>
                       {[row.lease?.owner, row.lease?.purpose].filter(Boolean).join(' · ') ||
                         (row.connected ? '空闲' : '未占用')}
@@ -674,29 +873,14 @@ function App() {
               </div>
               <div>
                 {activeBatch.status === 'paused' && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      perform(() => call('batch_action', { id: activeBatch.id, action: 'retry' }))
-                    }
-                  >
+                  <button disabled={busy} onClick={() => controlBatch('retry')}>
                     继续 / 重试
                   </button>
                 )}
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(() => call('batch_action', { id: activeBatch.id, action: 'skip' }))
-                  }
-                >
+                <button disabled={busy} onClick={() => controlBatch('skip')}>
                   跳过
                 </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    perform(() => call('batch_action', { id: activeBatch.id, action: 'cancel' }))
-                  }
-                >
+                <button disabled={busy} onClick={() => controlBatch('cancel')}>
                   取消整批
                 </button>
               </div>
@@ -728,7 +912,7 @@ function App() {
                 onClick={() =>
                   portal?.status !== 'logged_in' &&
                   (!current || current.status === 'disconnected' || current.status === 'error')
-                    ? setModal('portal')
+                    ? setModal({ kind: 'portal' })
                     : sessionAction('connect')
                 }
               >
@@ -741,20 +925,26 @@ function App() {
                   Boolean(current?.lease) ||
                   current?.status === 'disconnected'
                 }
-                onClick={() =>
-                  portal?.status === 'logged_in' ? sessionAction('reconnect') : setModal('portal')
-                }
+                onClick={() => {
+                  if (portal?.status !== 'logged_in') return setModal({ kind: 'portal' });
+                  if (
+                    window.confirm(
+                      `重连 ${asset} 的 SSH 连接？此操作会结束当前 Shell，未保存的工作可能丢失。`,
+                    )
+                  )
+                    void sessionAction('reconnect');
+                }}
                 title="结束当前连接并通过门户重新登录"
               >
                 重连
               </button>
               <button
+                ref={importLauncher}
                 disabled={busy || !assetEnabled}
                 onClick={() =>
                   perform(async () => {
-                    setDiscovered(await call('discover'));
-                    setImportIndex(0);
-                    setModal('import');
+                    const choices = readImportChoices(await call('discover'));
+                    setModal((open) => open ?? { kind: 'import', choices, index: 0 });
                   })
                 }
               >
@@ -763,11 +953,7 @@ function App() {
             </div>
             <div>
               <button
-                disabled={
-                  busy ||
-                  Boolean(current?.lease) ||
-                  !['ready', 'needs_attention', 'recovering'].includes(current?.status ?? '')
-                }
+                disabled={busy || !canTakeOver}
                 onClick={() =>
                   perform(async () => {
                     const leaseToken = await takeover(asset);
@@ -777,13 +963,10 @@ function App() {
               >
                 {token ? '已接管' : current?.lease ? '只读旁观' : '接管终端'}
               </button>
-              <button disabled={busy || !token} onClick={() => endInput('release')}>
+              <button disabled={busy || !token} onClick={() => inputAction('release')}>
                 释放
               </button>
-              <button
-                disabled={busy || !token}
-                onClick={() => sessionAction('key', { leaseToken: token, key: 'Ctrl-C' })}
-              >
+              <button disabled={busy || !token} onClick={() => inputAction('interrupt')}>
                 中断
               </button>
             </div>
@@ -791,29 +974,23 @@ function App() {
           <div className="terminal-split">
             <div className="terminal-shell">
               <div className="terminal-title">
-                <span>● ● ●</span>
+                <span aria-hidden="true">● ● ●</span>
                 <label>
                   字号{' '}
                   <select
                     aria-label="终端字号"
                     value={terminalFont}
-                    onChange={(event) => setTerminalFont(Number(event.target.value))}
+                    onChange={(event) => changeTerminalFont(Number(event.target.value))}
                   >
-                    {[11, 13, 15, 17, 19].map((size) => (
+                    {terminalFontSizes.map((size) => (
                       <option key={size} value={size}>
                         {size}
                       </option>
                     ))}
                   </select>
                 </label>
-                <span>
-                  {asset && !terminalOnline
-                    ? '终端重连中…'
-                    : token
-                      ? '你已获得输入权'
-                      : current?.lease
-                        ? `只读监控 · ${current.lease.owner} 占用中`
-                        : '只读监控 · 接管后可输入'}
+                <span role="status" aria-label="终端状态" aria-atomic="true">
+                  {terminalStatus()}
                 </span>
               </div>
               {asset && (
@@ -833,7 +1010,7 @@ function App() {
                 asset={asset}
                 token={token}
                 online={portal?.status === 'logged_in'}
-                login={() => setModal('portal')}
+                login={() => setModal({ kind: 'portal' })}
               />
             )}
           </div>
@@ -846,12 +1023,8 @@ function App() {
             </span>
             <div>
               <button
-                disabled={
-                  busy ||
-                  occupiedByOther ||
-                  !['needs_attention', 'ready'].includes(current?.status ?? '')
-                }
-                onClick={() => endInput('confirm')}
+                disabled={busy || occupiedByOther || !acceptsText}
+                onClick={() => inputAction('confirm')}
               >
                 确认终端可复用
               </button>
@@ -863,9 +1036,7 @@ function App() {
                     return;
                   void perform(async () => {
                     await call('close', { asset });
-                    setAsset((selectedAsset) =>
-                      selectedAsset === asset ? assetOf(asset) : selectedAsset,
-                    );
+                    followIfStillSelected(assetName);
                   });
                 }}
               >
@@ -892,7 +1063,7 @@ function App() {
           <CommandPanel
             key={draftKey}
             asset={asset}
-            ready={!occupiedByOther && current?.status === 'ready'}
+            session={current}
             token={token}
             busy={busy}
             operations={recent}
@@ -901,166 +1072,94 @@ function App() {
             perform={perform}
             notice={setNotice}
           />
-          {state.batches
-            .filter((b) => b.status === 'completed' || b.status === 'cancelled')
-            .slice(-1)
-            .map((b) => (
-              <details className="history" key={b.id}>
-                <summary>上次批量登录：{labels[b.status]}</summary>
-                {b.results.map((r) => (
-                  <p key={r.asset}>
-                    {r.asset} · {r.outcome}
-                  </p>
-                ))}
-              </details>
-            ))}
+          {report && <BatchHistory key={report.id} batch={report} />}
         </main>
       </div>
-      {modal && (
-        <div
-          className="modal-backdrop"
-          onClick={(event) => {
-            if (event.target !== event.currentTarget || busy) return;
-            if (modal === 'config') setCloseRequest((n) => n + 1);
-            else {
+      {modal?.kind === 'portal' && (
+        <Dialog title="门户登录" busy={busy} dismiss={() => setModal(undefined)}>
+          {portalBastion && (
+            <PortalDialog
+              key={portalTargetKey(portalBastion, portal)}
+              bastion={portalBastion}
+              portal={portal}
+              saved={Boolean(state.portalCredentials[portalBastion.id])}
+              busy={busy}
+              perform={perform}
+              close={() => setModal(undefined)}
+              notice={setNotice}
+            />
+          )}
+        </Dialog>
+      )}
+      {modal?.kind === 'config' && (
+        <ConfigEditor
+          initial={modal.initial}
+          stale={modal.revision !== state.configRevision}
+          target={modal.index}
+          close={() => setModal(undefined)}
+          busy={busy}
+          save={(config) =>
+            perform(async () => {
+              if (modal.revision !== state.configRevision)
+                throw new Error('配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。');
+              const refreshed = await saveAndRefresh(config, modal.revision);
               setModal(undefined);
-            }
-          }}
+              if (refreshed && config.port !== state.config.port)
+                setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
+            }, 'propagate')
+          }
+        />
+      )}
+      {modal?.kind === 'import' && (
+        <Dialog
+          title="导入已有 tmux 连接"
+          opener={importLauncher}
+          busy={busy}
+          dismiss={() => setModal(undefined)}
         >
-          <div
-            ref={dialog}
-            tabIndex={-1}
-            role="dialog"
-            aria-modal="true"
-            aria-label="配置与连接"
-            onKeyDown={(event) => {
-              if (event.key === 'Tab') {
-                const stops = Array.from(
-                  event.currentTarget.querySelectorAll<HTMLElement>(
-                    'button, input, textarea, select, summary, a[href], [tabindex]',
-                  ),
-                ).filter(
-                  (element) =>
-                    element.tabIndex >= 0 &&
-                    !element.matches(':disabled') &&
-                    element.getClientRects().length,
-                );
-                const active = document.activeElement;
-                const index = stops.findIndex((element) => element === active);
-                if (
-                  !stops.length ||
-                  index === -1 ||
-                  (event.shiftKey ? index === 0 : index === stops.length - 1)
-                ) {
-                  event.preventDefault();
-                  (event.shiftKey ? stops.at(-1) : stops[0])?.focus();
-                }
-                return;
-              }
-              if (event.key !== 'Escape' || event.nativeEvent.isComposing || busy) return;
-              event.preventDefault();
-              if (modal === 'config') setCloseRequest((n) => n + 1);
-              else setModal(undefined);
-            }}
-            className={`modal ${modal === 'config' ? 'wide' : ''}`}
+          <p>
+            登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有 SSH
+            连接。
+          </p>
+          <select
+            aria-label="已有连接"
+            disabled={busy}
+            value={modal.index}
+            onChange={(e) =>
+              setModal({ ...modal, index: Number(e.target.value), failure: undefined })
+            }
           >
-            <div className="section-top">
-              <h2>
-                {modal === 'config'
-                  ? configIndex === undefined
-                    ? '系统配置'
-                    : '资产配置'
-                  : modal === 'portal'
-                    ? '门户登录'
-                    : '导入已有 tmux 连接'}
-              </h2>
-              {modal !== 'config' && (
-                <button
-                  onClick={() => {
-                    setModal(undefined);
-                  }}
-                >
-                  关闭
-                </button>
-              )}
+            {modal.choices.map((b, i) => (
+              <option value={i} key={`${b.socket}:${b.name}`}>
+                {b.name} · {b.socket}
+              </option>
+            ))}
+          </select>
+          {!modal.choices.length && <p>没有发现可导入的连接。</p>}
+          {!busy && modal.failure && (
+            <div className="notice" role="alert">
+              {modal.failure}
             </div>
-            {modal === 'portal' && portalBastion && (
-              <PortalDialog
-                key={portalBastion.id}
-                bastion={portalBastion}
-                portal={portal}
-                saved={Boolean(state.portalCredentials[portalBastion.id])}
-                busy={busy}
-                perform={perform}
-                close={() => setModal(undefined)}
-                notice={setNotice}
-              />
-            )}
-            {modal === 'config' && (
-              <ConfigEditor
-                initial={configInitial!}
-                assetIndex={configIndex}
-                closeRequest={closeRequest}
-                close={() => setModal(undefined)}
-                busy={busy}
-                save={async (config) => {
-                  const expectedRevision = configRevisionAtOpen.current;
-                  if (!expectedRevision || expectedRevision !== state.configRevision)
-                    throw new Error(
-                      '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
-                    );
-                  if (requestPending.current) return;
-                  requestPending.current = true;
-                  setBusy(true);
-                  try {
-                    const refreshed = await saveAndRefresh(config, expectedRevision);
-                    setModal(undefined);
-                    if (refreshed && config.port !== state.config.port)
-                      setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
-                  } finally {
-                    requestPending.current = false;
-                    setBusy(false);
-                  }
-                }}
-              />
-            )}
-            {modal === 'import' && (
-              <>
-                <p>
-                  登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有
-                  SSH 连接。
-                </p>
-                <select
-                  aria-label="已有连接"
-                  value={importIndex}
-                  onChange={(e) => setImportIndex(Number(e.target.value))}
-                >
-                  {discovered.map((b, i) => (
-                    <option value={i} key={`${b.socket}:${b.pane}`}>
-                      {b.name} · {b.socket}
-                    </option>
-                  ))}
-                </select>
-                {!discovered.length && <p>没有发现可导入的连接。</p>}
-                <div className="modal-actions">
-                  <button
-                    className="primary"
-                    disabled={busy || !discovered.length}
-                    onClick={() =>
-                      perform(async () => {
-                        const b = discovered[importIndex];
-                        await call('import', { asset, socket: b.socket, name: b.name });
-                        setModal(undefined);
-                      })
-                    }
-                  >
-                    导入连接
-                  </button>
-                </div>
-              </>
-            )}
+          )}
+          <div className="modal-actions">
+            <button
+              className="primary"
+              disabled={busy || !modal.choices.length}
+              onClick={() =>
+                perform(
+                  async () => {
+                    const b = modal.choices[modal.index];
+                    await call('import', { asset, socket: b.socket, name: b.name });
+                    setModal((open) => (open === modal ? undefined : open));
+                  },
+                  (failure) => setModal((open) => (open === modal ? { ...modal, failure } : open)),
+                )
+              }
+            >
+              导入连接
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

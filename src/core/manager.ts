@@ -14,39 +14,34 @@ import type {
   OperationResult,
   Batch,
   ExecutionMode,
+  WorkspaceSnapshot,
 } from '../shared.js';
 import {
   ToolError,
+  acceptsTerminalText,
+  terminalVisible,
   identifierPattern,
-  matchesAsset,
+  sessionMatcher,
   assetOf,
   connectionPattern,
-  connectionStats,
-  groupSessions,
+  emptySessionGroup,
+  countSession,
+  batchActive,
 } from '../shared.js';
-import { Store, configSchema, findAsset, requireEnabledAsset } from './store.js';
+import { ZodError } from 'zod';
+import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { PortalFiles } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
 import type { ActionArgs, SftpArgs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
 import { Tmux, type Terminal, type TerminalBridge, scanHost, saveTrustedKeys } from './tmux.js';
 import { CommandFrame, makeCommand, cleanOutput, shellQuote, OutputCleaner } from './framing.js';
-import { Redactor, redact } from './redactor.js';
+import { Redactor, redact, snapshotRedactor } from './redactor.js';
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const TMUX_SOCKET = 'bastion-bridge';
-export function terminalVisible(status?: SessionStatus) {
-  return status === 'ready' || status === 'recovering' || status === 'needs_attention';
-}
 
-type ExecuteArgs = {
-  asset: string;
-  command: string;
-  cwd?: string;
-  leaseToken?: string;
-  requestId?: string;
-  waitMs?: number;
-};
+type BatchArgs = ActionArgs<'subshell_batch'>;
 type Job = {
   operation: Operation;
   frame: CommandFrame;
@@ -78,18 +73,27 @@ type Session = {
   inspectRunning?: boolean;
   redactor: Redactor;
 };
+type StoredOperation = Operation & { signature?: string; owner?: string };
+
+function publicOperation({ signature: _signature, owner: _owner, ...operation }: StoredOperation) {
+  return operation;
+}
+
 export class Manager extends EventEmitter {
   readonly sessions = new Map<string, Session>();
-  readonly operations = new Map<string, Operation & { signature?: string; owner?: string }>();
+  private readonly operationIndex = new Map<string, StoredOperation>();
+  readonly operations: ReadonlyMap<string, StoredOperation> = this.operationIndex;
+  private requests?: Map<string, StoredOperation | Map<string, StoredOperation>>;
+  private readonly recentIds: string[] = [];
   private commandBatches = new Map<string, { token: string; autoLease: boolean }>();
-  private readonly batches = new Map<string, Batch>();
+  private readonly batches: Batch[] = [];
   private readonly queue = new KeyedQueue();
   private knownSecrets = new Set<string>();
   private readonly portalFiles: PortalFiles;
   private timer: NodeJS.Timeout;
   private portalTimer: NodeJS.Timeout;
   private disposed = false;
-  private readonly runningPort: number;
+  readonly runningPort: number;
   constructor(
     readonly store: Store,
     readonly terminal: Terminal = new Tmux(),
@@ -105,7 +109,7 @@ export class Manager extends EventEmitter {
         o.message = '后台重启，执行结果需要人工确认；不会自动重新执行。';
         store.saveOperation(o);
       }
-      this.operations.set(o.id, o);
+      this.recordOperation(o);
     }
     this.timer = setInterval(() => void this.expire(), 1000);
     this.timer.unref();
@@ -121,15 +125,16 @@ export class Manager extends EventEmitter {
   private reserve(key: string) {
     const name = assetOf(key);
     const limit = this.store.config().maxSshConnections;
-    const used = [...this.sessions.values()].filter(
-      (s) =>
-        s.asset !== key && assetOf(s.asset) === name && (s.binding || s.status === 'connecting'),
-    );
-    if (used.length >= limit)
+    const connections: string[] = [];
+    for (const s of this.sessions.values()) {
+      if (!s.binding && s.status !== 'connecting') continue;
+      if (s.asset !== key && assetOf(s.asset) === name) connections.push(s.asset);
+    }
+    if (connections.length >= limit)
       throw new ToolError(
         'SSH_LIMIT_REACHED',
         '已达到该资产的 SSH 并行上限，请复用或关闭空闲连接。',
-        { limit, connections: used.map((s) => s.asset) },
+        { limit, connections },
       );
     return this.newSession(key);
   }
@@ -160,8 +165,8 @@ export class Manager extends EventEmitter {
   private safe(s: Session, text: string) {
     return redact(text, this.secrets(s));
   }
-  private change(s?: Session) {
-    this.emit('change', s ? this.view(s) : undefined);
+  private change(s?: Session, ip?: string) {
+    this.emit('change', s ? this.view(s, ip) : undefined);
   }
   private view(s: Session, ip = this.asset(s.asset).ip): SessionView {
     const { token: _token, ...lease } = s.lease ?? ({} as Lease);
@@ -178,7 +183,7 @@ export class Manager extends EventEmitter {
       fingerprint: s.fingerprint,
     };
   }
-  list(assets = this.store.config().assets): SessionView[] {
+  private siblings() {
     const extra = new Map<string, Session[]>();
     for (const s of this.sessions.values()) {
       const base = assetOf(s.asset);
@@ -187,42 +192,47 @@ export class Manager extends EventEmitter {
       group.push(s);
       extra.set(base, group);
     }
-    return assets.flatMap(({ name, ip }): SessionView[] => {
-      const session = this.sessions.get(name);
-      const primary: SessionView = session
-        ? this.view(session, ip)
-        : { asset: name, ip, status: 'disconnected' };
-      return [primary, ...(extra.get(name) ?? []).map((s) => this.view(s, ip))];
-    });
+    return extra;
+  }
+  private appendAsset(rows: SessionView[], { name, ip }: Asset, siblings?: Session[]) {
+    const primary = this.sessions.get(name);
+    rows.push(primary ? this.view(primary, ip) : { asset: name, ip, status: 'disconnected' });
+    if (siblings) for (const sibling of siblings) rows.push(this.view(sibling, ip));
+  }
+  list(assets = this.store.config().assets): SessionView[] {
+    const extra = this.siblings();
+    const rows: SessionView[] = [];
+    for (const asset of assets) this.appendAsset(rows, asset, extra.get(asset.name));
+    return rows;
   }
   private listAssets({ query = '', enabled, occupied }: ActionArgs<'list'>) {
     const { assets, bastions, maxSshConnections } = this.store.config();
     const portals = this.portalFiles.state(bastions);
-    const groups = groupSessions(this.list(assets));
-    return assets.flatMap((asset) => {
-      const sessions = groups.get(asset.name)!;
-      const stats = connectionStats(sessions);
-      const session = sessions[0];
-      const active = asset.enabled !== false;
-      if (
-        (enabled !== undefined && active !== enabled) ||
-        (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) ||
-        !sessions.some((s) => matchesAsset(asset, s, query))
-      )
-        return [];
-      return [
-        {
-          ...session,
-          ...stats,
-          maxSshConnections,
-          connections: sessions.filter((s) => s.status !== 'disconnected'),
-          enabled: active,
-          bastion: asset.bastion,
-          username: asset.username,
-          portalStatus: portals[asset.bastion].status,
-        },
-      ];
-    });
+    const extra = this.siblings();
+    const search = sessionMatcher(query);
+    const listed = [];
+    for (const asset of assets) {
+      if (enabled !== undefined && (asset.enabled !== false) !== enabled) continue;
+      const { rows, stats } = emptySessionGroup();
+      this.appendAsset(rows, asset, extra.get(asset.name));
+      for (const row of rows) countSession(stats, row);
+      if (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) continue;
+      if (!rows.some(search.forAsset(asset))) continue;
+      const primary = rows[0];
+      // Only the primary can be a disconnected placeholder.
+      if (primary.status === 'disconnected') rows.shift();
+      listed.push({
+        ...primary,
+        ...stats,
+        maxSshConnections,
+        connections: rows,
+        enabled: asset.enabled !== false,
+        bastion: asset.bastion,
+        username: asset.username,
+        portalStatus: portals[asset.bastion].status,
+      });
+    }
+    return listed;
   }
   private resolveConnection(key: string) {
     if (key.includes('~')) {
@@ -231,23 +241,27 @@ export class Manager extends EventEmitter {
     }
     return findAsset(this.store.config().assets, key).name;
   }
-  private asset(name: string): Asset {
+  private asset(name: string, config?: Config): Asset {
     if (!connectionPattern.test(name))
       throw new ToolError('INVALID_CONNECTION', '连接键格式无效。');
-    const a = this.store.config().assets.find((a) => a.name === assetOf(name));
+    const base = assetOf(name);
+    const a = (config ?? this.store.config()).assets.find((a) => a.name === base);
     if (!a) throw new ToolError('UNKNOWN_ASSET', '未找到配置的资产。');
     return a;
   }
   private session(name: string): Session {
     this.asset(name);
+    return this.registeredSession(name);
+  }
+  private registeredSession(name: string): Session {
     const s = this.sessions.get(name);
     if (!s) throw new ToolError('NOT_CONNECTED', '会话尚未建立。');
     return s;
   }
   private saveBindings() {
-    this.store.saveBindings(
-      [...this.sessions.values()].flatMap((s) => (s.binding ? [s.binding] : [])),
-    );
+    const bindings: Binding[] = [];
+    for (const s of this.sessions.values()) if (s.binding) bindings.push(s.binding);
+    this.store.saveBindings(bindings);
   }
   private setStatus(s: Session, status: SessionStatus, message?: string) {
     s.status = status;
@@ -595,12 +609,9 @@ export class Manager extends EventEmitter {
           throw new ToolError('ALREADY_CONNECTED', '资产已有登记连接，请先关闭。');
         const b = (await this.terminal.list(socket)).find((b) => b.name === tmuxName);
         if (!b) throw new ToolError('NOT_FOUND', '找不到对应 tmux 会话。');
-        if (
-          [...this.sessions.values()].some(
-            (s) => s.binding?.socket === b.socket && s.binding?.pane === b.pane,
-          )
-        )
-          throw new ToolError('ALREADY_REGISTERED', '该终端已登记。');
+        for (const { binding } of this.sessions.values())
+          if (binding?.socket === b.socket && binding?.pane === b.pane)
+            throw new ToolError('ALREADY_REGISTERED', '该终端已登记。');
         requireEnabledAsset(this.asset(name));
         const screen = await this.terminal.capture(b);
         requireEnabledAsset(this.asset(name));
@@ -628,7 +639,13 @@ export class Manager extends EventEmitter {
       }),
     );
   }
-  private checkLease(s: Session, token: string, kind?: Lease['kind'], touch = true) {
+  private checkLease(
+    s: Session,
+    token: string,
+    kind?: Lease['kind'],
+    touch = true,
+    config?: Config,
+  ) {
     if (
       !s.lease ||
       s.lease.token !== token ||
@@ -636,7 +653,7 @@ export class Manager extends EventEmitter {
       (kind && s.lease.kind !== kind)
     )
       throw new ToolError('LEASE_INVALID', '占用凭证已失效，请重新申请。');
-    if (touch) s.lease.expiresAt = Date.now() + this.store.config().leaseSeconds * 1000;
+    if (touch) s.lease.expiresAt = Date.now() + (config ?? this.store.config()).leaseSeconds * 1000;
     return s.lease;
   }
   private grant(s: Session, owner: string, kind: Lease['kind'], purpose?: string): Lease {
@@ -651,12 +668,14 @@ export class Manager extends EventEmitter {
     this.change(s);
     return lease;
   }
+  private pendingSession(s: Session) {
+    return { status: s.status, session: this.view(s), webUrl: this.webUrl(s.asset) };
+  }
   async acquire(name: string, owner: string, purpose?: string) {
     await this.ensure(name);
     return this.queue.run(name, async () => {
       const s = this.session(name);
-      if (s.status !== 'ready')
-        return { status: s.status, session: this.view(s), webUrl: this.webUrl(name) };
+      if (s.status !== 'ready') return this.pendingSession(s);
       if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
       if (
         s.activeJob ||
@@ -672,10 +691,16 @@ export class Manager extends EventEmitter {
       };
     });
   }
+  private touchSession(name: string, token: string, kind?: Lease['kind']) {
+    const config = this.store.config();
+    const { ip } = this.asset(name, config);
+    const s = this.registeredSession(name);
+    const lease = this.checkLease(s, token, kind, true, config);
+    return { s, lease, ip };
+  }
   renew(name: string, token: string, kind?: Lease['kind']) {
-    const s = this.session(name);
-    const lease = this.checkLease(s, token, kind);
-    this.change(s);
+    const { s, lease, ip } = this.touchSession(name, token, kind);
+    this.change(s, ip);
     return { ...lease };
   }
   async release(name: string, token: string) {
@@ -708,7 +733,7 @@ export class Manager extends EventEmitter {
     return this.queue.run(name, async () => {
       const s = this.session(name);
       const lease = this.checkLease(s, token);
-      if (!s.binding || !['ready', 'needs_attention'].includes(s.status))
+      if (!s.binding || !acceptsTerminalText(s.status))
         throw new ToolError('NOT_READY', '终端当前不可输入。');
       if (s.activeJob && lease.kind !== 'human')
         throw new ToolError('OPERATION_RUNNING', '请等待或中断当前命令。');
@@ -743,22 +768,27 @@ export class Manager extends EventEmitter {
       return { resized: true };
     });
   }
-  async snapshot(name: string): Promise<string> {
+  async snapshot(name: string, observeVisibility?: (visible: boolean) => void): Promise<string> {
     const s = this.session(name);
-    if (!s.binding || !terminalVisible(s.status)) return s.message ?? '等待连接';
-    const screen = await this.terminal.capture(s.binding);
+    const visible = terminalVisible(s.status);
+    // Observe the validated session before capture yields, not via a second inventory read.
+    observeVisibility?.(visible);
+    if (!s.binding || !visible) return s.message ?? '等待连接';
+    const binding = s.binding;
+    const screen = await this.terminal.capture(binding);
+    if (this.sessions.get(name) !== s || s.binding !== binding || !terminalVisible(s.status))
+      throw new ToolError('NOT_CONNECTED', '连接已变更。');
     return this.safe(s, screen);
   }
   read(name: string, token: string, cursor?: number) {
-    const s = this.session(name);
-    this.checkLease(s, token);
+    const { s, ip } = this.touchSession(name, token);
     const base = s.cursor - s.output.length;
     const requested = cursor ?? base;
     return {
       output: cleanOutput(s.output.slice(Math.max(0, requested - base))),
       cursor: s.cursor,
       gap: requested < base,
-      session: this.view(s),
+      session: this.view(s, ip),
     };
   }
   async confirm(name: string, token?: string) {
@@ -777,14 +807,20 @@ export class Manager extends EventEmitter {
   private append(job: Job, text: string) {
     if (text) job.bytes = this.appendOutput(job.operation, Buffer.from(text), job.bytes);
   }
-  private appendOutput(operation: Operation, buffer: Buffer, bytes: number) {
-    const size = Math.min(MAX_OUTPUT - bytes, buffer.length);
+  private appendOutput(
+    operation: Operation,
+    buffer: Buffer,
+    bytes: number,
+    length = buffer.length,
+  ) {
+    const size = Math.min(MAX_OUTPUT - bytes, length);
     if (size) {
-      fs.appendFileSync(this.store.outputPath(operation.id), buffer.subarray(0, size), {
+      const output = size === buffer.length ? buffer : buffer.subarray(0, size);
+      fs.appendFileSync(this.store.outputPath(operation.id), output, {
         mode: 0o600,
       });
     }
-    if (size < buffer.length) operation.outputDropped = true;
+    if (size < length) operation.outputDropped = true;
     return bytes + size;
   }
   private endAbnormally(
@@ -825,21 +861,85 @@ export class Manager extends EventEmitter {
       this.change(s);
     });
   }
+  private operationDraft(
+    s: Session,
+    args: ActionArgs<'subshell_exec'> | BatchArgs,
+    owner: string,
+    executionMode: ExecutionMode,
+    signature: string,
+  ): StoredOperation {
+    const batch = 'commands' in args;
+    return {
+      id: randomUUID(),
+      executionMode,
+      asset: args.asset,
+      command: this.safe(s, batch ? args.commands.join('\n') : args.command),
+      cwd: args.cwd,
+      ...(batch ? { kind: 'batch', steps: [] } : {}),
+      status: 'running',
+      exitCode: null,
+      createdAt: Date.now(),
+      requestId: args.requestId,
+      outputDropped: false,
+      signature,
+      owner,
+    };
+  }
+  private recordOperation(operation: StoredOperation) {
+    const { id } = operation;
+    // Like Map.set, replacing a restored record must not move it to the front.
+    if (!this.operationIndex.has(id)) {
+      this.recentIds.unshift(id);
+      if (this.recentIds.length > 100) this.recentIds.pop();
+      this.indexRequest(operation);
+    } else {
+      // The replacement can change the first matching request in insertion order.
+      this.requests = undefined;
+    }
+    this.operationIndex.set(id, operation);
+  }
+  private indexRequest(operation: StoredOperation) {
+    const { asset, requestId } = operation;
+    if (!this.requests || !requestId) return;
+    // Most IDs occur once. Only cross-connection reuse needs a second map.
+    const existing = this.requests.get(requestId);
+    if (!existing) this.requests.set(requestId, operation);
+    else if (existing instanceof Map) {
+      if (!existing.has(asset)) existing.set(asset, operation);
+    } else if (existing.asset !== asset) {
+      this.requests.set(
+        requestId,
+        new Map([
+          [existing.asset, existing],
+          [asset, operation],
+        ]),
+      );
+    }
+  }
   private findRequest(
     { asset, requestId }: { asset: string; requestId?: string },
     signature: string,
     mode: ExecutionMode,
   ) {
     if (!requestId) return;
-    for (const operation of this.operations.values()) {
-      if (operation.asset !== asset || operation.requestId !== requestId) continue;
-      if (operation.signature !== signature || operation.executionMode !== mode)
-        throw new ToolError('REQUEST_CONFLICT', '同一请求标识对应不同命令。');
-      return operation;
+    if (!this.requests) {
+      this.requests = new Map();
+      for (const operation of this.operations.values()) this.indexRequest(operation);
     }
+    const entry = this.requests.get(requestId);
+    const operation = entry instanceof Map ? entry.get(asset) : entry;
+    if (!operation || operation.asset !== asset) return;
+    if (operation.signature !== signature || operation.executionMode !== mode)
+      throw new ToolError('REQUEST_CONFLICT', '同一请求标识对应不同命令。');
+    return operation;
+  }
+  private operationToken(s: Session, owner: string, token?: string, touchLease = true) {
+    if (token) return this.checkLease(s, token, undefined, touchLease).token;
+    if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
+    return this.grant(s, owner, 'agent').token;
   }
   async execute(
-    args: ExecuteArgs,
+    args: ActionArgs<'subshell_exec'>,
     owner: string,
     executionMode: ExecutionMode = 'session',
     touchLease = true,
@@ -871,16 +971,8 @@ export class Manager extends EventEmitter {
       // Repeat deduplication under the session lock, including concurrent retries.
       const existing = findExisting();
       if (existing) return existing;
-      if (s.status !== 'ready')
-        return {
-          pending: { status: s.status, session: this.view(s), webUrl: this.webUrl(args.asset) },
-        };
-      let token = args.leaseToken;
-      if (token) this.checkLease(s, token, undefined, touchLease);
-      else {
-        if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
-        token = this.grant(s, owner, 'agent').token;
-      }
+      if (s.status !== 'ready') return { pending: this.pendingSession(s) };
+      const token = this.operationToken(s, owner, args.leaseToken, touchLease);
       if (s.activeJob) throw new ToolError('OPERATION_RUNNING', '会话已有命令运行中。');
       if (!this.isIdle(s, await this.terminal.capture(s.binding!))) {
         if (!args.leaseToken) s.lease = undefined;
@@ -888,26 +980,13 @@ export class Manager extends EventEmitter {
         throw new ToolError('TERMINAL_BUSY', '终端未就绪。');
       }
       // Capture yields; expiry or takeover must not authorize a stale write.
-      this.checkLease(s, token!, undefined, false);
-      const id = randomUUID();
-      const operation = {
-        id,
-        executionMode,
-        asset: args.asset,
-        command: this.safe(s, args.command),
-        cwd: args.cwd,
-        status: 'running' as const,
-        exitCode: null,
-        createdAt: Date.now(),
-        requestId: args.requestId,
-        outputDropped: false,
-        signature,
-        owner,
-      };
+      this.checkLease(s, token, undefined, false);
+      const operation = this.operationDraft(s, args, owner, executionMode, signature);
+      const { id } = operation;
       const framing = makeCommand(args.command, args.cwd, executionMode);
       const job: Job = {
         operation,
-        token: token!,
+        token,
         autoLease: !args.leaseToken,
         bytes: 0,
         redactor: new Redactor(() => this.secrets(s)),
@@ -927,7 +1006,7 @@ export class Manager extends EventEmitter {
           });
         },
       );
-      this.operations.set(id, operation);
+      this.recordOperation(operation);
       this.store.saveOperation(operation);
       fs.writeFileSync(this.store.outputPath(id), '', { mode: 0o600 });
       s.activeJob = job;
@@ -946,45 +1025,36 @@ export class Manager extends EventEmitter {
     if ('pending' in created) return created.pending;
     return this.wait(created.id!, args.waitMs ?? 30000, created.token, touchLease);
   }
+  private operation(id: string) {
+    const operation = this.operations.get(id);
+    if (!operation) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
+    return operation;
+  }
   result(id: string, cursor = 0, maxBytes = 65536): OperationResult {
-    const o = this.operations.get(id);
-    if (!o) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
-    const file = this.store.outputPath(id);
-    let buf = Buffer.alloc(0);
-    let total = 0;
-    if (fs.existsSync(file)) {
-      const fd = fs.openSync(file, 'r');
-      try {
-        total = fs.fstatSync(fd).size;
-        cursor = Math.max(0, Math.min(total, cursor));
-        buf = Buffer.alloc(Math.min(Math.max(1, Math.min(maxBytes, 1024 * 1024)), total - cursor));
-        fs.readSync(fd, buf, 0, buf.length, cursor);
-        if (cursor + buf.length < total) {
-          let end = buf.length;
-          while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
-          if (end > 0 && buf[end - 1] >= 0xc0) end--;
-          if (end > 0) buf = buf.subarray(0, end);
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-    const { signature: _signature, owner: _owner, ...publicOperation } = o;
+    return this.readResult(id, cursor, maxBytes);
+  }
+  private readResult(
+    id: string,
+    cursor: number,
+    maxBytes: number,
+    context: { scratch?: Buffer; redact?: (text: string) => string } = {},
+  ): OperationResult {
+    const o = this.operation(id);
+    const page = this.store.readOutput(id, cursor, maxBytes, context);
+    // A batch is one synchronous read. Neither buffer nor secrets survive this request.
+    context.redact ??= snapshotRedactor(
+      Object.values(this.store.credentials()).map((c) => c.password),
+    );
     const result: OperationResult = {
-      ...publicOperation,
-      output: cleanOutput(
-        redact(
-          buf.toString('utf8'),
-          Object.values(this.store.credentials()).map((c) => c.password),
-        ),
-      ),
-      cursor: cursor + buf.length,
-      truncated: cursor + buf.length < total,
+      ...publicOperation(o),
+      ...page,
+      output: cleanOutput(context.redact(page.output)),
     };
-    if (o.kind === 'batch')
-      result.results = (o.steps ?? []).map((step) =>
-        this.result(step, 0, Math.max(16, Math.floor(65536 / Math.max(1, o.steps!.length)))),
-      );
+    if (o.kind === 'batch') {
+      const steps = o.steps ?? [];
+      const perStep = Math.max(16, Math.floor(65536 / Math.max(1, steps.length)));
+      result.results = steps.map((step) => this.readResult(step, 0, perStep, context));
+    }
     return result;
   }
   async wait(
@@ -993,67 +1063,48 @@ export class Manager extends EventEmitter {
     token?: string,
     touchLease = true,
   ): Promise<OperationResult> {
-    if (!this.operations.has(id)) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
+    const operation = this.operation(id);
+    const s = this.sessions.get(operation.asset);
+    const active = () => s?.activeJob?.operation.id === id || this.commandBatches.has(id);
     waitMs = Math.max(0, Math.min(60000, waitMs));
-    const s = this.sessions.get(this.operations.get(id)!.asset);
     if (
       token &&
       s &&
       (s.activeJob?.operation.id === id || this.commandBatches.get(id)?.token === token)
     )
       this.checkLease(s, token, undefined, touchLease);
-    if (this.operations.get(id)!.status === 'running' && waitMs)
+    if (operation.status === 'running' && waitMs)
       await new Promise<void>((resolve) => {
-        const cleanup = () => {
+        let heartbeat: NodeJS.Timeout | undefined;
+        if (touchLease && token && s) {
+          const period = Math.max(
+            1000,
+            Math.min(10000, (this.store.config().leaseSeconds * 1000) / 3),
+          );
+          heartbeat = setInterval(() => {
+            if (!active()) return;
+            try {
+              this.checkLease(s, token);
+            } catch {
+              clearInterval(heartbeat);
+            }
+          }, period);
+        }
+        const done = (finished: string) => {
+          if (finished !== id) return;
           clearTimeout(timer);
           clearInterval(heartbeat);
           this.off('operation', done);
           resolve();
         };
-        const done = (finished: string) => {
-          if (finished === id) cleanup();
-        };
-        const heartbeat = setInterval(
-          () => {
-            if (
-              touchLease &&
-              token &&
-              s &&
-              (s.activeJob?.operation.id === id || this.commandBatches.has(id))
-            ) {
-              try {
-                this.checkLease(s, token);
-              } catch {
-                clearInterval(heartbeat);
-              }
-            }
-          },
-          Math.max(1000, Math.min(10000, (this.store.config().leaseSeconds * 1000) / 3)),
-        );
-        const timer = setTimeout(cleanup, waitMs);
+        const timer = setTimeout(done, waitMs, id);
         this.on('operation', done);
       });
     const result = this.result(id);
-    if (
-      (s?.activeJob?.operation.id === id || this.commandBatches.has(id)) &&
-      token &&
-      s?.lease?.token === token
-    )
-      result.leaseToken = token;
+    if (active() && token && s?.lease?.token === token) result.leaseToken = token;
     return result;
   }
-  async executeSubshellBatch(
-    args: {
-      asset: string;
-      commands: string[];
-      cwd?: string;
-      leaseToken?: string;
-      requestId?: string;
-      stopOnError?: boolean;
-      waitMs?: number;
-    },
-    owner: string,
-  ) {
+  async executeSubshellBatch(args: BatchArgs, owner: string) {
     if (args.leaseToken)
       this.checkLease(this.session(args.asset), args.leaseToken, undefined, false);
     if (!args.commands.length || args.commands.length > 100)
@@ -1074,39 +1125,16 @@ export class Manager extends EventEmitter {
         };
       }
       const s = this.session(args.asset);
-      if (s.status !== 'ready')
-        return {
-          pending: { status: s.status, session: this.view(s), webUrl: this.webUrl(args.asset) },
-        };
-      let token = args.leaseToken;
-      if (token) this.checkLease(s, token);
-      else {
-        if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
-        token = this.grant(s, owner, 'agent').token;
-      }
+      if (s.status !== 'ready') return { pending: this.pendingSession(s) };
+      const token = this.operationToken(s, owner, args.leaseToken);
       if (s.activeJob || !this.isIdle(s, await this.terminal.capture(s.binding!))) {
         if (!args.leaseToken) s.lease = undefined;
         throw new ToolError('TERMINAL_BUSY', '终端未就绪。');
       }
-      this.checkLease(s, token!, undefined, false);
-      const operation: Operation & { owner: string; signature: string } = {
-        id: randomUUID(),
-        executionMode: 'subshell',
-        asset: args.asset,
-        command: this.safe(s, args.commands.join('\n')),
-        cwd: args.cwd,
-        kind: 'batch',
-        steps: [],
-        status: 'running',
-        exitCode: null,
-        createdAt: Date.now(),
-        requestId: args.requestId,
-        outputDropped: false,
-        owner,
-        signature,
-      };
-      this.operations.set(operation.id, operation);
-      this.commandBatches.set(operation.id, { token: token!, autoLease: !args.leaseToken });
+      this.checkLease(s, token, undefined, false);
+      const operation = this.operationDraft(s, args, owner, 'subshell', signature);
+      this.recordOperation(operation);
+      this.commandBatches.set(operation.id, { token, autoLease: !args.leaseToken });
       this.store.saveOperation(operation);
       fs.writeFileSync(this.store.outputPath(operation.id), '', { mode: 0o600 });
       this.change(s);
@@ -1116,17 +1144,14 @@ export class Manager extends EventEmitter {
     if (!created.existing) void this.runCommandBatch(created.id!, args, owner);
     return this.wait(created.id!, args.waitMs ?? 30000, created.token);
   }
-  private async runCommandBatch(
-    id: string,
-    args: { asset: string; commands: string[]; cwd?: string; stopOnError?: boolean },
-    owner: string,
-  ) {
+  private async runCommandBatch(id: string, args: BatchArgs, owner: string) {
     const operation = this.operations.get(id)!;
     const group = this.commandBatches.get(id)!;
     const s = this.session(args.asset);
     try {
       let failed = 0;
       let bytes = 0;
+      let chunk: Buffer | undefined;
       for (let i = 0; i < args.commands.length; i++) {
         if (this.disposed) return;
         this.checkLease(s, group.token, undefined, false);
@@ -1158,10 +1183,11 @@ export class Manager extends EventEmitter {
         bytes = this.appendOutput(operation, Buffer.from(header), bytes);
         const fd = fs.openSync(this.store.outputPath(child.id), 'r');
         try {
-          const chunk = Buffer.alloc(65536);
+          // The append is synchronous; reuse one scratch buffer only within this batch.
+          chunk ??= Buffer.alloc(65536);
           let read;
           while ((read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0)
-            bytes = this.appendOutput(operation, chunk.subarray(0, read), bytes);
+            bytes = this.appendOutput(operation, chunk, bytes, read);
         } finally {
           fs.closeSync(fd);
         }
@@ -1268,12 +1294,12 @@ export class Manager extends EventEmitter {
     });
   }
   async startBatch(assets: string[]) {
-    if ([...this.batches.values()].some((b) => b.status === 'running' || b.status === 'paused'))
-      throw new ToolError('BATCH_BUSY', '已有批量登录任务。');
-    const selected = this.store
-      .config()
-      .assets.filter((a) => assets.includes(a.name))
-      .map((a) => requireEnabledAsset(a).name);
+    if (this.batches.some(batchActive)) throw new ToolError('BATCH_BUSY', '已有批量登录任务。');
+    // Walk configuration order once, regardless of duplicate or stale selections.
+    const requested = new Set(assets);
+    const selected: string[] = [];
+    for (const asset of this.store.config().assets)
+      if (requested.has(asset.name)) selected.push(requireEnabledAsset(asset).name);
     if (!selected.length) throw new ToolError('EMPTY_BATCH', '请先选择资产。');
     const b: Batch = {
       id: randomUUID(),
@@ -1282,77 +1308,89 @@ export class Manager extends EventEmitter {
       status: 'running',
       results: [],
     };
-    const last = [...this.batches.values()].at(-1);
-    this.batches.clear();
-    if (last) this.batches.set(last.id, last);
-    this.batches.set(b.id, b);
+    // Only the latest batch can run; keep its predecessor for the report.
+    if (this.batches.length === 2) this.batches.shift();
+    this.batches.push(b);
     this.advanceBatches();
     return b;
   }
   private batchAdvancing = false;
+  private batchActionPending = false;
   private advanceBatches() {
-    if (this.batchAdvancing) return;
+    const b = this.batches.at(-1);
+    if (!b || b.status !== 'running' || this.batchAdvancing || this.batchActionPending) return;
     this.batchAdvancing = true;
-    queueMicrotask(() => {
-      void (async () => {
-        for (const b of this.batches.values()) {
-          if (b.status !== 'running') continue;
-          while (b.index < b.assets.length) {
-            const name = b.assets[b.index];
-            const configured = this.store.config().assets.find((a) => a.name === name);
-            if (!configured || configured.enabled === false) {
-              b.results.push({ asset: name, outcome: '资产已移除或停用，已跳过' });
-              b.index++;
-              continue;
-            }
-            let s = this.sessions.get(name);
-            if (!s || s.status === 'disconnected' || s.status === 'target_closed') {
-              await this.ensure(name);
-              s = this.sessions.get(name);
-            }
-            if (b.status !== 'running') break;
-            if (s?.status === 'ready') {
-              b.results.push({
-                asset: name,
-                outcome: s.lease ? '复用已有连接（占用中）' : '已连接',
-              });
-              b.index++;
-              continue;
-            }
-            if (s && ['error', 'needs_attention', 'needs_host_verification'].includes(s.status))
-              b.status = 'paused';
-            break;
+    queueMicrotask(async () => {
+      let index = b.index;
+      try {
+        while (b.status === 'running' && !this.batchActionPending && b.index < b.assets.length) {
+          index = b.index;
+          const name = b.assets[b.index];
+          const configured = this.store.config().assets.find((a) => a.name === name);
+          if (!configured || configured.enabled === false) {
+            b.results.push({ asset: name, outcome: '资产已移除或停用，已跳过' });
+            b.index++;
+            continue;
           }
-          if (b.index === b.assets.length) b.status = 'completed';
+          let s = this.sessions.get(name);
+          if (!s || s.status === 'disconnected' || s.status === 'target_closed') {
+            await this.ensure(name);
+            s = this.sessions.get(name);
+          }
+          if (b.status !== 'running' || this.batchActionPending) break;
+          if (b.index !== index) continue;
+          if (s?.status === 'ready') {
+            b.results.push({
+              asset: name,
+              outcome: s.lease ? '复用已有连接（占用中）' : '已连接',
+            });
+            b.index++;
+            continue;
+          }
+          if (s && ['error', 'needs_attention', 'needs_host_verification'].includes(s.status))
+            b.status = 'paused';
+          break;
         }
-      })()
-        .catch(() => {
-          for (const b of this.batches.values()) if (b.status === 'running') b.status = 'paused';
-        })
-        .finally(() => {
-          this.batchAdvancing = false;
-          this.change();
-        });
+        if (b.index === b.assets.length) b.status = 'completed';
+      } catch {
+        if (b.status === 'running' && b.index === index) b.status = 'paused';
+      } finally {
+        // A cancelled or skipped attempt may finish after its successor was queued.
+        this.batchAdvancing = false;
+        if (this.batches.at(-1) !== b || b.index !== index) this.advanceBatches();
+        this.change();
+      }
     });
   }
-  async batchAction(id: string, action: 'retry' | 'skip' | 'cancel') {
-    const b = this.batches.get(id);
-    if (!b || !['running', 'paused'].includes(b.status))
+  async batchAction(id: string, action: 'retry' | 'skip' | 'cancel', expectedIndex?: number) {
+    const b = this.batches.at(-1);
+    if (!b || b.id !== id || !batchActive(b) || b.index >= b.assets.length)
       throw new ToolError('UNKNOWN_BATCH', '批量登录任务不可操作。');
-    if (action === 'cancel') {
-      b.status = 'cancelled';
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready') await this.close(s.asset);
-    } else if (action === 'skip') {
-      b.results.push({ asset: b.assets[b.index], outcome: '已跳过' });
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready') await this.close(s.asset);
-      b.index++;
-      b.status = 'running';
-    } else {
-      const s = this.sessions.get(b.assets[b.index]);
-      if (s && s.status !== 'ready' && s.status !== 'connecting') await this.close(s.asset);
-      b.status = 'running';
+    if (this.batchActionPending) throw new ToolError('BATCH_BUSY', '正在处理上一项批量登录操作。');
+    if (
+      (expectedIndex !== undefined && expectedIndex !== b.index) ||
+      (action === 'retry' && b.status !== 'paused')
+    )
+      throw new ToolError('BATCH_CHANGED', '批量登录进度已变化，请确认当前资产后再操作。');
+
+    const asset = b.assets[b.index];
+    const s = this.sessions.get(asset);
+    // Closing a session also schedules batch advancement. Commit the action first.
+    this.batchActionPending = true;
+    try {
+      if (s && s.status !== 'ready' && !(action === 'retry' && s.status === 'connecting'))
+        await this.close(asset);
+      if (action === 'skip') {
+        b.results.push({ asset, outcome: '已跳过' });
+        b.index++;
+      }
+      b.status = action === 'cancel' ? 'cancelled' : 'running';
+    } catch (error) {
+      b.status = 'paused';
+      this.change();
+      throw error;
+    } finally {
+      this.batchActionPending = false;
     }
     this.advanceBatches();
     this.change();
@@ -1360,6 +1398,21 @@ export class Manager extends EventEmitter {
   }
   private configRevision(config: Config) {
     return createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  }
+  private checkActiveAssets(assets: readonly Readonly<Asset>[]): undefined {
+    let byName: Map<string, Readonly<Asset>> | undefined;
+    for (const s of this.sessions.values()) {
+      if (!s.binding && s.status !== 'connecting') continue;
+      if (!byName) {
+        byName = new Map();
+        for (const asset of assets) byName.set(asset.name, asset);
+      }
+      const asset = byName.get(assetOf(s.asset));
+      if (!asset)
+        throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
+      if (asset.enabled === false)
+        throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
+    }
   }
   saveConfig(value: unknown, expectedRevision?: string): Config {
     // Compare and write synchronously in the single config-owning daemon.
@@ -1371,38 +1424,30 @@ export class Manager extends EventEmitter {
         'CONFIG_CONFLICT',
         '配置在编辑期间发生变化，未保存。请重新打开配置后重试。',
       );
-    const parsed = configSchema.safeParse(value);
-    if (!parsed.success)
+    let config;
+    try {
+      config = this.store.saveConfig(value, (assets) => this.checkActiveAssets(assets));
+    } catch (error) {
+      if (!(error instanceof ZodError)) throw error;
       throw new ToolError(
         'INVALID_CONFIG',
         '配置无效：' +
-          parsed.error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-            .join('；'),
+          error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('；'),
       );
-    const config = parsed.data;
-    for (const s of this.sessions.values()) {
-      const asset = config.assets.find((a) => a.name === assetOf(s.asset));
-      if ((s.binding || s.status === 'connecting') && !asset)
-        throw new ToolError('CONFIG_IN_USE', '删除或重命名已连接资产前，请先关闭对应连接。');
-      if (asset?.enabled === false && (s.binding || s.status === 'connecting'))
-        throw new ToolError('CONFIG_IN_USE', '请先关闭当前连接，再停用该资产。');
     }
-    const c = this.store.saveConfig(config);
-    this.portalFiles.configure(c);
+    this.portalFiles.configure(config);
     this.change();
-    return c;
+    return config;
   }
   webUrl(asset?: string) {
     return `http://127.0.0.1:${this.runningPort}${asset ? '/?asset=' + encodeURIComponent(asset) : ''}`;
   }
   webFileTarget(name: string, token: string) {
-    this.checkLease(this.session(name), token, 'human', false);
-    const asset = this.asset(name);
-    return JSON.stringify([
-      asset,
-      this.store.config().bastions.find((b) => b.id === asset.bastion),
-    ]);
+    // Re-read on every guard, but never mix asset and gateway from different file versions.
+    const config = this.store.config();
+    const asset = this.asset(name, config);
+    this.checkLease(this.registeredSession(name), token, 'human', false);
+    return JSON.stringify([asset, config.bastions.find((b) => b.id === asset.bastion)]);
   }
   async sftp(args: SftpArgs, options: SftpOptions = {}) {
     try {
@@ -1411,23 +1456,20 @@ export class Manager extends EventEmitter {
       this.change();
     }
   }
-  state() {
+  state(): WorkspaceSnapshot & { webUrl: string } {
     const config = this.store.config();
     const credentials = this.store.credentials();
     return {
       config,
       configRevision: this.configRevision(config),
       sessions: this.list(config.assets),
-      batches: [...this.batches.values()],
+      batches: this.batches.slice(),
       portalCredentials: Object.fromEntries(
         config.bastions.map((b) => [b.id, Boolean(credentials[`portal:${b.id}`]?.password)]),
       ),
       webUrl: this.webUrl(),
       portal: this.portalFiles.state(config.bastions),
-      operations: [...this.operations.values()]
-        .slice(-100)
-        .reverse()
-        .map(({ signature: _signature, owner: _owner, ...operation }) => operation),
+      operations: this.recentIds.map((id) => publicOperation(this.operations.get(id)!)),
     };
   }
   async call(action: string, args: any = {}, owner = 'Agent'): Promise<unknown> {
@@ -1474,8 +1516,13 @@ export class Manager extends EventEmitter {
         return this.key(args.asset, args.leaseToken, args.key);
       case 'watch': {
         const s = this.session(args.asset);
+        const { binding, status } = s;
         const screen = await this.snapshot(args.asset);
-        if (this.sessions.get(args.asset) !== s)
+        if (
+          this.sessions.get(args.asset) !== s ||
+          s.binding !== binding ||
+          terminalVisible(s.status) !== terminalVisible(status)
+        )
           throw new ToolError('NOT_CONNECTED', '连接已变更。');
         return { session: this.view(s), output: cleanOutput(screen).trimEnd().slice(-32768) };
       }
@@ -1504,7 +1551,7 @@ export class Manager extends EventEmitter {
       case 'batch_start':
         return this.startBatch(args.assets);
       case 'batch_action':
-        return this.batchAction(args.id, args.action);
+        return this.batchAction(args.id, args.action, args.expectedIndex);
       default:
         throw new ToolError('UNKNOWN_ACTION', '未知工具调用。');
     }

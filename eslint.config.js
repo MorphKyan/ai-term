@@ -11,6 +11,7 @@ export default [
       'no-restricted-imports': [
         'error',
         {
+          paths: [{ name: 'zod', message: 'Use zod/mini to keep the browser bundle small.' }],
           patterns: [
             {
               group: ['../src/**', '!../src/shared', '!../src/shared.js'],
@@ -35,6 +36,7 @@ export default [
                 '../mcp.*',
                 '../server.*',
                 '../web-files.*',
+                '../web-state.*',
                 '../web-terminal.*',
               ],
               message: 'Core code must not depend on entry points or transport adapters.',

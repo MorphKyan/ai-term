@@ -1,42 +1,243 @@
-import { useEffect, useState } from 'react';
-import type { Operation, OperationResult } from '../src/shared';
+import { dequal } from 'dequal/lite';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
+import {
+  commandLimit,
+  commandCwdLimit,
+  ToolError,
+  type SessionView,
+  type Operation,
+  type OperationResult,
+} from '../src/shared';
+import {
+  clearFilters,
+  commandPreview,
+  elapsedMs,
+  executionLabel,
+  filterHistory,
+  findOutput,
+  historyExitCodes,
+  type HistoryField,
+  historyTime,
+  mergeSnapshot,
+} from './command-history';
+import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
+import { useClipboard } from './clipboard';
+import { isImeKey } from './keyboard';
+import { poll } from './poll';
 import { labels } from './status-labels';
+import { pendingConnection, readResult } from './snapshot';
 
-function readResult(value: unknown, expectedId?: string): OperationResult {
-  if (value && typeof value === 'object') {
-    const result = value as Partial<OperationResult>;
-    if (
-      typeof result.id === 'string' &&
-      (!expectedId || result.id === expectedId) &&
-      typeof result.output === 'string' &&
-      Number.isSafeInteger(result.cursor) &&
-      result.cursor! >= 0 &&
-      typeof result.truncated === 'boolean' &&
-      ['running', 'completed', 'interrupted', 'unknown'].includes(result.status ?? '')
-    ) {
-      return result as OperationResult;
-    }
+function CopyResult({ text, label, feedback }: { text: string; label: string; feedback?: string }) {
+  const { copy, clear, result, pending } = useClipboard();
+  useLayoutEffect(clear, [clear, text]);
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!text || pending}
+        onClick={() => copy(text, feedback, `无法访问剪贴板，请手动选择并复制${label}。`)}
+      >
+        {!feedback && result?.ok ? '已复制编号' : '复制' + label}
+      </button>
+      {result?.message && <span role="status">{result.message}</span>}
+    </>
+  );
+}
+
+const LoadedOutput = memo(function LoadedOutput({
+  output,
+  wrap,
+}: {
+  output: string;
+  wrap: boolean;
+}) {
+  const region = useRef<HTMLPreElement>(null);
+  const highlight = useRef<HTMLElement>(null);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
+  const match = useMemo(() => findOutput(output, query, selected), [output, query, selected]);
+  useLayoutEffect(() => {
+    const el = region.current;
+    const mark = highlight.current;
+    if (!el || !mark) return;
+    // Scroll only the log, keeping the search field and page in place.
+    el.scrollTop = mark.offsetTop - el.clientHeight / 2;
+    el.scrollLeft = mark.offsetLeft - el.clientWidth / 2;
+  }, [match?.at, query, wrap]);
+
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const el = region.current!;
+    const observer = new ResizeObserver(() => setScrollable(el.scrollHeight > el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [output, wrap]);
+
+  function jump(end: boolean) {
+    const el = region.current;
+    if (el) el.scrollTop = end ? el.scrollHeight : 0;
   }
-  throw new Error('收到无效的操作结果，已保留之前的内容。');
-}
-function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
-  return next.cursor < previous.cursor
-    ? { ...next, output: previous.output, cursor: previous.cursor, truncated: previous.truncated }
-    : next;
-}
+
+  return (
+    <>
+      {scrollable && (
+        <>
+          <button type="button" onClick={() => jump(false)}>
+            输出开头
+          </button>
+          <button type="button" onClick={() => jump(true)}>
+            已加载输出末尾
+          </button>
+        </>
+      )}
+      {output && (
+        <section className="output-search">
+          <input
+            type="search"
+            aria-label="查找已加载输出"
+            placeholder="查找已加载输出（区分大小写）"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || isImeKey(event.nativeEvent) || !match) return;
+              event.preventDefault();
+              const target = event.shiftKey ? match.previous : match.next;
+              if (target >= 0) setSelected(target);
+            }}
+          />
+          {match ? (
+            <>
+              <button
+                type="button"
+                disabled={match.previous < 0}
+                onClick={() => setSelected(match.previous)}
+              >
+                上一个匹配
+              </button>
+              <button
+                type="button"
+                disabled={match.next < 0}
+                onClick={() => setSelected(match.next)}
+              >
+                下一个匹配
+              </button>
+            </>
+          ) : (
+            query && <span role="status">已加载输出中未找到匹配。</span>
+          )}
+        </section>
+      )}
+      <pre
+        ref={region}
+        role="region"
+        aria-label="操作输出"
+        tabIndex={0}
+        className={wrap ? 'wrap-output' : undefined}
+      >
+        {match ? (
+          <>
+            {output.slice(0, match.at)}
+            <mark ref={highlight}>{query}</mark>
+            {output.slice(match.at + query.length)}
+          </>
+        ) : (
+          output || '（暂无输出）'
+        )}
+      </pre>
+    </>
+  );
+});
+
 function elapsed(operation: Operation) {
-  const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
-  if (!Number.isFinite(ms) || ms < 0) return '';
+  const ms = elapsedMs(operation);
+  if (ms === undefined) return '';
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} 秒`;
 }
 
-export type CommandDraft = { command: string; cwd: string; subshell: boolean };
+// Draft edits and workspace changes must not re-slice a highlighted log or
+// reformat the same timestamps and byte counts.
+const ResultContent = memo(function ResultContent({
+  result,
+  resultStatus,
+  wrapOutput,
+  setWrapOutput,
+}: {
+  result: OperationResult;
+  resultStatus: RefObject<HTMLElement | null>;
+  wrapOutput: boolean;
+  setWrapOutput: (wrap: boolean) => void;
+}) {
+  const duration = elapsed(result);
+  const endTime =
+    duration && result.finishedAt !== undefined
+      ? historyTime(result.finishedAt, 'milliseconds')
+      : '';
+  return (
+    <>
+      <div>
+        <strong ref={resultStatus} tabIndex={-1}>
+          {labels[result.status]}
+          {executionLabel(result) && ' · ' + executionLabel(result)}
+          {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
+        </strong>
+        <small>{result.id}</small>
+        <CopyResult text={result.id} label="操作编号" />
+      </div>
+      <p className="result-time">
+        开始时间（本地）：{historyTime(result.createdAt, 'milliseconds') || '未知'}
+        {endTime && ' · 记录结束（本地）：' + endTime}
+        {duration && ' · 耗时 ' + duration}
+      </p>
+      <details className="result-command">
+        <summary>查看本次操作的完整命令</summary>
+        {result.cwd && (
+          <div>
+            工作目录：<span style={{ whiteSpace: 'break-spaces' }}>{result.cwd}</span>
+            <CopyResult text={result.cwd} label="工作目录" feedback="已复制工作目录。" />
+          </div>
+        )}
+        <code>{result.command}</code>
+        <CopyResult text={result.command} label="完整命令" feedback="已复制完整命令。" />
+      </details>
+      <button type="button" aria-pressed={wrapOutput} onClick={() => setWrapOutput(!wrapOutput)}>
+        输出自动换行
+      </button>
+      {result.truncated && (
+        <p role="status">
+          已读取 {result.cursor.toLocaleString('zh-CN')}
+          {result.totalBytes !== undefined && result.totalBytes > result.cursor
+            ? ` / ${result.totalBytes.toLocaleString('zh-CN')}`
+            : ''}{' '}
+          字节，仍有后续输出未加载。
+        </p>
+      )}
+      <CopyResult text={result.output} label="已加载输出" feedback="已复制当前已加载的输出。" />
+      <LoadedOutput output={result.output} wrap={wrapOutput} />
+      {result.message && <p>{result.message}</p>}
+    </>
+  );
+});
+
+export type { CommandDraft } from './command-drafts';
+const historyPageSize = 20;
 const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
 export function CommandPanel({
   asset,
-  ready,
+  session,
   token,
   busy,
   operations,
@@ -46,7 +247,7 @@ export function CommandPanel({
   notice,
 }: {
   asset: string;
-  ready: boolean;
+  session?: SessionView;
   token?: string;
   busy: boolean;
   operations: Operation[];
@@ -57,88 +258,103 @@ export function CommandPanel({
 }) {
   const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
   const { command, cwd, subshell } = draft;
+  const blocker = commandBlocker(session, Boolean(token), subshell);
+  const commandTooLong = command.length > commandLimit;
+  const cwdTooLong = cwd.length > commandCwdLimit;
   function updateDraft(update: Partial<CommandDraft>) {
     const next = { ...draft, ...update };
-    drafts.delete(draftKey);
-    drafts.set(draftKey, next);
-    if (drafts.size > 30) drafts.delete(drafts.keys().next().value!);
+    rememberDraft(drafts, draftKey, next);
     setDraft(next);
   }
-  const [historyQuery, setHistoryQuery] = useState('');
-  const [historyStatus, setHistoryStatus] = useState('all');
-  const [historyLimit, setHistoryLimit] = useState(20);
-  const historyTerm = historyQuery.trim().toLowerCase();
-  const history = operations.filter(
-    (operation) =>
-      (historyStatus === 'all' ||
-        operation.status === historyStatus ||
-        (historyStatus === 'nonzero' &&
-          operation.status === 'completed' &&
-          operation.exitCode !== null &&
-          operation.exitCode !== 0)) &&
-      (operation.command.toLowerCase().includes(historyTerm) ||
-        operation.id.toLowerCase().includes(historyTerm)),
-  );
+  const commandInput = useRef<HTMLTextAreaElement>(null);
+  const historyPanel = useRef<HTMLDetailsElement>(null);
   const [result, setResult] = useState<OperationResult>();
-  const [copiedId, setCopiedId] = useState<string>();
+  const resultStatus = useRef<HTMLElement>(null);
+  const historyOrigin = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const origin = historyOrigin.current;
+    historyOrigin.current = null;
+    // Disabling the row while reading can move focus to the document body.
+    if (origin && (document.activeElement === origin || document.activeElement === document.body)) {
+      resultStatus.current?.focus();
+    }
+  }, [result]);
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
     if (result?.status !== 'running' || pollIssue === result.id) return;
-    const controller = new AbortController();
-    let active = true;
-    let waiting = false;
-    const timer = setInterval(() => {
-      if (waiting) return;
-      waiting = true;
-      void call(
-        'operation_wait',
-        {
-          operationId: result.id,
-          waitMs: 0,
-          leaseToken: result.leaseToken,
-        },
-        controller.signal,
-      )
-        .then((value) => {
-          const next = readResult(value, result.id);
-          if (active)
-            setResult((r) => {
-              if (r?.id !== result.id || r.status !== 'running') return r;
-              return mergeSnapshot(r, next);
-            });
-        })
-        .catch(() => {
-          if (active) setPollIssue(result.id);
-        })
-        .finally(() => {
-          waiting = false;
-        });
-    }, 2000);
-    return () => {
-      active = false;
-      controller.abort();
-      clearInterval(timer);
-    };
-  }, [result?.id, result?.status, result?.leaseToken, pollIssue]);
-  async function run() {
-    const response = await perform(() =>
-      call(subshell ? 'subshell_exec' : 'exec', {
-        asset,
-        command,
-        cwd: cwd || undefined,
-        leaseToken: token,
-        requestId: crypto.randomUUID(),
-        waitMs: 30000,
-      }),
+    const { id, leaseToken } = result;
+    return poll(
+      2000,
+      'later',
+      (signal) => call('operation_wait', { operationId: id, waitMs: 0, leaseToken }, signal),
+      (value) => {
+        const next = readResult(value, asset, { id });
+        setResult((current) =>
+          current?.id === id && current.status === 'running'
+            ? mergeSnapshot(current, next)
+            : current,
+        );
+      },
+      () => setPollIssue(id),
     );
-    if (response?.id) {
+  }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
+  const [unconfirmed, setUnconfirmed] = useState<string>();
+  const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
+  const readOperation = useCallback(
+    async (id: string, cursor?: number) => {
+      const response = await call('operation_read', { operationId: id, cursor });
+      return readResult(response, asset, { id, cursor });
+    },
+    [asset],
+  );
+  const openOperation = useCallback(
+    (operation: Operation, origin?: HTMLButtonElement) => {
+      return perform(async () => {
+        const next = await readOperation(operation.id);
+        historyOrigin.current = origin ?? null;
+        setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
+        setPollIssue(undefined);
+        if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
+      });
+    },
+    [perform, readOperation, unconfirmed],
+  );
+  function refreshOperation(id: string, cursor?: number) {
+    return perform(async () => {
+      const next = await readOperation(id, cursor);
+      setResult((current) => (current?.id === id ? mergeSnapshot(current, next, cursor) : current));
+      if (cursor === undefined) setPollIssue(undefined);
+    });
+  }
+  function run() {
+    return perform(async () => {
+      const requestId = crypto.randomUUID();
       try {
-        setResult(readResult(response));
-      } catch {
-        notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
+        const response = await call(subshell ? 'subshell_exec' : 'exec', {
+          asset,
+          command,
+          cwd: cwd || undefined,
+          leaseToken: token,
+          requestId,
+          waitMs: 30000,
+        });
+        const pending = pendingConnection(response, asset);
+        if (pending) return notice(`需要人工完成连接：${labels[pending]}`);
+        setResult(readResult(response, asset, { requestId }));
+      } catch (error) {
+        // Only a confirmed rejection rules out recovery by this request ID.
+        if (
+          error instanceof ToolError &&
+          error.code !== 'SERVICE_UNREACHABLE' &&
+          error.code !== 'INVALID_RESPONSE'
+        )
+          throw error;
+        const reason = error instanceof ToolError ? error.message : '';
+        setUnconfirmed(requestId);
+        notice(reason + '无法确认操作结果，请先查看操作历史，不要直接重跑。');
       }
-    } else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
+    });
   }
   return (
     <>
@@ -150,7 +366,10 @@ export function CommandPanel({
           </span>
         </div>
         <textarea
+          ref={commandInput}
           aria-label="命令"
+          aria-invalid={commandTooLong}
+          aria-describedby={commandTooLong ? 'command-length-error' : undefined}
           value={command}
           onChange={(e) => updateDraft({ command: e.target.value })}
           placeholder="输入前台命令，例如 hostname 或 tail -n 30 /path/to/log"
@@ -159,22 +378,38 @@ export function CommandPanel({
         <div className="command-controls">
           <input
             aria-label="工作目录"
+            aria-invalid={cwdTooLong}
+            aria-describedby={cwdTooLong ? 'cwd-length-error' : undefined}
             value={cwd}
             onChange={(e) => updateDraft({ cwd: e.target.value })}
             placeholder={subshell ? '工作目录（仅本次有效）' : '工作目录（修改后持续保留）'}
           />
           <button
             className="primary"
-            disabled={busy || !command.trim() || !ready || (!subshell && !token)}
+            disabled={busy || commandTooLong || cwdTooLong || !command.trim() || Boolean(blocker)}
+            aria-describedby={blocker ? 'command-blocker' : undefined}
             onClick={run}
           >
             {busy ? '等待结果…' : '执行并获取结果'}
           </button>
         </div>
+        {commandTooLong && (
+          <p role="status" id="command-length-error">
+            命令过长（{command.length} / {commandLimit}），请缩短后执行。草稿未截断。
+          </p>
+        )}
+        {cwdTooLong && (
+          <p role="status" id="cwd-length-error">
+            工作目录过长（{cwd.length} / {commandCwdLimit}），请缩短后执行。草稿未截断。
+          </p>
+        )}
         <button
           type="button"
           disabled={busy || (!command && !cwd && !subshell)}
-          onClick={() => updateDraft(blankDraft)}
+          onClick={() => {
+            updateDraft(blankDraft);
+            commandInput.current?.focus();
+          }}
         >
           清空当前草稿
         </button>
@@ -189,58 +424,44 @@ export function CommandPanel({
             独立子 Shell
           </label>
         </details>
-        {!subshell && !token && <p>请先接管终端取得占用，再执行命令。</p>}
-        {result && (
-          <div className="result">
-            <div>
-              <strong>
-                {labels[result.status]}
-                {result.executionMode === 'session' && ' · 当前 Shell'}
-                {result.executionMode === 'subshell' && ' · 独立子 Shell'}
-                {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
-              </strong>
-              <small>{result.id}</small>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result.id);
-                    setCopiedId(result.id);
-                  } catch {
-                    setCopiedId(undefined);
-                    notice('无法访问剪贴板，请手动选择并复制操作编号。');
-                  }
-                }}
-              >
-                {copiedId === result.id ? '已复制编号' : '复制操作编号'}
+        {blocker && (
+          <p role="status" id="command-blocker">
+            {blocker}
+          </p>
+        )}
+        {unconfirmed && (
+          <p role="status" key={unconfirmed}>
+            请求编号：<span style={{ overflowWrap: 'anywhere' }}>{unconfirmed}</span>{' '}
+            <CopyResult text={unconfirmed} label="请求编号" />{' '}
+            {recovered ? (
+              <button type="button" disabled={busy} onClick={() => openOperation(recovered)}>
+                读取未确认操作 {recovered.id}
               </button>
-            </div>
+            ) : (
+              '请求暂未出现在操作历史中，请勿直接重跑。刷新前可复制请求编号，稍后在“最近操作”中选择“仅请求编号”查找。'
+            )}
+          </p>
+        )}
+        {result && (
+          <div key={result.id} className="result">
+            <ResultContent
+              result={result}
+              resultStatus={resultStatus}
+              wrapOutput={wrapOutput}
+              setWrapOutput={setWrapOutput}
+            />
             <button
               type="button"
-              aria-pressed={wrapOutput}
-              onClick={() => setWrapOutput(!wrapOutput)}
-            >
-              输出自动换行
-            </button>
-            <button
-              type="button"
-              disabled={!result.output}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(result.output);
-                  notice('已复制当前已加载的输出。');
-                } catch {
-                  notice('无法访问剪贴板，请手动选择并复制输出。');
-                }
+              disabled={busy}
+              onClick={() => {
+                const panel = historyPanel.current;
+                const row = panel?.open
+                  ? panel.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+                  : null;
+                setResult(undefined);
+                (row ?? commandInput.current)?.focus();
               }}
             >
-              复制已加载输出
-            </button>
-            <pre className={wrapOutput ? 'wrap-output' : undefined}>
-              {result.output || '（暂无输出）'}
-            </pre>
-            {result.message && <p>{result.message}</p>}
-            <button type="button" disabled={busy} onClick={() => setResult(undefined)}>
               收起当前结果
             </button>
             {pollIssue === result.id && (
@@ -248,44 +469,11 @@ export function CommandPanel({
                 暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
               </p>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                perform(async () => {
-                  const next = readResult(
-                    await call('operation_read', { operationId: result.id }),
-                    result.id,
-                  );
-                  setResult((current) =>
-                    current?.id === next.id ? mergeSnapshot(current, next) : current,
-                  );
-                  setPollIssue(undefined);
-                })
-              }
-            >
+            <button type="button" disabled={busy} onClick={() => refreshOperation(result.id)}>
               刷新操作结果
             </button>
             {result.truncated && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  perform(async () => {
-                    const next = readResult(
-                      await call('operation_read', {
-                        operationId: result.id,
-                        cursor: result.cursor,
-                      }),
-                      result.id,
-                    );
-                    setResult((current) =>
-                      current?.id === result.id && current.cursor === result.cursor
-                        ? { ...next, output: current.output + next.output }
-                        : current,
-                    );
-                  })
-                }
-              >
+              <button disabled={busy} onClick={() => refreshOperation(result.id, result.cursor)}>
                 读取后续输出
               </button>
             )}
@@ -295,69 +483,227 @@ export function CommandPanel({
           </div>
         )}
       </section>
-      <details className="history">
-        <summary>最近操作 ({operations.length})</summary>
-        {operations.length > 0 && (
+      <OperationHistory
+        historyPanel={historyPanel}
+        operations={operations}
+        busy={busy}
+        activeId={result?.id}
+        openOperation={openOperation}
+      />
+    </>
+  );
+}
+
+const OperationHistory = memo(function OperationHistory({
+  historyPanel,
+  operations,
+  busy,
+  activeId,
+  openOperation,
+}: {
+  historyPanel: RefObject<HTMLDetailsElement | null>;
+  operations: Operation[];
+  busy: boolean;
+  activeId?: string;
+  openOperation: (operation: Operation, origin: HTMLButtonElement) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const historySearch = useRef<HTMLInputElement>(null);
+  const [view, setView] = useState({ ...clearFilters, sort: 'recent' });
+  const [limit, setLimit] = useState(historyPageSize);
+  function updateView(change: Partial<typeof view>) {
+    setView((current) => ({ ...current, ...change }));
+    setLimit(historyPageSize);
+  }
+  const firstNewRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (limit > historyPageSize) firstNewRow.current?.focus();
+  }, [limit]);
+  const filtering =
+    view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
+  const history = useMemo(
+    () => (open ? filterHistory(operations, view) : []),
+    [open, operations, view],
+  );
+  const exitCodes = useMemo(
+    () => (open ? historyExitCodes(operations, view.status) : []),
+    [open, operations, view.status],
+  );
+  return (
+    <details
+      ref={historyPanel}
+      className="history"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>最近操作 ({operations.length})</summary>
+      {open && operations.length > 0 && (
+        <>
+          <select
+            aria-label="最近操作搜索范围"
+            value={view.field}
+            onChange={(e) => updateView({ field: e.target.value as HistoryField })}
+          >
+            <option value="all">全部字段</option>
+            <option value="command">仅命令</option>
+            <option value="cwd">仅工作目录</option>
+            <option value="id">仅操作编号</option>
+            <option value="requestId">仅请求编号（精确匹配）</option>
+          </select>
           <input
             type="search"
+            ref={historySearch}
             aria-label="筛选最近操作"
-            placeholder="按命令或操作编号筛选"
-            value={historyQuery}
-            onChange={(event) => {
-              setHistoryLimit(20);
-              setHistoryQuery(event.target.value);
-            }}
+            placeholder={
+              view.field === 'all'
+                ? '命令、工作目录、操作编号或完整请求编号'
+                : view.field === 'requestId'
+                  ? '粘贴完整请求编号（区分大小写）'
+                  : '输入关键词'
+            }
+            value={view.query}
+            onChange={(event) => updateView({ query: event.target.value })}
           />
-        )}
-        {operations.length > 0 && (
           <select
             aria-label="操作状态"
-            value={historyStatus}
-            onChange={(e) => {
-              setHistoryLimit(20);
-              setHistoryStatus(e.target.value);
-            }}
+            value={view.status}
+            onChange={(e) => updateView({ status: e.target.value })}
           >
             <option value="all">全部结果</option>
             <option value="running">执行中</option>
             <option value="completed">已完成</option>
             <option value="nonzero">非零退出码</option>
+            <option value="dropped">部分输出未保存</option>
             <option value="interrupted">已中断</option>
             <option value="unknown">结果未知</option>
+            {exitCodes.map((code) => (
+              <option key={code} value={`exit:${code}`}>
+                退出码 {code}
+              </option>
+            ))}
           </select>
-        )}
-        {!history.length && (
-          <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
-        )}
-        {history.slice(0, historyLimit).map((o) => (
-          <button
-            key={o.id}
-            aria-pressed={result?.id === o.id}
-            disabled={busy}
-            onClick={() =>
-              perform(async () =>
-                setResult(readResult(await call('operation_read', { operationId: o.id }), o.id)),
-              )
-            }
+          <select
+            aria-label="执行环境"
+            value={view.mode}
+            onChange={(e) => updateView({ mode: e.target.value })}
           >
-            <span>{o.asset}</span>
-            <code>{o.command.slice(0, 100)}</code>
-            <span>
-              {labels[o.status]}
-              {o.exitCode !== null ? ` (${o.exitCode})` : ''}
-              {elapsed(o) && ' · ' + elapsed(o)}
-            </span>
+            <option value="all">全部执行环境</option>
+            <option value="session">当前 Shell</option>
+            <option value="subshell">独立子 Shell</option>
+            <option value="unspecified">未记录执行环境</option>
+          </select>
+          <label>
+            开始日期（本地时间）
+            <input
+              type="date"
+              value={view.day}
+              onChange={(e) => updateView({ day: e.target.value })}
+            />
+          </label>
+          <select
+            aria-label="操作排序"
+            value={view.sort}
+            onChange={(e) => updateView({ sort: e.target.value })}
+          >
+            <option value="recent">最近操作优先</option>
+            <option value="oldest">最早开始优先</option>
+            <option value="duration">耗时最长优先（无耗时置后）</option>
+          </select>
+        </>
+      )}
+      {open && operations.length > 0 && filtering && (
+        <p>
+          匹配 {history.length} / {operations.length} 条{' '}
+          <button
+            type="button"
+            onClick={() => {
+              updateView(clearFilters);
+              historySearch.current?.focus();
+            }}
+          >
+            清除操作筛选
           </button>
-        ))}
-        {history.length > historyLimit && (
-          <p>
-            <button type="button" onClick={() => setHistoryLimit((limit) => limit + 20)}>
-              显示更多操作
-            </button>{' '}
-            · 已显示 {historyLimit} / {history.length}
-          </p>
+        </p>
+      )}
+      {open && !history.length && (
+        <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
+      )}
+      {history.slice(0, limit).map((o, index) => (
+        <button
+          key={o.id}
+          ref={index === limit - historyPageSize ? firstNewRow : undefined}
+          aria-pressed={activeId === o.id}
+          disabled={busy}
+          onClick={(event) => openOperation(o, event.currentTarget)}
+        >
+          <HistoryEntry
+            operation={o}
+            query={view.field === 'all' || view.field === 'command' ? view.query : ''}
+            showRequest={
+              view.field === 'requestId' || (view.field === 'all' && view.query === o.requestId)
+            }
+          />
+        </button>
+      ))}
+      {history.length > limit && (
+        <p>
+          <button type="button" onClick={() => setLimit((n) => n + historyPageSize)}>
+            显示更多操作
+          </button>{' '}
+          · 已显示 {limit} / {history.length}
+        </p>
+      )}
+    </details>
+  );
+});
+
+function HistoryItem({
+  operation: o,
+  query,
+  showRequest,
+}: {
+  operation: Operation;
+  query: string;
+  showRequest: boolean;
+}) {
+  const mode = executionLabel(o);
+  const duration = elapsed(o);
+  return (
+    <>
+      <span>
+        {o.asset}
+        {mode && (
+          <small>
+            <br />
+            {mode}
+          </small>
         )}
-      </details>
+      </span>
+      <code>
+        <span className="history-command">{commandPreview(o.command, query)}</span>
+        {o.cwd && (
+          <small title={o.cwd}>
+            <br />
+            工作目录：{o.cwd}
+          </small>
+        )}
+      </code>
+      <span>
+        {labels[o.status]}
+        {o.exitCode !== null ? ` (${o.exitCode})` : ''}
+        {duration && ' · ' + duration}
+        {o.outputDropped && ' · 部分输出未保存'}
+      </span>
+      <small className="history-id">
+        {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
+        {o.requestId && showRequest && (
+          <>
+            {' '}
+            · 请求编号：<span>{o.requestId}</span>
+          </>
+        )}
+      </small>
     </>
   );
 }
+// Snapshots reconstruct every row even when only one operation has changed.
+const HistoryEntry = memo(HistoryItem, dequal);

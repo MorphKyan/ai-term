@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { actions } from './actions.js';
-import { terminalVisible, type Manager } from './core/manager.js';
-import { ToolError, type SessionView } from './shared.js';
+import type { Manager } from './core/manager.js';
+import { terminalVisible, ToolError, type SessionView } from './shared.js';
 
 export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
   app.get<{ Params: { asset: string } }>('/terminal/:asset', { websocket: true }, (socket, req) => {
@@ -11,19 +11,39 @@ export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
     let leaseToken: string | undefined;
     let renewAfter = 0;
     let awaitingPong = false;
-    const initial = manager.list().find((s) => s.asset === asset);
-    let wasVisible = terminalVisible(initial?.status);
+    let wasVisible = false;
+    let snapshotVersion = 0;
+    let outputVersion = 0;
+    let catchUp: NodeJS.Timeout | undefined;
     const send = (value: unknown) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(value));
     };
-    const sendSnapshot = async () =>
-      send({ type: 'snapshot', text: await manager.snapshot(asset) });
+    const cancelCatchUp = () => {
+      clearTimeout(catchUp);
+      catchUp = undefined;
+    };
+    const sendSnapshot = async () => {
+      cancelCatchUp();
+      const version = ++snapshotVersion;
+      const before = outputVersion;
+      const text = await manager.snapshot(asset, (visible) => {
+        wasVisible = visible;
+      });
+      if (version !== snapshotVersion) return;
+      if (before === outputVersion) return send({ type: 'snapshot', text });
+      // A reset would erase newer live output. Let the burst finish, then capture once.
+      // When backpressured the ACK handler already owns recovery.
+      if (!missed) catchUp = setTimeout(() => void sendSnapshot().catch(() => {}), 150);
+    };
     const output = (name: string, text: string) => {
       if (name !== asset) return;
       if (socket.bufferedAmount > 1024 * 1024 || pending > 512 * 1024) {
+        cancelCatchUp();
         missed = true;
         return;
       }
+      outputVersion++;
+      catchUp?.refresh();
       pending += Buffer.byteLength(text);
       send({ type: 'output', text });
     };
@@ -100,6 +120,8 @@ export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
       }
     });
     socket.on('close', () => {
+      snapshotVersion++;
+      cancelCatchUp();
       clearInterval(heartbeat);
       manager.off('output', output);
       manager.off('change', stateChanged);

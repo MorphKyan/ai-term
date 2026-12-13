@@ -268,6 +268,12 @@ test('portal login, SMS code, devices and access payload', async (t) => {
     password: 'OTP:test',
   });
 
+  for (const target of ['sshTarget', 'sftpTarget'] as const) {
+    await assert.rejects(portal[target](42, 'app', '192.0.2.10'), {
+      code: 'PORTAL_ACCESS_MISMATCH',
+    });
+  }
+
   const restored = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
   assert.equal(restored.state().status, 'logged_in');
   assert.equal((await restored.probe()).status, 'logged_in');
@@ -367,7 +373,8 @@ test('changing the portal URL invalidates the session without sending cookies to
     username: 'tester',
     portalUrl: mock.baseUrl,
   };
-  config.bastions = [bastion];
+  const others = Array.from({ length: 16 }, (_, i) => ({ ...bastion, id: 'fixture' + i }));
+  config.bastions = [...others, bastion];
   manager.saveConfig(config);
   await manager.call('portal_login', { bastion: 'qizhi', username: 'tester', password: 'secret' });
   await manager.call('portal_code', { bastion: 'qizhi', code: '123456' });
@@ -375,7 +382,10 @@ test('changing the portal URL invalidates the session without sending cookies to
 
   const newUrl = mock.baseUrl + '/other';
   const changed = { ...bastion, portalUrl: newUrl };
-  manager.saveConfig({ ...config, bastions: [changed] });
+  // The changed gateway moved; removed and retained IDs must not be confused.
+  manager.saveConfig({ ...config, bastions: [changed, ...others.slice(1)] });
+  assert.equal(manager.state().portal.fixture0, undefined);
+  assert.equal(manager.state().portal.fixture1.url, mock.baseUrl);
   assert.equal(manager.state().portal.qizhi.url, newUrl);
   assert.equal(manager.state().portal.qizhi.status, 'logged_out');
   assert.equal(new PortalSession(store, changed).state().status, 'logged_out');

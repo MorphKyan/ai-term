@@ -1,7 +1,9 @@
 import { registerFiles } from './web-files.js';
+import { registerState } from './web-state.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import http from 'node:http';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,15 +12,12 @@ import { Store } from './core/store.js';
 import { Manager } from './core/manager.js';
 import { registerWebTerminal } from './web-terminal.js';
 import { actions, isStreamAction, type Action } from './actions.js';
-import { ToolError } from './shared.js';
+import { publicError, ToolError } from './shared.js';
 
 function errorResult(error: unknown) {
   return {
     ok: false as const,
-    error:
-      error instanceof ToolError
-        ? { code: error.code, message: error.message, details: error.details }
-        : { code: 'INVALID_REQUEST', message: '请求参数无效或操作失败，请在本机检查状态。' },
+    error: publicError(error, 'INVALID_REQUEST', '请求参数无效或操作失败，请在本机检查状态。'),
   };
 }
 async function holdLock(store: Store) {
@@ -38,22 +37,26 @@ async function holdLock(store: Store) {
     child.once('error', () => reject(new ToolError('LOCK_UNAVAILABLE', '需要本机 flock 命令。')));
     child.once('exit', () => reject(new ToolError('DAEMON_RUNNING', '同一状态目录已有后台进程。')));
   });
-  return child;
+  return async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // EOF lets the lock holder and its reader exit together before a restart.
+    const exited = once(child, 'exit');
+    child.stdin.end();
+    await exited;
+  };
 }
 export async function startServer(store = new Store()) {
-  const lock = await holdLock(store);
+  const releaseLock = await holdLock(store);
   let manager: Manager;
   try {
     manager = new Manager(store);
   } catch (error) {
-    lock.stdin.end();
-    lock.kill();
+    await releaseLock();
     throw error;
   }
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
-  const port = store.config().port;
-  let closing = false;
-  const clients = new Set<http.ServerResponse>();
+  const port = manager.runningPort;
+  let closing: Promise<void> | undefined;
   const rpc = async (body: any) => {
     try {
       if (closing && body?.action !== 'list')
@@ -141,7 +144,11 @@ export async function startServer(store = new Store()) {
       return;
     }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(await rpc(body)));
+    const reply = await rpc(body);
+    // A readiness check still exercises the complete list action and returns all errors.
+    if (reply.ok && body.action === 'list' && req.headers.prefer === 'return=minimal')
+      reply.result = null;
+    res.end(JSON.stringify(reply));
   });
   const origins = new Set([
     `http://127.0.0.1:${port}`,
@@ -172,37 +179,7 @@ export async function startServer(store = new Store()) {
     if (!result.ok) reply.code(result.error.code === 'CONFIG_CONFLICT' ? 409 : 400);
     return result;
   });
-  app.get('/api/state', () => manager.state());
-  app.get('/api/events', (req, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    clients.add(res);
-    res.write(`data: ${JSON.stringify(manager.state())}\n\n`);
-    req.raw.on('close', () => clients.delete(res));
-  });
-  let broadcastTimer: NodeJS.Timeout | undefined;
-  manager.on('change', () => {
-    if (broadcastTimer) return;
-    broadcastTimer = setTimeout(() => {
-      broadcastTimer = undefined;
-      const message = `data: ${JSON.stringify(manager.state())}\n\n`;
-      for (const res of clients) {
-        if (res.writableLength > 1024 * 1024) {
-          res.destroy();
-          clients.delete(res);
-        } else res.write(message);
-      }
-    }, 100);
-  });
-  const keepalive = setInterval(() => {
-    for (const res of clients) res.write(':keepalive\n\n');
-  }, 15000);
-  keepalive.unref();
+  const stopState = registerState(app, manager);
   registerWebTerminal(app, manager);
   const stopFiles = registerFiles(app, manager, errorResult);
   const webDir = fileURLToPath(
@@ -234,36 +211,39 @@ export async function startServer(store = new Store()) {
     reply.type(mime[path.extname(target)] ?? 'application/octet-stream');
     return fs.createReadStream(target);
   });
-  async function close() {
-    if (closing) return;
-    closing = true;
-    clearInterval(keepalive);
-    if (broadcastTimer) clearTimeout(broadcastTimer);
-    stopFiles();
-    manager.dispose();
-    for (const res of clients) res.end();
-    clients.clear();
-    await app.close();
-    await new Promise<void>((resolve) => unix.close(() => resolve()));
+  function removeSocket() {
     try {
       fs.unlinkSync(store.socketPath);
     } catch {}
-    lock.stdin.end();
-    lock.kill();
+  }
+  function close() {
+    // Shutdown requests and process signals share the same completion.
+    return (closing ??= Promise.resolve().then(shutdown));
+  }
+  async function shutdown() {
+    stopState();
+    stopFiles();
+    try {
+      manager.dispose();
+    } finally {
+      try {
+        await app.close();
+      } finally {
+        await new Promise<void>((resolve) => unix.close(() => resolve()));
+        removeSocket();
+        await releaseLock();
+      }
+    }
   }
   try {
-    try {
-      fs.unlinkSync(store.socketPath);
-    } catch {}
+    removeSocket();
     await manager.restore();
     await app.listen({ port, host: '127.0.0.1' });
     await new Promise<void>((resolve, reject) => {
       unix.once('error', reject);
-      unix.listen(store.socketPath, () => {
-        fs.chmodSync(store.socketPath, 0o600);
-        resolve();
-      });
+      unix.listen(store.socketPath, resolve);
     });
+    fs.chmodSync(store.socketPath, 0o600);
   } catch (e) {
     await close();
     throw e;

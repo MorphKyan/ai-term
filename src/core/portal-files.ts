@@ -16,6 +16,15 @@ function instanceKey(asset: Asset) {
   return asset.bastion + ':' + asset.ip;
 }
 
+// A handful of direct checks cost less than indexing a whole inventory.
+// Larger updates share an index only during this synchronous reconciliation.
+function indexForChecks<T>(rows: T[], key: (row: T) => string, checks: number) {
+  if (checks <= 8) return;
+  const index = new Map<string, T>();
+  for (const row of rows) index.set(key(row), row);
+  return index;
+}
+
 export class PortalFiles {
   private readonly closing = new Map<string, Promise<void>>();
   private retire(key: string, client: SftpClient) {
@@ -117,21 +126,37 @@ export class PortalFiles {
   }
 
   configure(config: Config) {
+    const gateways = indexForChecks(
+      config.bastions,
+      (b) => b.id,
+      this.portals.size + this.clients.size,
+    );
     for (const [id, portal] of this.portals) {
-      const bastion = config.bastions.find((item) => item.id === id);
+      const bastion = gateways ? gateways.get(id) : config.bastions.find((item) => item.id === id);
       if (bastion && portalBaseUrl(bastion) === portal.state().url) continue;
       portal.close();
       this.portals.delete(id);
     }
+    const assets = indexForChecks(config.assets, (a) => a.name, this.clients.size);
     for (const [name, entry] of this.clients) {
-      if (this.sameConnection(config, entry.asset, entry.bastion)) continue;
+      if (this.sameConnection(config, entry.asset, entry.bastion, assets, gateways)) continue;
       this.retire(name, entry.client);
     }
   }
 
-  private sameConnection(config: Config, asset: Asset, bastion: Bastion) {
-    const current = config.assets.find((item) => item.name === asset.name);
-    const gateway = config.bastions.find((item) => item.id === bastion.id);
+  private sameConnection(
+    config: Config,
+    asset: Asset,
+    bastion: Bastion,
+    assets?: Map<string, Asset>,
+    gateways?: Map<string, Bastion>,
+  ) {
+    const current = assets
+      ? assets.get(asset.name)
+      : config.assets.find((item) => item.name === asset.name);
+    const gateway = gateways
+      ? gateways.get(bastion.id)
+      : config.bastions.find((item) => item.id === bastion.id);
     return (
       current?.ip === asset.ip &&
       current.enabled !== false &&

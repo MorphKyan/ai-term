@@ -153,6 +153,8 @@ test(
     assert.ok(!output.output.includes('\ufffd'));
     const next = f.manager.result(output.id, output.cursor);
     assert.equal(next.truncated, false);
+    assert.equal(output.totalBytes, next.cursor);
+    assert.equal(next.totalBytes, next.cursor);
     assert.equal(output.output + next.output, '汉'.repeat(30000) + '\n');
     assert.equal(f.manager.result(output.id).cursor, output.cursor);
   },

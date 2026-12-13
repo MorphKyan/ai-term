@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { accountNamePattern, identifierPattern, connectionPattern } from './shared.js';
+import {
+  accountNamePattern,
+  commandLimit,
+  commandCwdLimit,
+  identifierPattern,
+  connectionPattern,
+  configRevisionPattern,
+  portalCodePattern,
+} from './shared.js';
 
 const identifier = z.string().regex(identifierPattern);
 const asset = z.string().regex(connectionPattern).describe('连接键，如 web 或 web~logs');
@@ -7,6 +15,7 @@ const assetNameOrIpv4 = z
   .union([asset, z.ipv4()])
   .describe('资产名、唯一 IPv4 或 资产名~标签（独立 SSH）');
 const token = z.string().uuid().describe('acquire 返回的 lease.token 或运行中的 leaseToken');
+const cursor = z.number().int().min(0).optional();
 const operationId = z.string().uuid().describe('执行结果的 id');
 const waitMs = z
   .number()
@@ -35,14 +44,14 @@ const remoteFilePath = z
 const command = z
   .string()
   .min(1)
-  .max(65536)
+  .max(commandLimit)
   .regex(/^[^\x00]*$/)
   .describe('完整 Bash 脚本，保留换行和 heredoc，一次提交');
 const execution = {
   asset,
   cwd: z
     .string()
-    .max(4096)
+    .max(commandCwdLimit)
     .regex(/^[^\x00]*$/)
     .optional(),
   requestId,
@@ -53,7 +62,7 @@ export const actions = {
   state: z.object({}),
   config_save: z.object({
     config: z.unknown(),
-    expectedRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    expectedRevision: z.string().regex(configRevisionPattern),
   }),
   list: z.object({
     query: z
@@ -83,7 +92,7 @@ export const actions = {
     submit: z.boolean().optional(),
   }),
   key: z.object({ ...lease, key: z.string().max(20) }),
-  read: z.object({ ...lease, cursor: z.number().int().min(0).optional() }),
+  read: z.object({ ...lease, cursor }),
   resize: z.object({
     ...lease,
     cols: z.number().int().min(20).max(500),
@@ -109,7 +118,7 @@ export const actions = {
     password: z.string().max(4096).optional(),
     remember: z.boolean().optional(),
   }),
-  portal_code: z.object({ bastion: identifier, code: z.string().regex(/^[A-Za-z0-9-]{3,32}$/) }),
+  portal_code: z.object({ bastion: identifier, code: z.string().regex(portalCodePattern) }),
   portal_logout: z.object({ bastion: identifier }),
   sftp: z.object({
     asset: z.union([identifier, z.ipv4()]),
@@ -123,7 +132,7 @@ export const actions = {
   operation_wait: z.object({ operationId, waitMs, leaseToken: token.optional() }),
   operation_read: z.object({
     operationId,
-    cursor: z.number().int().min(0).optional(),
+    cursor,
     maxBytes: z
       .number()
       .int()
@@ -132,7 +141,11 @@ export const actions = {
       .optional(),
   }),
   batch_start: z.object({ assets: z.array(identifier).min(1) }),
-  batch_action: z.object({ id: token, action: z.enum(['retry', 'skip', 'cancel']) }),
+  batch_action: z.object({
+    id: token,
+    action: z.enum(['retry', 'skip', 'cancel']),
+    expectedIndex: z.number().int().nonnegative().optional(),
+  }),
 } as const;
 export type Action = keyof typeof actions;
 export type ActionArgs<A extends Action> = z.infer<(typeof actions)[A]>;
@@ -141,20 +154,3 @@ export function isStreamAction(action: unknown): action is 'sftp' {
 }
 
 export type SftpArgs = ActionArgs<'sftp'>;
-export const agentActions = {
-  list: '按资产查看 SSH 数量、上限、运行数和 connections 中每条连接的命令、用途与占用者。',
-  watch: '只读查看指定 SSH 连接的终端快照，无需租约，不会续期或抢占。',
-  subshell_exec: '一次执行整段多行脚本，独立 Bash 自动占用和释放。传已有 leaseToken 时保留租约。',
-  subshell_batch: '需要逐步结果时使用。每步独立 Shell，逐步等待。整段脚本用 subshell_exec。',
-  acquire:
-    '用资产名复用默认 SSH，用 资产名~标签 新建或复用独立 SSH。成功后用 session.asset 和 lease.token 调用 exec 或交互工具。未就绪时查看 session.message 和 webUrl。',
-  exec: '在已占用的 Bash 中一次执行多行脚本，保留目录、变量和函数。cwd 改变当前目录。完成后仍需 release。',
-  operation_wait: '等待运行中任务，传 leaseToken 可续期。不会重新执行命令。',
-  operation_read: '按 id 分页读取命令结果。truncated 为真时传回 cursor 继续读取。',
-  renew: '延长租约，长时间暂停前调用。expiresAt 为 Unix 毫秒时间戳。',
-  release: '返回 Shell 提示符后释放租约。SSH、目录和环境保留给下一位使用者。',
-  send: '交互输入整段放在 text，submit=true 追加回车。脚本用 exec，勿逐行 send。',
-  read: '读取终端增量输出。下次传回 cursor，命令结果请用 operation_read。',
-  key: '向终端发送控制键，如 Enter、Tab、Ctrl-C。中断后请确认任务状态。',
-  sftp: '通过门户操作文件，无需租约。使用绝对路径，不支持通配符。传输需 localPath，重命名需 newPath，覆盖需 overwrite=true。',
-} satisfies Partial<Record<Action, string>>;

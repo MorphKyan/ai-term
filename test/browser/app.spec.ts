@@ -55,6 +55,8 @@ test('slash focuses asset search and Escape clears its query', async ({ page }) 
   await page.goto('/');
   const search = page.getByLabel('搜索资产');
   await expect(search).toBeVisible();
+  await page.locator('body').dispatchEvent('keydown', { key: '/', keyCode: 229 });
+  await expect(search).not.toBeFocused();
   await page.keyboard.press('/');
   await expect(search).toBeFocused();
   await search.fill('no-matching-test-asset');
@@ -312,8 +314,8 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
     await page.getByRole('button', { name: '配置 new-server', exact: true }).click();
     await expect(server.getByLabel('IP 地址')).toHaveValue('192.0.2.20');
     await server.getByLabel('服务器名称').fill('demo');
-    await save.click();
-    await expect(modal.getByRole('alert')).toContainText('Names must be unique');
+    await expect(save).toBeDisabled();
+    await expect(server.getByLabel('服务器名称')).toHaveAccessibleDescription(/已有同名资产/);
     expect((await (await request.get('/api/state')).json()).config.assets[1].name).toBe(
       'new-server',
     );
@@ -359,6 +361,26 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
       })
       .catch(() => {});
   }
+});
+
+test('Escape during IME composition leaves the asset draft and focus intact', async ({ page }) => {
+  await page.goto('/');
+  const launcher = page.getByRole('button', { name: '配置 demo', exact: true });
+  await launcher.click();
+  const modal = page.getByRole('dialog');
+  const name = modal.getByLabel('服务器名称');
+  await name.fill('草稿');
+  await name.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  await name.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 });
+  await expect(modal.getByRole('alert')).toHaveCount(0);
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('草稿');
+
+  await name.press('Escape');
+  await expect(modal.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await modal.getByRole('button', { name: '不保存', exact: true }).click();
+  await expect(modal).toBeHidden();
+  await expect(launcher).toBeFocused();
 });
 
 test('asset configuration opens beside the asset and prompts before discarding changes', async ({
@@ -422,6 +444,12 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户用户名')).toHaveValue('tester');
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
+  await expect(modal).toBeFocused();
+  // The workspace must stay inert even if an asynchronous action tries to restore focus.
+  await page
+    .locator('header button')
+    .first()
+    .evaluate((button: HTMLElement) => button.focus());
   await expect(modal).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(modal.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
