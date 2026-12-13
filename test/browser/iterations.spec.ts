@@ -1115,3 +1115,42 @@ test('connected filter opens a live sibling and excludes offline batch selection
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByRole('checkbox', { name: '选择 fixture-2' })).toBeChecked();
 });
+
+test('result details identify long historical commands without changing the draft', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(2).map((op, i) => ({
+    ...op,
+    command: '# ' + 'x'.repeat(110) + '\necho ' + i,
+    cwd: '/srv/' + i,
+  }));
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    actions.push(action);
+    const op = state.operations.find((item: { id: string }) => item.id === args.operationId);
+    return route.fulfill({
+      json: { ok: true, result: { ...op, output: '', cursor: 0, truncated: false } },
+    });
+  });
+  await page.goto('/');
+  const draft = page.getByLabel('命令', { exact: true });
+  await draft.fill('not executed');
+  await page.getByText('最近操作 (2)', { exact: true }).click();
+  for (const i of [1, 0]) {
+    await page.locator('.history > button').nth(i).click();
+    await expect(page.locator('.result small')).toHaveText(state.operations[i].id);
+    const details = page.locator('.result details');
+    await expect(details.locator('code')).toBeHidden();
+    await details.getByText('查看本次操作的完整命令').click();
+    await expect(details.locator('code')).toHaveJSProperty(
+      'textContent',
+      state.operations[i].command,
+    );
+    await expect(details).toContainText('工作目录：/srv/' + i);
+    await expect(draft).toHaveValue('not executed');
+  }
+  expect(actions).toEqual(['operation_read', 'operation_read']);
+});

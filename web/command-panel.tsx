@@ -224,6 +224,11 @@ export function CommandPanel({
                 {copiedId === result.id ? '已复制编号' : '复制操作编号'}
               </button>
             </div>
+            <details key={result.id} className="result-command">
+              <summary>查看本次操作的完整命令</summary>
+              {result.cwd && <div>工作目录：{result.cwd}</div>}
+              <code>{result.command}</code>
+            </details>
             <button
               type="button"
               aria-pressed={wrapOutput}
