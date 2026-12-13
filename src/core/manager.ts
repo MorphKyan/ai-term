@@ -124,15 +124,16 @@ export class Manager extends EventEmitter {
   private reserve(key: string) {
     const name = assetOf(key);
     const limit = this.store.config().maxSshConnections;
-    const used = [...this.sessions.values()].filter(
-      (s) =>
-        s.asset !== key && assetOf(s.asset) === name && (s.binding || s.status === 'connecting'),
-    );
-    if (used.length >= limit)
+    const connections: string[] = [];
+    for (const s of this.sessions.values()) {
+      if (!s.binding && s.status !== 'connecting') continue;
+      if (s.asset !== key && assetOf(s.asset) === name) connections.push(s.asset);
+    }
+    if (connections.length >= limit)
       throw new ToolError(
         'SSH_LIMIT_REACHED',
         '已达到该资产的 SSH 并行上限，请复用或关闭空闲连接。',
-        { limit, connections: used.map((s) => s.asset) },
+        { limit, connections },
       );
     return this.newSession(key);
   }
@@ -257,9 +258,9 @@ export class Manager extends EventEmitter {
     return s;
   }
   private saveBindings() {
-    this.store.saveBindings(
-      [...this.sessions.values()].flatMap((s) => (s.binding ? [s.binding] : [])),
-    );
+    const bindings: Binding[] = [];
+    for (const s of this.sessions.values()) if (s.binding) bindings.push(s.binding);
+    this.store.saveBindings(bindings);
   }
   private setStatus(s: Session, status: SessionStatus, message?: string) {
     s.status = status;
@@ -607,12 +608,9 @@ export class Manager extends EventEmitter {
           throw new ToolError('ALREADY_CONNECTED', '资产已有登记连接，请先关闭。');
         const b = (await this.terminal.list(socket)).find((b) => b.name === tmuxName);
         if (!b) throw new ToolError('NOT_FOUND', '找不到对应 tmux 会话。');
-        if (
-          [...this.sessions.values()].some(
-            (s) => s.binding?.socket === b.socket && s.binding?.pane === b.pane,
-          )
-        )
-          throw new ToolError('ALREADY_REGISTERED', '该终端已登记。');
+        for (const { binding } of this.sessions.values())
+          if (binding?.socket === b.socket && binding?.pane === b.pane)
+            throw new ToolError('ALREADY_REGISTERED', '该终端已登记。');
         requireEnabledAsset(this.asset(name));
         const screen = await this.terminal.capture(b);
         requireEnabledAsset(this.asset(name));

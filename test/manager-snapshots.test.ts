@@ -316,6 +316,38 @@ test('config guards respect revision priority and persist only normalized, valid
   assert.deepEqual(store.config(), updated);
 });
 
+test('import checks the binding first and lists only occupied siblings in reservation order', async (t) => {
+  const { store, manager } = fixture(t);
+  store.saveConfig({
+    ...store.config(),
+    maxSshConnections: 1,
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+  });
+  const binding = { asset: 'demo', socket: 'mock', name: 'mock', pane: '%1' };
+  for (const asset of ['demo', 'demo~idle', 'demo~pending', 'demo2', 'demo~new'])
+    manager.sessions.set(asset, {
+      asset,
+      status: asset === 'demo~idle' ? 'disconnected' : 'connecting',
+      binding: asset === 'demo' ? binding : undefined,
+      output: '',
+      cursor: 0,
+      extraSecrets: [],
+      redactor: new Redactor(() => []),
+    });
+  const list = t.mock.method(manager.terminal, 'list', async () => [binding]);
+  const capture = t.mock.method(manager.terminal, 'capture', async () => '');
+  const attempt = () => manager.importSession('demo~new', 'mock', 'mock');
+  await assert.rejects(attempt(), { code: 'ALREADY_REGISTERED' });
+  assert.equal(capture.mock.callCount(), 0);
+  list.mock.mockImplementation(async () => [{ ...binding, pane: '%2' }]);
+  await assert.rejects(attempt(), {
+    code: 'SSH_LIMIT_REACHED',
+    details: { limit: 1, connections: ['demo', 'demo~pending'] },
+  });
+  assert.equal(capture.mock.callCount(), 1);
+});
+
 test('a connecting sibling blocks removal and disablement but a disconnected one does not', (t) => {
   const { store, manager } = fixture(t);
   const asset = { name: 'constructor', ip: '192.0.2.1', bastion: 'test' };
