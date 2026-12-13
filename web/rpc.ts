@@ -49,3 +49,24 @@ export async function takeover(asset: string): Promise<string> {
   }
   throw invalidResponse();
 }
+
+export async function leaseAction(
+  action: 'renew' | 'release' | 'confirm' | 'interrupt',
+  asset: string,
+  leaseToken: string | undefined,
+  forget: (asset: string, token: string) => void,
+) {
+  try {
+    if (action === 'interrupt') await call('key', { asset, leaseToken, key: 'Ctrl-C' });
+    else await call(action, { asset, leaseToken });
+  } catch (error) {
+    if (
+      leaseToken &&
+      error instanceof ToolError &&
+      ['LEASE_INVALID', 'NOT_CONNECTED', 'UNKNOWN_ASSET'].includes(error.code)
+    )
+      forget(asset, leaseToken);
+    throw error;
+  }
+  if (leaseToken && (action === 'release' || action === 'confirm')) forget(asset, leaseToken);
+}

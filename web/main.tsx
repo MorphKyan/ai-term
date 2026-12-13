@@ -12,8 +12,8 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
-import { ToolError, assetOf, connectionStats, groupSessions } from '../src/shared';
-import { call, takeover } from './rpc';
+import { assetOf, connectionStats, groupSessions } from '../src/shared';
+import { call, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
@@ -289,19 +289,7 @@ function App() {
     if (!Object.keys(tokens).length) return;
     const renew = () => {
       for (const [name, token] of Object.entries(tokens))
-        void call('renew', { asset: name, leaseToken: token }).catch((error) => {
-          if (
-            !(error instanceof ToolError) ||
-            !['LEASE_INVALID', 'NOT_CONNECTED', 'UNKNOWN_ASSET'].includes(error.code)
-          )
-            return;
-          setTokens((t) => {
-            if (t[name] !== token) return t;
-            const n = { ...t };
-            delete n[name];
-            return n;
-          });
-        });
+        void leaseAction('renew', name, token, forgetToken).catch(() => {});
     };
     const resume = () => {
       if (!document.hidden) renew();
@@ -401,16 +389,16 @@ function App() {
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
   }
-  function endInput(action: 'release' | 'confirm') {
-    return perform(async () => {
-      await call(action, { asset, leaseToken: token });
-      setTokens((tokens) => {
-        if (tokens[asset] !== token) return tokens;
-        const next = { ...tokens };
-        delete next[asset];
-        return next;
-      });
+  function forgetToken(name: string, expected: string) {
+    setTokens((tokens) => {
+      if (tokens[name] !== expected) return tokens;
+      const next = { ...tokens };
+      delete next[name];
+      return next;
     });
+  }
+  function inputAction(action: 'release' | 'confirm' | 'interrupt') {
+    return perform(() => leaseAction(action, asset, token, forgetToken));
   }
   function reconnectStateStream() {
     setStateStream('connecting');
@@ -950,13 +938,10 @@ function App() {
               >
                 {token ? '已接管' : current?.lease ? '只读旁观' : '接管终端'}
               </button>
-              <button disabled={busy || !token} onClick={() => endInput('release')}>
+              <button disabled={busy || !token} onClick={() => inputAction('release')}>
                 释放
               </button>
-              <button
-                disabled={busy || !token}
-                onClick={() => sessionAction('key', { leaseToken: token, key: 'Ctrl-C' })}
-              >
+              <button disabled={busy || !token} onClick={() => inputAction('interrupt')}>
                 中断
               </button>
             </div>
@@ -1024,7 +1009,7 @@ function App() {
                   occupiedByOther ||
                   !['needs_attention', 'ready'].includes(current?.status ?? '')
                 }
-                onClick={() => endInput('confirm')}
+                onClick={() => inputAction('confirm')}
               >
                 确认终端可复用
               </button>
