@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { actions } from './actions.js';
-import { assetOf, ToolError } from './shared.js';
+import { assetOf, isRemoteFilePath, ToolError } from './shared.js';
 import type { Manager } from './core/manager.js';
 
 async function openEditor(file: string) {
@@ -110,13 +110,7 @@ export function registerFiles(
         return result;
       };
       if (action === 'list') return (await run('list')).entries;
-      if (
-        remotePath
-          .split('/')
-          .slice(1)
-          .some((p) => !p || p === '.' || p === '..')
-      )
-        throw new ToolError('PATH', '文件路径无效。');
+      if (!isRemoteFilePath(remotePath)) throw new ToolError('PATH', '文件路径无效。');
       if (action === 'edit' && (pending.has(key) || edits.has(key)))
         throw new ToolError('OPEN', '文件已打开。');
       if (action === 'edit') pending.add(key);

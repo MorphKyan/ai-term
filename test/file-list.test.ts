@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isRemoteFilePath } from '../src/shared.js';
 import { fileLabel } from '../web/file-names.js';
 import { fileDetails, fileSizeSummary, readEntries, reconcileEntries } from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
+
+test('edit and transfer paths accept only absolute, distinct file components', () => {
+  for (const name of ['/a', '/.hidden', '/ 子目录 / ... ', '/logs/a.b'])
+    assert.equal(isRemoteFilePath(name), true);
+  for (const name of [null, '', '/', 'a', '/a/', '//a', '/a//b', '/a/./b', '/a/../b', '/a\0b'])
+    assert.equal(isRemoteFilePath(name), false);
+});
 
 test('SFTP rows bind the displayed basename to the requested directory', () => {
   const folder = { ...file, name: ' 子目录 ', path: '/work/ 子目录 ', type: 'directory' };

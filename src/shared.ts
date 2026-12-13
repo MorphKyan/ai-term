@@ -9,6 +9,21 @@ export function assetOf(key: string) {
 export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
+export function isBasename(name: unknown): name is string {
+  return (
+    typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !/[/\0]/.test(name)
+  );
+}
+
+// An edit or transfer names one file. Never silently normalize a different target.
+export function isRemoteFilePath(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith('/') &&
+    value.slice(1).split('/').every(isBasename)
+  );
+}
+
 // Ranged, provisional and redirect replies cannot confirm a local operation.
 export function replyKind(status: number | undefined, ranged: boolean) {
   if (!status || ranged) return;

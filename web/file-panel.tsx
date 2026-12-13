@@ -13,7 +13,8 @@ import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { localRequest } from './rpc';
 import { editPollMs, stopEditWarning } from './edit-status.js';
-import { entryPath, fileLabel, isBasename, pathLabel, prepareUpload } from './file-names.js';
+import { isBasename, isRemoteFilePath } from '../src/shared.js';
+import { entryPath, fileLabel, pathLabel, prepareUpload } from './file-names.js';
 
 const unconfirmed = {
   edit: '无法确认编辑器是否已打开，请核对编辑同步状态。',
@@ -107,10 +108,7 @@ function readEdits(value: unknown): Edit[] {
     value,
     (e): e is Edit =>
       record(e) &&
-      typeof e.remotePath === 'string' &&
-      e.remotePath !== '/' &&
-      !e.remotePath.includes('\0') &&
-      e.remotePath === directoryPath(e.remotePath) &&
+      isRemoteFilePath(e.remotePath) &&
       typeof e.file === 'string' &&
       !!e.file.trim() &&
       typeof e.status === 'string' &&

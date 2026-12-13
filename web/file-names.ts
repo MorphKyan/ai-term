@@ -1,3 +1,5 @@
+import { isBasename } from '../src/shared.js';
+
 // Make collapsed whitespace and invisible direction changes visible in labels only.
 export function fileLabel(name: string) {
   const invisible = /[\p{Bidi_Control}\u200b\ufeff]/gu;
@@ -12,12 +14,6 @@ export function pathLabel(path: string) {
 }
 export function entryPath(directory: string, name: string) {
   return directory === '/' ? '/' + name : directory + '/' + name;
-}
-
-export function isBasename(name: unknown): name is string {
-  return (
-    typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !/[/\0]/.test(name)
-  );
 }
 
 // Like directory rows, each selected file must address exactly one distinct child.
