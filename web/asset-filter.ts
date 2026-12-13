@@ -20,6 +20,16 @@ export function matchingSession(
       (!runningOnly || row.activeOperation) &&
       matchesAsset(a, row, query),
   );
+  // A pasted connection key should open that shell, not a busy sibling
+  // whose longer key or command also contains it. Keep bare asset ranking.
+  const key = query.trim();
+  if (key.includes('~')) {
+    const folded = key.toLowerCase();
+    const exact =
+      matching.find((row) => row.asset === key) ??
+      matching.find((row) => row.asset.toLowerCase() === folded);
+    if (exact) return exact;
+  }
   return (
     matching.find((row) => row.activeOperation) ??
     matching.find((row) => row.lease) ??

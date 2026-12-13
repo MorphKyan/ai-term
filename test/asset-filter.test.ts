@@ -17,3 +17,24 @@ test('connected search opens the matching live sibling and never combines sessio
   );
   assert.equal(matchingSession(asset, [{ ...live, connected: false }], filters), undefined);
 });
+
+test('exact labeled targets beat running prefix matches only when eligible', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
+  const target: SessionView = { asset: 'demo~log', ip: asset.ip, status: 'ready', connected: true };
+  const running = { ...target, asset: 'demo~logs', activeOperation: 'job' };
+  const rows = [running, target];
+  const filters = {
+    connectedOnly: true,
+    runningOnly: false,
+    occupiedOnly: false,
+    query: ' demo~LOG ',
+  };
+  assert.equal(matchingSession(asset, rows, filters), target);
+  assert.equal(matchingSession(asset, rows, { ...filters, runningOnly: true }), running);
+  assert.equal(matchingSession(asset, rows, { ...filters, query: 'demo' }), running);
+  const uppercase = { ...running, asset: 'demo~LOG' };
+  assert.equal(
+    matchingSession(asset, [uppercase, target], { ...filters, query: 'demo~log' }),
+    target,
+  );
+});

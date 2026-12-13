@@ -1,35 +1,52 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function mockSessions(page: Page, keys: string[]) {
+  const ip = '192.0.2.1';
+  const state = {
+    config: {
+      bastions: [{ id: 'fixture', name: 'Fixture', host: ip }],
+      assets: [{ name: 'demo', ip, bastion: 'fixture' }],
+      leaseSeconds: 300,
+      maxSshConnections: 4,
+      port: 8766,
+    },
+    configRevision: '0'.repeat(64),
+    sessions: keys.map((asset) => ({
+      asset,
+      ip,
+      status: 'ready',
+      connected: true,
+    })),
+    operations: [],
+    batches: [],
+    portal: { fixture: { status: 'logged_in', url: 'https://example.invalid' } },
+    portalCredentials: {},
+  };
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+}
+
+test('search previews and opens the exact sibling ahead of a longer connection key', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo', 'demo~logs', 'demo~log']);
+  await page.goto('/?asset=demo');
+  const search = page.getByLabel('搜索资产');
+  await search.fill('demo~log');
+  await expect(page.locator('.asset-target')).toHaveText('打开 demo~log');
+  await search.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('h1')).toHaveText('demo~log');
+});
 
 for (const navigation of ['stay', 'switch', 'return'] as const) {
   test(`pending new SSH respects session navigation: ${navigation}`, async ({ page }) => {
-    const ip = '192.0.2.1';
-    const state = {
-      config: {
-        bastions: [{ id: 'fixture', name: 'Fixture', host: ip }],
-        assets: [{ name: 'demo', ip, bastion: 'fixture' }],
-        leaseSeconds: 300,
-        maxSshConnections: 4,
-        port: 8766,
-      },
-      configRevision: '0'.repeat(64),
-      sessions: ['demo', 'demo~other'].map((asset) => ({
-        asset,
-        ip,
-        status: 'ready',
-        connected: true,
-      })),
-      operations: [],
-      batches: [],
-      portal: { fixture: { status: 'logged_in', url: 'https://example.invalid' } },
-      portalCredentials: {},
-    };
-    await page.routeWebSocket(/.*/, () => {});
-    await page.route('**/api/events', (route) =>
-      route.fulfill({
-        contentType: 'text/event-stream',
-        body: 'data: ' + JSON.stringify(state) + '\n\n',
-      }),
-    );
+    await mockSessions(page, ['demo', 'demo~other']);
     const pending = Promise.withResolvers<void>();
     await page.route('**/api/rpc', async (route) => {
       await pending.promise;

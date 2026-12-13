@@ -522,7 +522,7 @@ function App() {
               aria-keyshortcuts="/"
               title="按 / 聚焦搜索，↑↓ 移到匹配项后按 Enter 切换资产，Esc 返回搜索或清空"
               onKeyDown={navigateAssets}
-              placeholder="名称、IP、账号或用途"
+              placeholder="名称、连接名、IP、账号或用途"
               onChange={(e) => setQuery(e.target.value)}
             />
             <button
@@ -674,6 +674,7 @@ function App() {
                     <span>
                       {a.ip} · {a.username ?? '门户自动选择'}
                     </span>
+                    {s.asset !== a.name && <small className="asset-target">打开 {s.asset}</small>}
                     {s.lease && (
                       <small className="asset-lease">
                         {s.lease.purpose ? `${s.lease.purpose} · ` : ''}
