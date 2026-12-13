@@ -537,6 +537,7 @@ const OperationHistory = memo(function OperationHistory({
   activeId?: string;
   openOperation: (operation: Operation, origin: HTMLButtonElement) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const historySearch = useRef<HTMLInputElement>(null);
   const [view, setView] = useState({ ...clearFilters, sort: 'recent', limit: historyPageSize });
   function updateView(change: Partial<typeof clearFilters & { sort: string }>) {
@@ -549,6 +550,7 @@ const OperationHistory = memo(function OperationHistory({
   const filtering =
     view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
   const history = useMemo(() => {
+    if (!open) return [];
     const rows = filterHistory(
       operations,
       view.query,
@@ -560,15 +562,19 @@ const OperationHistory = memo(function OperationHistory({
     if (view.sort === 'oldest') rows.sort((a, b) => a.createdAt - b.createdAt);
     if (view.sort === 'duration') rows.sort(longestFirst);
     return rows;
-  }, [operations, view.query, view.status, view.mode, view.day, view.field, view.sort]);
+  }, [open, operations, view.query, view.status, view.mode, view.day, view.field, view.sort]);
   const exitCodes = useMemo(
-    () => historyExitCodes(operations, view.status),
-    [operations, view.status],
+    () => (open ? historyExitCodes(operations, view.status) : []),
+    [open, operations, view.status],
   );
   return (
-    <details ref={historyPanel} className="history">
+    <details
+      ref={historyPanel}
+      className="history"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>最近操作 ({operations.length})</summary>
-      {operations.length > 0 && (
+      {open && operations.length > 0 && (
         <>
           <select
             aria-label="最近操作搜索范围"
@@ -642,7 +648,7 @@ const OperationHistory = memo(function OperationHistory({
           </select>
         </>
       )}
-      {operations.length > 0 && filtering && (
+      {open && operations.length > 0 && filtering && (
         <p>
           匹配 {history.length} / {operations.length} 条{' '}
           <button
@@ -656,7 +662,7 @@ const OperationHistory = memo(function OperationHistory({
           </button>
         </p>
       )}
-      {!history.length && (
+      {open && !history.length && (
         <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
       )}
       {history.slice(0, view.limit).map((o, index) => (

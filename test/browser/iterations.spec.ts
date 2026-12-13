@@ -1441,6 +1441,35 @@ test('asset search keeps editing, IME and empty-result keystrokes local', async 
   await expect(page.locator('h1')).toHaveText('demo');
 });
 
+test('closed operation history skips rows but keeps filters and expanded pages', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(43);
+  await page.goto('/');
+  const summary = page.getByText('最近操作 (43)', { exact: true });
+  const rows = page.locator('.history > button');
+  await expect(summary).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await summary.press('Enter');
+  const search = page.getByLabel('筛选最近操作');
+  await search.fill('fixture-op');
+  const sort = page.getByLabel('操作排序');
+  await sort.selectOption('oldest');
+  await page.getByRole('button', { name: '显示更多操作' }).click();
+  await expect(rows).toHaveCount(40);
+  const order = await rows.allTextContents();
+  await summary.click();
+  await expect(rows).toHaveCount(0);
+  await summary.press('Enter');
+  await expect(summary).toBeFocused();
+  await expect(search).toHaveValue('fixture-op');
+  await expect(sort).toHaveValue('oldest');
+  await expect(rows).toHaveCount(40);
+  expect(await rows.allTextContents()).toEqual(order);
+});
+
 test('expanding history moves focus to the first new row even on the last page', async ({
   page,
   request,
