@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileSizeSummary, readEntries } from '../web/file-panel.js';
+import { fileDetails, fileSizeSummary, readEntries } from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
 
@@ -29,4 +29,20 @@ test('SFTP totals cover all matching regular files, not just the first 100 rows'
   assert.equal(fileSizeSummary(others), null);
   assert.equal(fileSizeSummary([{ ...file, size: 0 }]), '0 B');
   assert.equal(fileSizeSummary([file, { ...file, size: -1 }]), '大小未知');
+});
+
+test('SFTP details strip file type bits, preserve special permissions and distinguish missing metadata from root', () => {
+  const [folder] = readEntries(
+    [{ ...file, type: 'directory', mode: 0o41777, uid: 0, gid: 101 }],
+    '/',
+  );
+  assert.equal(fileDetails(folder), '修改 未知 · 权限 1777 · UID 0 · GID 101');
+  assert.match(
+    fileDetails({ ...file, mtime: 1700000000000, mode: 0o100064 }),
+    /^修改 (?!未知).+ · 权限 0064 · UID 未知 · GID 未知$/,
+  );
+  assert.equal(
+    fileDetails({ ...file, mtime: 1e30, mode: -1, uid: '0', gid: {} }),
+    '修改 未知 · 权限 未知 · UID 未知 · GID 未知',
+  );
 });

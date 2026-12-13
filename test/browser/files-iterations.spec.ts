@@ -2,7 +2,16 @@ import { test, expect, type Page, type APIRequestContext, type Route } from '@pl
 
 const entries = [
   { name: 'nested', path: '/nested', type: 'directory', size: 0, mtime: 0 },
-  { name: 'alpha.txt', path: '/alpha.txt', type: 'file', size: 1, mtime: 2000 },
+  {
+    name: 'alpha.txt',
+    path: '/alpha.txt',
+    type: 'file',
+    size: 1,
+    mtime: 2000,
+    mode: 0o100640,
+    uid: 0,
+    gid: 20,
+  },
   { name: 'omega.txt', path: '/omega.txt', type: 'file', size: 2048, mtime: 1000 },
 ];
 
@@ -120,6 +129,14 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   await expect(rows).toHaveText([/nested/, /omega/, /alpha/]);
   await panel.getByLabel('文件排序').selectOption('mtime');
   await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
+  const details = panel.getByLabel('显示详情');
+  const metadata = panel.getByText('权限 0640 · UID 0 · GID 20', { exact: false });
+  await expect(metadata).toHaveCount(0);
+  await details.check();
+  await expect(metadata).toBeVisible();
+  await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
+  await details.uncheck();
+  await expect(metadata).toHaveCount(0);
   expect(lists).toBe(1);
 });
 

@@ -7,6 +7,9 @@ interface Entry {
   type: string;
   size: number;
   mtime: number;
+  mode?: unknown;
+  uid?: unknown;
+  gid?: unknown;
 }
 interface Edit {
   remotePath: string;
@@ -80,6 +83,17 @@ function size(bytes: number) {
   }
   return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
+const listingDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+function unsigned(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+export function fileDetails({ mtime, mode, uid, gid }: Entry) {
+  const modified =
+    mtime && Number.isFinite(new Date(mtime).getTime()) ? listingDate.format(mtime) : '未知';
+  const permissions =
+    unsigned(mode) && mode <= 0xffff ? (mode & 0o7777).toString(8).padStart(4, '0') : '未知';
+  return `修改 ${modified} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}`;
+}
 export function fileSizeSummary(entries: readonly Entry[]) {
   let bytes: number | null = null;
   for (const entry of entries) {
@@ -107,6 +121,7 @@ export function FilePanel({
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
   const [sortOrder, setSortOrder] = useState('name');
   const [entryType, setEntryType] = useState('all');
   const [rowLimit, setRowLimit] = useState(100);
@@ -354,6 +369,16 @@ export function FilePanel({
       <header>
         <strong>SFTP</strong>
         <span>{online ? '远程文件' : '等待登录'}</span>
+        {online && (
+          <label>
+            <input
+              type="checkbox"
+              checked={showDetails}
+              onChange={(event) => setShowDetails(event.target.checked)}
+            />
+            显示详情
+          </label>
+        )}
         <button onClick={() => collapse(true)} aria-label="收起文件面板">
           ›
         </button>
@@ -708,6 +733,7 @@ export function FilePanel({
                     </button>
                   </>
                 )}
+                {showDetails && <small className="file-details">{fileDetails(e)}</small>}
               </div>
             ))}
             {visible.length > rowLimit && (
