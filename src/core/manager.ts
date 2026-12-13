@@ -186,13 +186,14 @@ export class Manager extends EventEmitter {
       group.push(s);
       extra.set(base, group);
     }
-    return assets.flatMap(({ name, ip }): SessionView[] => {
-      const session = this.sessions.get(name);
-      const primary: SessionView = session
-        ? this.view(session, ip)
-        : { asset: name, ip, status: 'disconnected' };
-      return [primary, ...(extra.get(name) ?? []).map((s) => this.view(s, ip))];
-    });
+    const rows: SessionView[] = [];
+    for (const { name, ip } of assets) {
+      const primary = this.sessions.get(name);
+      rows.push(primary ? this.view(primary, ip) : { asset: name, ip, status: 'disconnected' });
+      const siblings = extra.get(name);
+      if (siblings) for (const sibling of siblings) rows.push(this.view(sibling, ip));
+    }
+    return rows;
   }
   private listAssets({ query = '', enabled, occupied }: ActionArgs<'list'>) {
     const { assets, bastions, maxSshConnections } = this.store.config();
