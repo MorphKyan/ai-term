@@ -1,6 +1,6 @@
-import type { SessionView } from '../src/shared';
+import type { Batch, OperationStatus, SessionStatus, SessionView } from '../src/shared';
 
-export const labels: Record<string, string> = {
+export const labels: Record<SessionStatus | OperationStatus | Batch['status'], string> = {
   connecting: '连接中',
   needs_host_verification: '核实主机',
   ready: '已连接',

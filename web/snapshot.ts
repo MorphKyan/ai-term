@@ -1,13 +1,21 @@
 import * as z from 'zod/mini';
-import { connectionPattern, identifierPattern, settingLimits } from '../src/shared';
-import type {
-  Batch,
-  Binding,
-  Config,
-  Operation,
-  OperationResult,
-  PortalState,
-  SessionView,
+import {
+  batchStatuses,
+  connectionPattern,
+  executionModes,
+  identifierPattern,
+  leaseKinds,
+  operationStatuses,
+  portalStatuses,
+  sessionStatuses,
+  settingLimits,
+  type Batch,
+  type Binding,
+  type Config,
+  type Operation,
+  type OperationResult,
+  type PortalState,
+  type SessionView,
 } from '../src/shared';
 
 type Snapshot = {
@@ -58,23 +66,14 @@ const config = z.object({
 const session = z.object({
   asset: connection,
   ip: assetIp,
-  status: z.enum([
-    'connecting',
-    'needs_host_verification',
-    'ready',
-    'recovering',
-    'needs_attention',
-    'target_closed',
-    'disconnected',
-    'error',
-  ]),
+  status: z.enum(sessionStatuses),
   message: optionalText,
   connectedUsername: optionalText,
   lease: z.optional(
     z.object({
       owner: text,
       purpose: optionalText,
-      kind: z.enum(['agent', 'human']),
+      kind: z.enum(leaseKinds),
       expiresAt: z.number(),
     }),
   ),
@@ -105,7 +104,8 @@ export function pendingConnection(value: unknown, asset: string) {
   const parsed = pendingExecution.safeParse(value);
   if (!parsed.success) return;
   const { session, status } = parsed.data;
-  if (session.asset === asset && session.status === status && status !== 'ready') return status;
+  if (session.asset === asset && session.status === status && status !== 'ready')
+    return session.status;
 }
 
 const operation = z.object({
@@ -113,7 +113,7 @@ const operation = z.object({
   asset: connection,
   command: text,
   cwd: optionalText,
-  status: z.enum(['running', 'completed', 'interrupted', 'unknown']),
+  status: z.enum(operationStatuses),
   exitCode: z.nullable(integer),
   createdAt: z.number(),
   finishedAt: z.optional(z.number()),
@@ -121,7 +121,7 @@ const operation = z.object({
   outputDropped: z.boolean(),
   message: optionalText,
   kind: z.optional(z.literal('batch')),
-  executionMode: z.optional(z.enum(['session', 'subshell'])),
+  executionMode: z.optional(z.enum(executionModes)),
   steps: z.optional(z.array(text)),
 });
 // RPC results reach the command panel independently of the event stream.
@@ -166,14 +166,14 @@ const batch = z.object({
   id: text,
   assets: z.array(connection),
   index: integer.check(z.nonnegative()),
-  status: z.enum(['running', 'paused', 'completed', 'cancelled']),
+  status: z.enum(batchStatuses),
   results: z.array(z.object({ asset: connection, outcome: text })),
 });
 const portalState = z.object({
   url: text,
   username: optionalText,
   message: optionalText,
-  status: z.enum(['logged_out', 'awaiting_code', 'logged_in', 'expired']),
+  status: z.enum(portalStatuses),
 });
 export function isPortalState(value: unknown): value is PortalState {
   return portalState.safeParse(value).success;

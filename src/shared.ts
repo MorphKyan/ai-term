@@ -60,26 +60,30 @@ export interface Config {
   maxSshConnections: number;
   port: number;
 }
-export type SessionStatus =
-  | 'connecting'
-  | 'needs_host_verification'
-  | 'ready'
-  | 'recovering'
-  | 'needs_attention'
-  | 'target_closed'
-  | 'disconnected'
-  | 'error';
+export const sessionStatuses = [
+  'connecting',
+  'needs_host_verification',
+  'ready',
+  'recovering',
+  'needs_attention',
+  'target_closed',
+  'disconnected',
+  'error',
+] as const;
+export type SessionStatus = (typeof sessionStatuses)[number];
+export const portalStatuses = ['logged_out', 'awaiting_code', 'logged_in', 'expired'] as const;
 export interface PortalState {
   url: string;
   username?: string;
-  status: 'logged_out' | 'awaiting_code' | 'logged_in' | 'expired';
+  status: (typeof portalStatuses)[number];
   message?: string;
 }
+export const leaseKinds = ['agent', 'human'] as const;
 export interface Lease {
   token: string;
   owner: string;
   purpose?: string;
-  kind: 'agent' | 'human';
+  kind: (typeof leaseKinds)[number];
   expiresAt: number;
 }
 export interface SessionView {
@@ -155,8 +159,10 @@ export interface Binding {
   name: string;
   pane: string;
 }
-export type OperationStatus = 'running' | 'completed' | 'interrupted' | 'unknown';
-export type ExecutionMode = 'session' | 'subshell';
+export const operationStatuses = ['running', 'completed', 'interrupted', 'unknown'] as const;
+export type OperationStatus = (typeof operationStatuses)[number];
+export const executionModes = ['session', 'subshell'] as const;
+export type ExecutionMode = (typeof executionModes)[number];
 export interface Operation {
   executionMode?: ExecutionMode;
   id: string;
@@ -181,11 +187,12 @@ export interface OperationResult extends Operation {
   leaseToken?: string;
   results?: OperationResult[];
 }
+export const batchStatuses = ['running', 'paused', 'completed', 'cancelled'] as const;
 export interface Batch {
   id: string;
   assets: string[];
   index: number;
-  status: 'running' | 'paused' | 'completed' | 'cancelled';
+  status: (typeof batchStatuses)[number];
   results: { asset: string; outcome: string }[];
 }
 export class ToolError extends Error {

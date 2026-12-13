@@ -299,7 +299,7 @@ export function CommandPanel({
       }
       const pending = pendingConnection(response, asset);
       if (pending) {
-        notice(`需要人工完成连接：${labels[pending] ?? pending}`);
+        notice(`需要人工完成连接：${labels[pending]}`);
         return;
       }
       try {
