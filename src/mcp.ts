@@ -6,7 +6,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { randomUUID } from 'node:crypto';
 import { actions, agentActions, isStreamAction } from './actions.js';
 import { ensureDaemon, rpc, streamRpc } from './client.js';
-import { ToolError } from './shared.js';
+import { publicError } from './shared.js';
 import type { SftpProgress } from './core/sftp.js';
 
 const server = new McpServer(
@@ -72,10 +72,7 @@ for (const [name, description] of Object.entries(agentActions)) {
           structuredContent: { result },
         };
       } catch (e) {
-        const error =
-          e instanceof ToolError
-            ? { code: e.code, message: e.message, details: e.details }
-            : { code: 'TOOL_ERROR', message: '调用失败，请检查本机状态。' };
+        const error = publicError(e, 'TOOL_ERROR', '调用失败，请检查本机状态。');
         return {
           isError: true,
           structuredContent: { error },

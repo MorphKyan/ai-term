@@ -154,3 +154,10 @@ export class ToolError extends Error {
     super(message);
   }
 }
+
+// Only intentional tool errors may expose details across an adapter boundary.
+export function publicError(cause: unknown, code: string, message: string) {
+  return cause instanceof ToolError
+    ? { code: cause.code, message: cause.message, details: cause.details }
+    : { code, message };
+}

@@ -4,7 +4,7 @@ import http from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { rpc } from '../src/client.js';
 import type { Store } from '../src/core/store.js';
-import { ToolError } from '../src/shared.js';
+import { publicError, ToolError } from '../src/shared.js';
 
 function fixture(t: TestContext) {
   const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {} });
@@ -155,4 +155,14 @@ test('RPC retains a structured daemon error on HTTP 400', async (t) => {
   response.emit('data', JSON.stringify({ ok: false, error }));
   response.emit('end');
   await assert.rejects(result, error);
+});
+
+test('adapter errors expose only the tool contract or a safe fallback', () => {
+  const expected = { code: 'NOT_READY', message: 'Not ready', details: { count: 1 } };
+  const tool = new ToolError(expected.code, expected.message, expected.details);
+  const report = (cause: unknown) => publicError(cause, 'FALLBACK', 'Try again');
+  assert.deepEqual(report(Object.assign(tool, { internal: 'private-text' })), expected);
+  for (const cause of [new Error('private-text'), { ...expected, message: 'private-text' }, null]) {
+    assert.deepEqual(report(cause), { code: 'FALLBACK', message: 'Try again' });
+  }
 });

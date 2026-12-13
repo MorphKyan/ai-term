@@ -10,15 +10,12 @@ import { Store } from './core/store.js';
 import { Manager } from './core/manager.js';
 import { registerWebTerminal } from './web-terminal.js';
 import { actions, isStreamAction, type Action } from './actions.js';
-import { ToolError } from './shared.js';
+import { publicError, ToolError } from './shared.js';
 
 function errorResult(error: unknown) {
   return {
     ok: false as const,
-    error:
-      error instanceof ToolError
-        ? { code: error.code, message: error.message, details: error.details }
-        : { code: 'INVALID_REQUEST', message: '请求参数无效或操作失败，请在本机检查状态。' },
+    error: publicError(error, 'INVALID_REQUEST', '请求参数无效或操作失败，请在本机检查状态。'),
   };
 }
 async function holdLock(store: Store) {

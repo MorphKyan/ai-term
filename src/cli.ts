@@ -6,7 +6,7 @@ import { startServer } from './server.js';
 import { actions, isStreamAction } from './actions.js';
 import { controlKeys } from './core/tmux.js';
 import { configSchema } from './core/store.js';
-import { ToolError } from './shared.js';
+import { publicError, ToolError } from './shared.js';
 
 const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge serve                         前台运行（停止后 SSH 保留）
@@ -393,13 +393,7 @@ async function main() {
   } else process.stdout.write(JSON.stringify(result, null, 2) + '\n');
 }
 main().catch((e) => {
-  process.stderr.write(
-    JSON.stringify({
-      error:
-        e instanceof ToolError
-          ? { code: e.code, message: e.message, details: e.details }
-          : { code: 'CLI_ERROR', message: '参数、私有文件或本机配置无效，请使用 --help 检查。' },
-    }) + '\n',
-  );
+  const error = publicError(e, 'CLI_ERROR', '参数、私有文件或本机配置无效，请使用 --help 检查。');
+  process.stderr.write(JSON.stringify({ error }) + '\n');
   process.exitCode = 1;
 });
