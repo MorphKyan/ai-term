@@ -82,3 +82,18 @@ test('a live account match beats a busy partial match but not an explicit shell 
   assert.equal(matchingSession(asset, [labeled, exact], filters), labeled);
   assert.equal(matchingSession(asset, [busy, { ...exact, connected: false }], filters), busy);
 });
+
+test('a case-insensitive asset prefix preserves exact shell label casing', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
+  const log: SessionView = { asset: 'demo~log', ip: asset.ip, status: 'ready', connected: true };
+  const upper = { ...log, asset: 'demo~LOG', activeOperation: 'job' };
+  const filters = {
+    connectedOnly: true,
+    runningOnly: false,
+    occupiedOnly: false,
+    query: 'DEMO~log',
+  };
+  assert.equal(matchingSession(asset, [upper, log], filters), log);
+  assert.equal(matchingSession(asset, [log, upper], { ...filters, query: 'Demo~LOG' }), upper);
+  assert.equal(matchingSession(asset, [upper, log], { ...filters, runningOnly: true }), upper);
+});

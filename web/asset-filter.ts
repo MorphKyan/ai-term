@@ -25,8 +25,12 @@ export function matchingSession(
   const term = query.trim();
   if (term && term.toLowerCase() !== a.name.toLowerCase()) {
     // Accept a short label with or without its separator (log, ~log, demo~log).
+    // Canonicalize only the asset prefix: log and LOG can be distinct shells.
+    const separator = term.indexOf('~');
     const key =
-      term.includes('~') && !term.startsWith('~') ? term : a.name + '~' + term.replace(/^~/, '');
+      separator > 0 && term.slice(0, separator).toLowerCase() !== a.name.toLowerCase()
+        ? term
+        : a.name + '~' + term.slice(separator + 1);
     const folded = key.toLowerCase();
     const exact =
       matching.find((row) => row.asset === key) ??
