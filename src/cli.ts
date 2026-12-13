@@ -32,6 +32,22 @@ list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占�
 高级操作：subshell-exec/subshell-batch 使用独立子 Shell，可自动申请和释放占用。
 BASTION_BRIDGE_HOME 可指定独立配置/状态目录；默认使用 XDG 目录。`;
 
+function readJsonFile(
+  option: '--args-file' | '--config-file' | '--commands-file',
+  file: string,
+): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new ToolError(
+        option === '--config-file' ? 'INVALID_CONFIG' : 'INVALID_REQUEST',
+        `${option} 不是有效的 JSON，请检查文件格式。`,
+      );
+    throw new ToolError('INVALID_REQUEST', `无法读取 ${option}，请检查文件路径和读取权限。`);
+  }
+}
+
 function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined) {
   const schema =
     name === 'wait-ms' ? actions.operation_wait.shape.waitMs : actions.operation_read.shape.cursor;
@@ -144,17 +160,7 @@ async function main() {
     const commandsFile = v['commands-file'];
     if (!commandsFile?.trim())
       throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
-    let commands: unknown;
-    try {
-      commands = JSON.parse(fs.readFileSync(commandsFile, 'utf8'));
-    } catch (error) {
-      if (!(error instanceof SyntaxError))
-        throw new ToolError(
-          'INVALID_REQUEST',
-          '无法读取 --commands-file，请检查文件路径和读取权限。',
-        );
-      throw new ToolError('INVALID_REQUEST', '--commands-file 不是有效的 JSON，请检查文件格式。');
-    }
+    const commands = readJsonFile('--commands-file', commandsFile);
     const parsed = actions.subshell_batch.safeParse({
       asset,
       commands,
@@ -232,17 +238,7 @@ async function main() {
       );
     action = v['config-file'] ? 'config_save' : 'state';
     if (v['config-file']) {
-      let source: unknown;
-      try {
-        source = JSON.parse(fs.readFileSync(v['config-file'], 'utf8'));
-      } catch (error) {
-        if (error instanceof SyntaxError)
-          throw new ToolError('INVALID_CONFIG', '--config-file 不是有效的 JSON，请检查文件格式。');
-        throw new ToolError(
-          'INVALID_REQUEST',
-          '无法读取 --config-file，请检查文件路径和读取权限。',
-        );
-      }
+      const source = readJsonFile('--config-file', v['config-file']);
       if (source && typeof source === 'object' && 'configRevision' in source) {
         if (
           !('config' in source) ||
@@ -262,13 +258,7 @@ async function main() {
     if (p.length > 2 || (file !== undefined && !file.trim()))
       throw new ToolError('INVALID_REQUEST', '请使用 call ACTION --args-file FILE 指定参数文件。');
     if (file !== undefined) {
-      try {
-        args = JSON.parse(fs.readFileSync(file, 'utf8'));
-      } catch (error) {
-        if (error instanceof SyntaxError)
-          throw new ToolError('INVALID_REQUEST', '--args-file 不是有效的 JSON，请检查文件格式。');
-        throw new ToolError('INVALID_REQUEST', '无法读取 --args-file，请检查文件路径和读取权限。');
-      }
+      args = readJsonFile('--args-file', file);
       if (!args || typeof args !== 'object' || Array.isArray(args))
         throw new ToolError('INVALID_REQUEST', '--args-file 必须是 JSON 对象。');
     }
