@@ -702,7 +702,20 @@ test('missing execution results warn without retrying or masking a pending conne
 }) => {
   const state = await workspace(page, request);
   const session = { ...state.sessions[0], status: 'needs_attention' };
-  const replies = [undefined, { status: 'completed' }, { status: session.status, session }];
+  const stale = {
+    ...operations(1)[0],
+    command: 'fixture',
+    output: 'wrong',
+    cursor: 5,
+    truncated: false,
+  };
+  const replies = [
+    undefined,
+    { status: 'completed' },
+    stale,
+    { ...stale, requestId: 'previous' },
+    { status: session.status, session },
+  ];
   const actions: string[] = [];
   await page.routeWebSocket(/.*/, () => {});
   await page.route('**/api/rpc', (route) => {
@@ -714,13 +727,14 @@ test('missing execution results warn without retrying or masking a pending conne
   await page.getByText('高级选项', { exact: true }).click();
   await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
   const run = page.getByRole('button', { name: '执行并获取结果' });
-  for (const message of ['不要直接重跑', '不要直接重跑', '需要人工完成连接：待人工处理']) {
+  for (const message of [...Array(4).fill('不要直接重跑'), '需要人工完成连接：待人工处理']) {
     await run.click();
     const alert = page.getByRole('alert').filter({ hasText: message });
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: '关闭' }).click();
   }
-  expect(actions).toEqual(Array(3).fill('subshell_exec'));
+  await expect(page.locator('.result')).toHaveCount(0);
+  expect(actions).toEqual(Array(5).fill('subshell_exec'));
 });
 
 test('lost execution replies warn against retrying but preserve explicit rejections', async ({

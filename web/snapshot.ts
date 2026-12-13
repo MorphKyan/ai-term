@@ -114,12 +114,19 @@ const operationResult = z.extend(operation, {
   leaseToken: optionalText,
 }) satisfies z.ZodMiniType<OperationResult>;
 
-export function readResult(value: unknown, asset: string, expectedId?: string): OperationResult {
+// A new execution has no operation ID yet. Match the request before trusting its result.
+export function readResult(
+  value: unknown,
+  asset: string,
+  expected: { id: string } | { requestId: string },
+): OperationResult {
   const parsed = operationResult.safeParse(value);
   if (
     !parsed.success ||
     parsed.data.asset !== asset ||
-    (expectedId !== undefined && parsed.data.id !== expectedId)
+    ('id' in expected
+      ? parsed.data.id !== expected.id
+      : parsed.data.requestId !== expected.requestId)
   ) {
     throw new Error('收到无效的操作结果，已保留之前的内容。');
   }

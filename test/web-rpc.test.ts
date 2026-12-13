@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readResult } from '../web/snapshot.js';
 import { call, leaseAction } from '../web/rpc.js';
 
 test('web RPC does not report ambiguous or pending operations as confirmed', async (t) => {
@@ -48,4 +49,28 @@ test('terminal controls discard rejected leases immediately but retain busy or u
   await run('confirm');
   assert.deepEqual(forgotten, Array(4).fill(['demo', 'old']));
   assert.equal(fetch.mock.callCount(), 7);
+});
+
+test('new executions require an echoed request ID; history can still read legacy results', () => {
+  const result = {
+    id: 'existing',
+    asset: 'demo',
+    command: 'fixture',
+    status: 'completed',
+    exitCode: 0,
+    createdAt: 1,
+    outputDropped: false,
+    output: 'old',
+    cursor: 3,
+    truncated: false,
+  };
+  const expected = { requestId: 'current' };
+  for (const requestId of [undefined, 'older', 'current ']) {
+    assert.throws(() => readResult({ ...result, requestId }, 'demo', expected), /无效的操作结果/);
+  }
+  const reply = { ...result, ...expected };
+  assert.equal(readResult(reply, 'demo', expected).id, 'existing');
+  assert.throws(() => readResult(reply, 'other', expected), /无效的操作结果/);
+  assert.equal(readResult(result, 'demo', { id: 'existing' }).output, 'old');
+  assert.throws(() => readResult(result, 'demo', { id: 'other' }), /无效的操作结果/);
 });

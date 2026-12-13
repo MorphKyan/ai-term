@@ -254,7 +254,7 @@ export function CommandPanel({
       )
         .then((value) => {
           if (controller.signal.aborted) return;
-          const next = readResult(value, asset, result.id);
+          const next = readResult(value, asset, { id: result.id });
           setResult((r) => {
             if (r?.id !== result.id || r.status !== 'running') return r;
             return mergeSnapshot(r, next);
@@ -276,11 +276,9 @@ export function CommandPanel({
   const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
   function openOperation(operation: Operation, origin?: HTMLButtonElement) {
     return perform(async () => {
-      const next = readResult(
-        await call('operation_read', { operationId: operation.id }),
-        asset,
-        operation.id,
-      );
+      const next = readResult(await call('operation_read', { operationId: operation.id }), asset, {
+        id: operation.id,
+      });
       historyOrigin.current = origin ?? null;
       setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
       setPollIssue(undefined);
@@ -318,7 +316,7 @@ export function CommandPanel({
         return;
       }
       try {
-        setResult(readResult(response, asset));
+        setResult(readResult(response, asset, { requestId }));
       } catch {
         setUnconfirmed(requestId);
         notice(uncertain);
@@ -487,7 +485,7 @@ export function CommandPanel({
                   const next = readResult(
                     await call('operation_read', { operationId: result.id }),
                     asset,
-                    result.id,
+                    { id: result.id },
                   );
                   setResult((current) =>
                     current?.id === next.id ? mergeSnapshot(current, next) : current,
@@ -509,7 +507,7 @@ export function CommandPanel({
                         cursor: result.cursor,
                       }),
                       asset,
-                      result.id,
+                      { id: result.id },
                     );
                     // Cursors count raw bytes; cleaned output can be empty even after advancing.
                     if (
