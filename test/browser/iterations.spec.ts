@@ -806,8 +806,12 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
     await expect(output).toHaveText('hello');
     await warning.getByRole('button', { name: '关闭' }).click();
   }
+  const progress = page.locator('.result [role="status"]');
+  await expect(progress).toHaveText('已读取 5 字节，仍有后续输出未加载。');
   await more.click();
+  await expect(progress).toHaveText('已读取 9 字节，仍有后续输出未加载。');
   await more.click();
+  await expect(progress).toHaveText('已读取 12 字节，仍有后续输出未加载。');
   await expect(output).toHaveText('hello好');
   await more.click();
   await expect(more).toBeHidden();
@@ -929,12 +933,17 @@ test('completion exposes output appended after the last loaded page', async ({ p
   await page.getByText('最近操作 (1)', { exact: true }).click();
   await page.locator('.history > button').click();
   const more = page.getByRole('button', { name: '读取后续输出' });
+  const progress = page.locator('.result [role="status"]');
+  await expect(progress).toHaveText('已读取 5 / 11 字节，仍有后续输出未加载。');
   await more.click();
   await expect(more).toBeHidden();
+  await expect(progress).toBeHidden();
   await page.clock.fastForward(2200);
   await expect(page.locator('.result strong')).toContainText('已完成');
   await expect(more).toBeVisible();
+  await expect(progress).toHaveText('已读取 11 / 14 字节，仍有后续输出未加载。');
   await more.click();
+  await expect(progress).toBeHidden();
   await expect(page.locator('.result pre')).toHaveText('hello world好');
   await expect(more).toBeHidden();
   expect(reads).toEqual([

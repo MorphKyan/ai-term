@@ -241,6 +241,15 @@ export function CommandPanel({
             >
               输出自动换行
             </button>
+            {result.truncated && (
+              <p role="status">
+                已读取 {result.cursor.toLocaleString('zh-CN')}
+                {result.totalBytes !== undefined && result.totalBytes > result.cursor
+                  ? ` / ${result.totalBytes.toLocaleString('zh-CN')}`
+                  : ''}{' '}
+                字节，仍有后续输出未加载。
+              </p>
+            )}
             <button
               type="button"
               disabled={!result.output}
