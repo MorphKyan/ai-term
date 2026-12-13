@@ -38,6 +38,10 @@ test('CLI rejects invalid execution inputs locally and checks the required lease
   const lease = ['--lease', '00000000-0000-4000-8000-000000000001'];
   for (const [expected, ...args] of [
     ['LEASE_REQUIRED', 'exec'],
+    ['LEASE_REQUIRED', 'exec', 'fixture', 'echo', 'trailing'],
+    ['COMMAND', 'exec', 'fixture', 'echo', 'trailing', ...lease],
+    ['COMMAND', 'subshell-exec', 'fixture', 'echo', 'trailing'],
+    ['TEXT', 'send', 'fixture', 'echo', 'trailing', '--submit', ...lease],
     ['ASSET', 'exec', ...lease],
     ['ASSET', 'exec', '192.0.2.1', 'true', ...lease],
     ['COMMAND', 'exec', 'fixture~logs', ...lease],
@@ -60,6 +64,7 @@ test('CLI rejects invalid execution inputs locally and checks the required lease
     else {
       assert.equal(error.code, 'INVALID_REQUEST');
       assert.ok(error.message.includes(expected), child.stderr);
+      assert.doesNotMatch(child.stderr, /trailing/);
     }
   }
 });

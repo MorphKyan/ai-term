@@ -191,6 +191,13 @@ async function main() {
     action = p[1];
     args = v['args-file'] ? JSON.parse(fs.readFileSync(v['args-file'], 'utf8')) : {};
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
+  if (p.length > 3 && ['exec', 'subshell-exec', 'send'].includes(command)) {
+    const field = command === 'send' ? 'TEXT' : 'COMMAND';
+    throw new ToolError(
+      'INVALID_REQUEST',
+      `${command} 的 ${field} 必须是单个参数，请用引号包住完整内容。`,
+    );
+  }
   await ensureDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.
