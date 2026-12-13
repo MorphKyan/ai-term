@@ -33,5 +33,8 @@ export function prepareUpload(selection: File[], destination: string) {
     seen.add(name);
     return { file, label, path: entryPath(destination, name) };
   });
-  return { files, destination, warning };
+  const names = files.map(({ label }) => label).join('、');
+  const summary =
+    (files.length === 1 ? names : files.length + ' 个文件') + ' → ' + pathLabel(destination);
+  return { files, destination, warning, summary, names };
 }

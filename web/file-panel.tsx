@@ -773,10 +773,12 @@ export function FilePanel({
           </form>
           {uploadDraft && (
             <div className="upload-preview">
-              <p>
-                待上传：{uploadDraft.files.map((item) => item.label).join('、')} →{' '}
-                {pathLabel(uploadDraft.destination)}
-              </p>
+              <p>待上传：{uploadDraft.summary}</p>
+              {uploadDraft.files.length > 1 && (
+                <div role="region" aria-label="待上传的文件名" tabIndex={0}>
+                  {uploadDraft.names}
+                </div>
+              )}
               {uploadDraft.warning && <small role="alert">{uploadDraft.warning}</small>}
               <button type="button" disabled={!!busy} onClick={() => setUploadDraft(undefined)}>
                 取消上传

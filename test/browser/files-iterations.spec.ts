@@ -588,6 +588,30 @@ test('upload labels reveal invisible characters while sending the exact selected
   await expect(panel.getByText(escaped + ' 已上传。')).toBeVisible();
 });
 
+test('a large upload preview keeps all names reachable without displacing the listing', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request);
+  const picker = panel.locator('input[type=file]');
+  await picker.evaluate((input: HTMLInputElement) => {
+    const dt = new DataTransfer();
+    for (let i = 0; i < 512; i++) dt.items.add(new File([], 'fixture-' + i + '.txt'));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(panel.getByText('待上传：512 个文件 → /')).toBeVisible();
+  const names = panel.getByRole('region', { name: '待上传的文件名' });
+  await expect(names).toContainText('fixture-510.txt、fixture-511.txt');
+  expect(await names.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await names.press('End');
+  await expect.poll(() => names.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(panel.locator('.file-list')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '确认上传' })).toBeEnabled();
+  await panel.getByRole('button', { name: '取消上传' }).click();
+  await expect(names).toHaveCount(0);
+});
+
 test('a file without a single basename blocks the whole selection', async ({ page, request }) => {
   const panel = await files(page, request);
   const picker = panel.locator('input[type=file]');

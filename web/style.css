@@ -972,6 +972,23 @@ select:focus-visible {
   color: #586e7e;
   font-size: 12px;
 }
+.files:has(.upload-preview) {
+  overflow: auto;
+}
+.files:has(.upload-preview) > * {
+  flex-shrink: 0;
+}
+.files:has(.upload-preview) .file-list {
+  min-height: 6em;
+}
+.upload-preview p,
+.upload-preview [role='region'] {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  max-height: 4.5em;
+  overflow: auto;
+}
 .file-list {
   flex: 1;
   min-height: 0;
