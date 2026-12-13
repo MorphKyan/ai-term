@@ -44,6 +44,46 @@ function CopyResult({ text, label, feedback }: { text: string; label: string; fe
   );
 }
 
+function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
+  const region = useRef<HTMLPreElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useLayoutEffect(() => {
+    const el = region.current!;
+    const observer = new ResizeObserver(() => setScrollable(el.scrollHeight > el.clientHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [output, wrap]);
+
+  function jump(end: boolean) {
+    const el = region.current;
+    if (el) el.scrollTop = end ? el.scrollHeight : 0;
+  }
+
+  return (
+    <>
+      {scrollable && (
+        <>
+          <button type="button" onClick={() => jump(false)}>
+            输出开头
+          </button>
+          <button type="button" onClick={() => jump(true)}>
+            已加载输出末尾
+          </button>
+        </>
+      )}
+      <pre
+        ref={region}
+        role="region"
+        aria-label="操作输出"
+        tabIndex={0}
+        className={wrap ? 'wrap-output' : undefined}
+      >
+        {output || '（暂无输出）'}
+      </pre>
+    </>
+  );
+}
+
 function elapsed(operation: Operation) {
   const ms = elapsedMs(operation);
   if (ms === undefined) return '';
@@ -337,14 +377,7 @@ export function CommandPanel({
               label="已加载输出"
               feedback="已复制当前已加载的输出。"
             />
-            <pre
-              role="region"
-              aria-label="操作输出"
-              tabIndex={0}
-              className={wrapOutput ? 'wrap-output' : undefined}
-            >
-              {result.output || '（暂无输出）'}
-            </pre>
+            <LoadedOutput output={result.output} wrap={wrapOutput} />
             {result.message && <p>{result.message}</p>}
             <button
               type="button"

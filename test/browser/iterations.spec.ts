@@ -438,6 +438,7 @@ test('output wrap keeps the original text intact', async ({ page, request }) => 
   const wrap = page.getByRole('button', { name: '输出自动换行' });
   const overflows = () => output.evaluate((el) => el.scrollWidth > el.clientWidth);
   await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: '已加载输出末尾' })).toHaveCount(0);
   await expect(output).toHaveCSS('white-space', 'pre');
   expect(await overflows()).toBe(true);
   await wrap.click();
@@ -1550,4 +1551,30 @@ test('late clipboard feedback stays with the original connection', async ({ page
     await new Promise(requestAnimationFrame);
   });
   await expect(page.getByText('已复制完整命令。')).toHaveCount(0);
+});
+
+test('jump between loaded output edges without fetching a truncated page', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const output = 'log entry\n'.repeat(200);
+  const result = { ...state.operations[0], output, cursor: output.length, truncated: true };
+  let reads = 0;
+  await page.route('**/api/rpc', (route) => {
+    reads++;
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const log = page.getByRole('region', { name: '操作输出' });
+  await page.getByRole('button', { name: '已加载输出末尾' }).click();
+  expect(
+    await log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+  ).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: '输出开头' }).click();
+  expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(reads).toBe(1);
 });
