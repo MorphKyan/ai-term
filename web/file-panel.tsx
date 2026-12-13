@@ -116,8 +116,13 @@ function readEdits(value: unknown): Edit[] {
     (e): e is Edit =>
       record(e) &&
       typeof e.remotePath === 'string' &&
+      e.remotePath !== '/' &&
+      !e.remotePath.includes('\0') &&
+      e.remotePath === directoryPath(e.remotePath) &&
       typeof e.file === 'string' &&
-      typeof e.status === 'string',
+      !!e.file.trim() &&
+      typeof e.status === 'string' &&
+      !!e.status.trim(),
     (e) => e.remotePath,
     '无法确认编辑状态。',
   );
@@ -425,7 +430,11 @@ export function FilePanel({
     const row = fileList.current?.children[index];
     if (row instanceof HTMLDivElement) row.focus();
   }, [rowLimit]);
-  const [edits, setEdits] = useState<Edit[]>([]);
+  const [{ edits, checkedAt, unavailable }, setEditStatus] = useState<{
+    edits: Edit[];
+    checkedAt?: number;
+    unavailable?: true;
+  }>({ edits: [] });
   const [error, setError] = useState('');
   const [failedList, setFailedList] = useState<{ target: string; draft?: symbol }>();
   const { copy: copyPath, clear: clearCopy, result: copied } = useClipboard();
@@ -436,8 +445,6 @@ export function FilePanel({
   }>();
   const stopAfterCurrent = useRef(false);
   const [uploadDraft, setUploadDraft] = useState<ReturnType<typeof prepareUpload>>();
-  const [checkedAt, setCheckedAt] = useState<number>();
-  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
   const [collapsed, collapse] = useState(false);
@@ -577,22 +584,16 @@ export function FilePanel({
       pendingRefresh.current = undefined;
     };
   }, [online, perform, list]);
-  useEffect(() => {
-    setCheckedAt(undefined);
+  useLayoutEffect(() => {
+    // Invalidate a past clean check before a stop button becomes interactive again.
+    setEditStatus((last) => (last.checkedAt === undefined ? last : { edits: last.edits }));
     if (!online || collapsed) return;
     return poll(
       editPollMs,
       'now',
       (signal) => request('status', '/', signal),
-      (value, startedAt) => {
-        setEdits(readEdits(value));
-        setCheckedAt(startedAt);
-        setStatusUnavailable(false);
-      },
-      () => {
-        setCheckedAt(undefined);
-        setStatusUnavailable(true);
-      },
+      (value, checkedAt) => setEditStatus({ edits: readEdits(value), checkedAt }),
+      () => setEditStatus(({ edits }) => ({ edits, unavailable: true })),
     );
   }, [request, online, collapsed, statusRevision]);
   // perform serializes user actions. Only one transfer can own cancellation at a time.
@@ -973,7 +974,7 @@ export function FilePanel({
         </button>
       )}
       <footer>
-        {online && statusUnavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
+        {online && unavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
         {edits.map((e) => (
           <div key={e.remotePath}>
             <b>{pathLabel(e.remotePath)}</b> · {e.status}{' '}

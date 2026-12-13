@@ -13,6 +13,7 @@ test('only recent, confirmed clean edits can stop without a warning', () => {
     }
   }
   for (const status of [
+    '已同步  ',
     '待同步',
     '上传中',
     '同步失败，修复后重新保存。',

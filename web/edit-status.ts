@@ -9,6 +9,6 @@ export function stopEditWarning(
   now: number,
 ) {
   const stale = checkedAt === undefined || now - checkedAt >= 2 * editPollMs;
-  if (!stale && (status === '监听中' || status.startsWith('已同步 '))) return;
+  if (!stale && (status === '监听中' || /^已同步 .*\S/.test(status))) return;
   return (stale ? '当前同步状态未确认。' : '') + `停止 ${path} 的同步？未同步的修改可能丢失。`;
 }
