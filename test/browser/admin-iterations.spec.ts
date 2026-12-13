@@ -176,6 +176,7 @@ test('an externally changed config cannot be overwritten from a stale editor', a
     }),
   );
   state.config.assets[0].ip = '192.0.2.81';
+  state.config.assets[1].ip = '192.0.2.82';
   state.configRevision = 'f'.repeat(64);
   await page
     .getByRole('button', { name: '重新连接' })
@@ -192,7 +193,7 @@ test('an externally changed config cannot be overwritten from a stale editor', a
   await dialog.getByRole('button', { name: '取消' }).click();
   await dialog.getByRole('button', { name: '不保存' }).click();
   await page.getByRole('button', { name: '配置 staging' }).click();
-  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.81');
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.82');
   await expect(dialog.getByRole('button', { name: '保存配置' })).toBeEnabled();
   expect(saves).toBe(0);
 });
