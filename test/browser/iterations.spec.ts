@@ -934,3 +934,40 @@ test('expanding history moves focus to the first new row even on the last page',
   await expect(rows).toHaveCount(20);
   await expect(page.getByLabel('筛选最近操作')).toBeFocused();
 });
+
+test('terminal text size survives reload but ignores unsupported saved values', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.routeWebSocket('**/terminal/**', () => {});
+  await page.goto('/');
+  const size = page.getByLabel('终端字号');
+  const terminal = page.getByTestId('terminal');
+  await size.selectOption('19');
+  await expect(terminal).toHaveAttribute('data-font-size', '19');
+  await page.reload();
+  await expect(size).toHaveValue('19');
+  await expect(terminal).toHaveAttribute('data-font-size', '19');
+  await page.evaluate(() => localStorage.setItem('aiterm:terminalFont', '999'));
+  await page.reload();
+  await expect(size).toHaveValue('13');
+  await expect(terminal).toHaveAttribute('data-font-size', '13');
+});
+
+test('terminal text size remains adjustable without browser storage', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.routeWebSocket('**/terminal/**', () => {});
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Storage disabled', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('/');
+  const size = page.getByLabel('终端字号');
+  await expect(size).toHaveValue('13');
+  await size.selectOption('15');
+  await expect(page.getByTestId('terminal')).toHaveAttribute('data-font-size', '15');
+});

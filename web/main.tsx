@@ -23,6 +23,19 @@ const stateStreamLabels = {
   reconnecting: '重连中',
   disconnected: '已断开',
 };
+const terminalFontKey = 'aiterm:terminalFont';
+const terminalFontSizes = [11, 13, 15, 17, 19];
+const defaultTerminalFont = 13;
+
+function readTerminalFont(): number {
+  try {
+    const saved = localStorage.getItem(terminalFontKey);
+    return terminalFontSizes.find((size) => String(size) === saved) ?? defaultTerminalFont;
+  } catch {
+    return defaultTerminalFont;
+  }
+}
+
 const favoritesKey = 'aiterm:favorites';
 
 function readFavorites(fallback: string[] = []): string[] {
@@ -85,7 +98,15 @@ function App() {
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
-  const [terminalFont, setTerminalFont] = useState(13);
+  const [terminalFont, setTerminalFont] = useState(readTerminalFont);
+  function changeTerminalFont(size: number) {
+    setTerminalFont(size);
+    try {
+      localStorage.setItem(terminalFontKey, String(size));
+    } catch {
+      // Browser storage is optional; keep the selected size for this tab.
+    }
+  }
   const [modal, setModal] = useState<'config' | 'import' | 'portal' | undefined>();
   const [configIndex, setConfigIndex] = useState<number>();
   const [configInitial, setConfigInitial] = useState<Config>();
@@ -858,9 +879,9 @@ function App() {
                   <select
                     aria-label="终端字号"
                     value={terminalFont}
-                    onChange={(event) => setTerminalFont(Number(event.target.value))}
+                    onChange={(event) => changeTerminalFont(Number(event.target.value))}
                   >
-                    {[11, 13, 15, 17, 19].map((size) => (
+                    {terminalFontSizes.map((size) => (
                       <option key={size} value={size}>
                         {size}
                       </option>
