@@ -215,7 +215,9 @@ async function main() {
     process.stdout.write(JSON.stringify(await stopDaemon()) + '\n');
     return;
   }
-  const session = sessionCommands.find((name) => name === command);
+  const operation =
+    command === 'wait' ? 'operation_wait' : command === 'result' ? 'operation_read' : undefined;
+  const direct = operation ?? sessionCommands.find((name) => name === command);
   const asset = p[1];
   const leaseToken = v.lease;
   let action: string;
@@ -263,6 +265,8 @@ async function main() {
         invalidRequest(`${command} 需要有效的 ${field.toUpperCase()}。`);
       invalidRequest(`${command} 参数无效，请使用 --help 检查。`);
     }
+    if (p.length > 3)
+      invalidRequest(`${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`);
     if (v.check) {
       if (!('commands' in parsed.data)) invalidRequest('缺少命令数组。');
       process.stdout.write(
@@ -281,22 +285,24 @@ async function main() {
       invalidRequest('--purpose 不能为空或超过 200 个字符。');
     action = 'acquire';
     args = parsed.data;
-  } else if (session) {
-    if (session === 'key' && !leaseToken)
+  } else if (direct) {
+    if (direct === 'key' && !leaseToken)
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
-    const field = session === 'key' ? 'KEY' : session === 'send' ? 'TEXT' : undefined;
+    const target = operation ? 'OPERATION ID' : 'ASSET（资产名或资产名~标签）';
+    const invalidTarget = `${command} 需要且仅接受一个有效的 ${target}。`;
+    const field = direct === 'key' ? 'KEY' : direct === 'send' ? 'TEXT' : undefined;
     if (p.length !== (field ? 3 : 2))
       invalidRequest(
-        field
-          ? `${command} 需要一个 ASSET 和一个 ${field}，请用引号包住完整内容。`
-          : `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
+        field ? `${command} 需要一个 ASSET 和一个 ${field}，请用引号包住完整内容。` : invalidTarget,
       );
-    if (session === 'key' && !controlKeys.includes(p[2]))
+    if (direct === 'key' && !controlKeys.includes(p[2]))
       throw new ToolError('INVALID_KEY', `可用的 KEY：${controlKeys.join('、')}。`);
-    // The shared action schema selects and validates this command's fields.
-    const parsed = actions[session].safeParse({
+    // Forward only the fields selected by the actual action schema.
+    const parsed = actions[direct].safeParse({
       asset,
+      operationId: p[1],
       leaseToken,
+      waitMs,
       cursor,
       key: p[2],
       text: p[2],
@@ -306,8 +312,9 @@ async function main() {
     });
     if (!parsed.success) {
       const invalid = parsed.error.issues[0]?.path[0];
+      if (invalid === 'operationId') invalidRequest(invalidTarget);
       if (invalid === 'leaseToken') {
-        if (!leaseToken)
+        if (!operation && !leaseToken)
           throw new ToolError(
             'LEASE_REQUIRED',
             '请通过 --lease TOKEN 传入当前连接的 lease.token。',
@@ -318,21 +325,8 @@ async function main() {
         invalidRequest(`import 需要有效的 --${invalid}。`);
       invalidRequest(`${command} 需要有效的 ${invalid === 'text' ? 'TEXT' : 'ASSET'}。`);
     }
-    action = session;
+    action = direct;
     args = parsed.data;
-  } else if (command === 'wait' || command === 'result') {
-    const operationId = p[1];
-    if (p.length !== 2 || !actions.operation_read.shape.operationId.safeParse(operationId).success)
-      invalidRequest(`${command} 需要且仅接受一个有效的 OPERATION ID。`);
-    if (command === 'wait') {
-      if (!actions.operation_wait.shape.leaseToken.safeParse(leaseToken).success)
-        invalidRequest('--lease 格式无效，请使用完整的 lease.token。');
-      action = 'operation_wait';
-      args = { operationId, waitMs, leaseToken };
-    } else {
-      action = 'operation_read';
-      args = { operationId, cursor };
-    }
   } else if (command === 'config') {
     if (p.length > 1 || (v['config-file'] !== undefined && !v['config-file'].trim()))
       invalidRequest('导入配置请使用 config --config-file FILE，文件路径不能为空。');
@@ -376,8 +370,6 @@ async function main() {
       args = source;
     }
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
-  if (p.length > 3 && execution)
-    invalidRequest(`${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`);
   const call = await connectDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.

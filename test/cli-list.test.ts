@@ -188,6 +188,7 @@ test('CLI result and wait reject ambiguous operation IDs and ignored options loc
     ['result', 'invalid-id'],
     ['wait', operationId, '--cursor', '1'],
     ['wait', operationId, '--lease', 'invalid-id'],
+    ['wait', operationId, '--lease='],
     ['result', operationId, '--wait-ms', '0'],
     ['result', operationId, '--lease', other],
   ]) {
@@ -197,6 +198,13 @@ test('CLI result and wait reject ambiguous operation IDs and ignored options loc
       return true;
     });
     assert.deepEqual(readdirSync(root), []);
+  }
+  for (const command of ['result', 'wait']) {
+    assert.deepEqual(JSON.parse((await run(root, command, operationId)).stdout), {
+      action: command === 'result' ? 'operation_read' : 'operation_wait',
+      owner: 'CLI',
+      args: { operationId },
+    });
   }
   assert.deepEqual(JSON.parse((await run(root, 'result', operationId, '--cursor', '42')).stdout), {
     action: 'operation_read',

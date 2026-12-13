@@ -14,6 +14,7 @@ const assetNameOrIpv4 = z
   .union([asset, z.ipv4()])
   .describe('资产名、唯一 IPv4 或 资产名~标签（独立 SSH）');
 const token = z.string().uuid().describe('acquire 返回的 lease.token 或运行中的 leaseToken');
+const cursor = z.number().int().min(0).optional();
 const operationId = z.string().uuid().describe('执行结果的 id');
 const waitMs = z
   .number()
@@ -90,7 +91,7 @@ export const actions = {
     submit: z.boolean().optional(),
   }),
   key: z.object({ ...lease, key: z.string().max(20) }),
-  read: z.object({ ...lease, cursor: z.number().int().min(0).optional() }),
+  read: z.object({ ...lease, cursor }),
   resize: z.object({
     ...lease,
     cols: z.number().int().min(20).max(500),
@@ -130,7 +131,7 @@ export const actions = {
   operation_wait: z.object({ operationId, waitMs, leaseToken: token.optional() }),
   operation_read: z.object({
     operationId,
-    cursor: z.number().int().min(0).optional(),
+    cursor,
     maxBytes: z
       .number()
       .int()
