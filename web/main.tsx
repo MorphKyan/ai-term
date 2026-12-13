@@ -774,6 +774,9 @@ function App() {
                       {row.asset === configAsset.name ? '默认连接' : row.asset.split('~')[1]} ·{' '}
                       {labels[row.status]}
                     </strong>
+                    {row.connected && row.connectedUsername && (
+                      <span title={row.connectedUsername}>账号：{row.connectedUsername}</span>
+                    )}
                     <span>
                       {[row.lease?.owner, row.lease?.purpose].filter(Boolean).join(' · ') ||
                         (row.connected ? '空闲' : '未占用')}

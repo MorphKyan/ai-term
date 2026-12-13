@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-async function mockSessions(page: Page, keys: string[]) {
+async function mockSessions(page: Page, keys: string[], accounts: Record<string, string> = {}) {
   const ip = '192.0.2.1';
   const state = {
     config: {
@@ -16,6 +16,7 @@ async function mockSessions(page: Page, keys: string[]) {
       ip,
       status: 'ready',
       connected: true,
+      connectedUsername: accounts[asset],
     })),
     operations: [],
     batches: [],
@@ -70,3 +71,18 @@ for (const navigation of ['stay', 'switch', 'return'] as const) {
     await expect(page).toHaveURL((url) => url.searchParams.get('asset') === expected);
   });
 }
+
+test('SSH cards distinguish the observed account from other shells before switching', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo', 'demo~ops', 'demo~unknown'], {
+    demo: 'reader',
+    'demo~ops': 'operator',
+  });
+  await page.goto('/?asset=demo');
+  const cards = page.locator('.connection-list');
+  await expect(cards.locator('button[title="demo"]')).toContainText('账号：reader');
+  await expect(cards.locator('button[title="demo~ops"]')).toContainText('账号：operator');
+  await expect(cards.locator('button[title="demo~unknown"]')).not.toContainText('账号：');
+  await expect(page.locator('h1')).toHaveText('demo');
+});
