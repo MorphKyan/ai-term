@@ -194,13 +194,23 @@ export function parseSnapshot(value: unknown): Snapshot | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+// Scalar settings and gateway edits must not invalidate the sorted inventory.
+function reconcileConfig(current: Config, next: Config) {
+  const assets = dequal(current.assets, next.assets) ? current.assets : next.assets;
+  const bastions = dequal(current.bastions, next.bastions) ? current.bastions : next.bastions;
+  const merged = { ...next, assets, bastions };
+  return assets === current.assets && bastions === current.bastions && dequal(current, merged)
+    ? current
+    : merged;
+}
+
 // Keep validated metadata stable across unrelated events. A revision alone says
 // nothing about sessions, and even the config must match before we reuse it.
 export function reconcileWorkspace(current: Snapshot | undefined, next: Snapshot) {
   if (!current) return next;
   return {
     ...next,
-    config: dequal(current.config, next.config) ? current.config : next.config,
+    config: reconcileConfig(current.config, next.config),
     sessions: dequal(current.sessions, next.sessions) ? current.sessions : next.sessions,
     operations: dequal(current.operations, next.operations) ? current.operations : next.operations,
   };
