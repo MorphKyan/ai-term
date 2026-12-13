@@ -38,8 +38,7 @@ export function ConnectionSwitch({
   );
 }
 
-type AssetCardProps = {
-  row: ReturnType<typeof selectInventory>['visibleAssets'][number];
+type AssetCardProps = ReturnType<typeof selectInventory>['visibleAssets'][number] & {
   route?: string;
   limit: number;
   active: boolean;
@@ -55,7 +54,10 @@ type AssetCardProps = {
 };
 
 export const AssetCard = memo(function AssetCard({
-  row: { a, index, s, stats },
+  a,
+  index,
+  s,
+  stats,
   route,
   limit,
   active,

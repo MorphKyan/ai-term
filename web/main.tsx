@@ -325,7 +325,7 @@ function App() {
         return;
       const fromSearch = event.currentTarget === searchInput.current;
       if (event.key === 'Escape') {
-        if (fromSearch && !query) return;
+        if (fromSearch && !event.currentTarget.value) return;
         event.preventDefault();
         if (fromSearch) updateFilters({ query: '' });
         else searchInput.current?.focus();
@@ -376,7 +376,7 @@ function App() {
       event.preventDefault();
       target.focus();
     },
-    [query, updateFilters],
+    [updateFilters],
   );
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   function controlBatch(action: 'retry' | 'skip' | 'cancel') {
@@ -785,7 +785,7 @@ function App() {
             {visibleAssets.map((row) => (
               <AssetCard
                 key={row.a.name}
-                row={row}
+                {...row}
                 route={routes && (routes.get(row.a.bastion) ?? row.a.bastion)}
                 active={assetName === row.a.name}
                 limit={limit}
