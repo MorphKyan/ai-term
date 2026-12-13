@@ -98,7 +98,6 @@ export function ConfigEditor({
     return initial.bastions.map(({ id }) => names.get(id)?.join('、') ?? '');
   });
   const [links, setLinks] = useState<(string | null)[]>(originalLinks);
-  const form = useRef<HTMLFormElement>(null);
   const assetName = useRef<HTMLInputElement>(null);
   const wasRemoved = useRef(false);
   useEffect(() => {
@@ -108,10 +107,6 @@ export function ConfigEditor({
   }, [removed]);
   const lastField = useRef<HTMLInputElement | HTMLSelectElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const continueEditing = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (confirmClose) continueEditing.current?.focus();
-  }, [confirmClose]);
   const duration = leaseDuration(config.leaseSeconds);
   const discardedNewAsset = removed && target === 'new';
   // Compare exactly what the form would serialize (omitted and undefined fields agree).
@@ -184,7 +179,7 @@ export function ConfigEditor({
   }
   const fields = (
     <form
-      ref={form}
+      onInvalid={() => setConfirmClose(false)}
       onFocus={({ target }) => {
         if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
           lastField.current = target;
@@ -192,6 +187,7 @@ export function ConfigEditor({
       onSubmit={async (event) => {
         event.preventDefault();
         if (cannotSave) return;
+        setConfirmClose(false);
         setError('');
         try {
           const nextAssets = draft ? assets.slice() : assets;
@@ -424,21 +420,14 @@ export function ConfigEditor({
       {confirmClose && (
         <div role="alert">
           <p>{stale ? '当前草稿无法保存，确定放弃修改？' : '配置已修改，是否保存？'}</p>
-          <button
-            type="button"
-            disabled={cannotSave}
-            onClick={() => {
-              setConfirmClose(false);
-              form.current?.requestSubmit();
-            }}
-          >
+          <button type="submit" disabled={cannotSave}>
             保存并关闭
           </button>
           <button type="button" disabled={busy} onClick={close}>
             不保存
           </button>
           <button
-            ref={continueEditing}
+            autoFocus
             type="button"
             disabled={busy}
             onClick={() => {

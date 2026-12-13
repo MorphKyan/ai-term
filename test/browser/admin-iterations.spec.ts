@@ -552,6 +552,30 @@ for (const field of ['sessions', 'operations', 'batches', 'assets', 'portal'] as
   );
 }
 
+test('saving before close runs native validation and keeps an invalid draft editable', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  const attempts = await rejectAssetSaves(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const ip = page.getByLabel('IP 地址');
+  await ip.fill('');
+  await ip.press('Escape');
+  await page.getByRole('button', { name: '保存并关闭' }).click();
+  await expect(ip).toBeFocused();
+  await expect(ip).toHaveValue('');
+  await expect(page.getByRole('button', { name: '继续编辑' })).toHaveCount(0);
+  expect(attempts).toHaveLength(0);
+  await ip.fill('192.0.2.7');
+  await ip.press('Escape');
+  await page.getByRole('button', { name: '保存并关闭' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('保存被拒绝');
+  expect(attempts).toHaveLength(1);
+  await expect(ip).toHaveValue('192.0.2.7');
+});
+
 test('continuing after Escape returns keyboard input to the edited field', async ({
   page,
   request,
