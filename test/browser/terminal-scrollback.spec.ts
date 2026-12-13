@@ -45,6 +45,13 @@ test('return to latest output from scrollback without reconnecting or sending in
   await expect(latest).toBeHidden();
   await expect(terminal.locator('textarea')).toBeFocused();
   await expect(terminal).toContainText('fresh row');
+  const cursor = terminal.locator('.xterm-cursor');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(cursor).not.toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(cursor).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(cursor).not.toHaveCSS('animation-name', 'none');
   await terminal.locator('.xterm-screen').hover();
   await page.mouse.wheel(0, -1200);
   await expect(latest).toBeVisible();

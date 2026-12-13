@@ -46,6 +46,10 @@ select:focus-visible {
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* Override xterm's injected animation, including application-requested blinking. */
+  .terminal-container .xterm-cursor {
+    animation: none !important;
+  }
   button,
   .switch-track,
   .switch-knob {

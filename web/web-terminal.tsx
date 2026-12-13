@@ -35,7 +35,7 @@ export function WebTerminal({
     const terminal = new Terminal({
       fontSize: fontRef.current,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
-      cursorBlink: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      cursorBlink: true,
       scrollback: 5000,
       theme: {
         background: '#101821',
