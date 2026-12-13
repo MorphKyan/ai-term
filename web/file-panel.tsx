@@ -111,6 +111,9 @@ export function FilePanel({
   const [entryType, setEntryType] = useState('all');
   const [rowLimit, setRowLimit] = useState(100);
   const fileList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (fileList.current) fileList.current.scrollTop = 0;
+  }, [filter, entryType, sortOrder]);
   const focusRow = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     const index = focusRow.current;

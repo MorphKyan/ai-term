@@ -791,7 +791,7 @@ test('SFTP rejects partial binary responses but allows complete zero-byte files'
   expect(downloads).toEqual(['omega.txt']);
 });
 
-test('SFTP keeps the scroll position on refresh but starts a new directory at the top', async ({
+test('SFTP preserves scroll on refresh but resets it for a new directory, sort or filter', async ({
   page,
   request,
 }) => {
@@ -802,8 +802,8 @@ test('SFTP keeps the scroll position on refresh but starts a new directory at th
       if (action !== 'list') return;
       const json = Array.from({ length: 80 }, (_, i) => ({
         ...entries[1],
-        name: String(i),
-        path: (path === '/' ? '' : path) + '/' + i,
+        name: `item${i}`,
+        path: (path === '/' ? '' : path) + '/item' + i,
       }));
       return route.fulfill({ json });
     },
@@ -816,6 +816,16 @@ test('SFTP keeps the scroll position on refresh but starts a new directory at th
   await refresh.click();
   await expect(refresh).toBeEnabled();
   await expect(list).toHaveJSProperty('scrollTop', 600);
+  for (const change of [
+    () => panel.getByLabel('文件排序').selectOption('size'),
+    () => panel.getByLabel('文件类型').selectOption('file'),
+    () => panel.getByLabel('筛选当前目录文件').fill('item'),
+  ]) {
+    await change();
+    await expect(list).toHaveJSProperty('scrollTop', 0);
+    await list.evaluate((el) => el.scrollTo(0, 600));
+    await expect(list).toHaveJSProperty('scrollTop', 600);
+  }
   const path = panel.getByLabel('远程目录');
   await path.fill('/next');
   await path.press('Enter');
