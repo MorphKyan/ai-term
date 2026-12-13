@@ -36,6 +36,7 @@ export default [
                 '../mcp.*',
                 '../server.*',
                 '../web-files.*',
+                '../web-state.*',
                 '../web-terminal.*',
               ],
               message: 'Core code must not depend on entry points or transport adapters.',

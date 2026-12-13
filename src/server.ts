@@ -1,4 +1,5 @@
 import { registerFiles } from './web-files.js';
+import { registerState } from './web-state.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import http from 'node:http';
@@ -50,7 +51,6 @@ export async function startServer(store = new Store()) {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   const port = store.config().port;
   let closing = false;
-  const clients = new Set<http.ServerResponse>();
   const rpc = async (body: any) => {
     try {
       if (closing && body?.action !== 'list')
@@ -169,37 +169,7 @@ export async function startServer(store = new Store()) {
     if (!result.ok) reply.code(result.error.code === 'CONFIG_CONFLICT' ? 409 : 400);
     return result;
   });
-  app.get('/api/state', () => manager.state());
-  app.get('/api/events', (req, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    clients.add(res);
-    res.write(`data: ${JSON.stringify(manager.state())}\n\n`);
-    req.raw.on('close', () => clients.delete(res));
-  });
-  let broadcastTimer: NodeJS.Timeout | undefined;
-  manager.on('change', () => {
-    if (broadcastTimer) return;
-    broadcastTimer = setTimeout(() => {
-      broadcastTimer = undefined;
-      const message = `data: ${JSON.stringify(manager.state())}\n\n`;
-      for (const res of clients) {
-        if (res.writableLength > 1024 * 1024) {
-          res.destroy();
-          clients.delete(res);
-        } else res.write(message);
-      }
-    }, 100);
-  });
-  const keepalive = setInterval(() => {
-    for (const res of clients) res.write(':keepalive\n\n');
-  }, 15000);
-  keepalive.unref();
+  const stopState = registerState(app, manager);
   registerWebTerminal(app, manager);
   const stopFiles = registerFiles(app, manager, errorResult);
   const webDir = fileURLToPath(
@@ -234,12 +204,9 @@ export async function startServer(store = new Store()) {
   async function close() {
     if (closing) return;
     closing = true;
-    clearInterval(keepalive);
-    if (broadcastTimer) clearTimeout(broadcastTimer);
+    stopState();
     stopFiles();
     manager.dispose();
-    for (const res of clients) res.end();
-    clients.clear();
     await app.close();
     await new Promise<void>((resolve) => unix.close(() => resolve()));
     try {
