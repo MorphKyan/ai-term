@@ -693,3 +693,40 @@ for (const button of ['刷新操作结果', '读取后续输出']) {
     expect(actions).toEqual(['operation_read', 'operation_read', 'operation_wait']);
   });
 }
+
+test('history refresh isolates malformed metadata and results from a sibling session', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const replies = [
+    { output: 'retained' },
+    { output: 'bad', message: { text: 'not a React child' } },
+    { output: 'foreign', asset: 'demo~scratch' },
+    { output: 'recovered', message: 'fresh result' },
+  ];
+  const actions: string[] = [];
+  await page.route('**/api/rpc', (route) => {
+    actions.push(route.request().postDataJSON().action);
+    const result = { ...state.operations[0], cursor: 10, truncated: false, ...replies.shift() };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const output = page.locator('.result pre');
+  const refresh = page.getByRole('button', { name: '刷新操作结果' });
+  await expect(output).toHaveText('retained');
+  for (let i = 0; i < 2; i++) {
+    await refresh.click();
+    await expect.poll(() => actions.length).toBe(i + 2);
+    await expect(refresh).toBeEnabled();
+    await expect(page.getByText('收到无效的操作结果，已保留之前的内容。')).toBeVisible();
+    await expect(output).toHaveText('retained');
+  }
+  await refresh.click();
+  await expect(output).toHaveText('recovered');
+  await expect(page.locator('.result')).toContainText('fresh result');
+  expect(actions).toEqual(Array(4).fill('operation_read'));
+});

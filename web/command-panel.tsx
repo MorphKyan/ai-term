@@ -2,24 +2,8 @@ import { useEffect, useState } from 'react';
 import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
+import { readResult } from './snapshot';
 
-function readResult(value: unknown, expectedId?: string): OperationResult {
-  if (value && typeof value === 'object') {
-    const result = value as Partial<OperationResult>;
-    if (
-      typeof result.id === 'string' &&
-      (!expectedId || result.id === expectedId) &&
-      typeof result.output === 'string' &&
-      Number.isSafeInteger(result.cursor) &&
-      result.cursor! >= 0 &&
-      typeof result.truncated === 'boolean' &&
-      ['running', 'completed', 'interrupted', 'unknown'].includes(result.status ?? '')
-    ) {
-      return result as OperationResult;
-    }
-  }
-  throw new Error('收到无效的操作结果，已保留之前的内容。');
-}
 function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
   // A read issued before completion may still carry a useful page, but not a newer status.
   if (previous.status !== 'running' && next.status === 'running') {
@@ -107,7 +91,7 @@ export function CommandPanel({
         controller.signal,
       )
         .then((value) => {
-          const next = readResult(value, result.id);
+          const next = readResult(value, asset, result.id);
           if (active)
             setResult((r) => {
               if (r?.id !== result.id || r.status !== 'running') return r;
@@ -126,7 +110,7 @@ export function CommandPanel({
       controller.abort();
       clearInterval(timer);
     };
-  }, [result?.id, result?.status, result?.leaseToken, pollIssue]);
+  }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   async function run() {
     const response = await perform(() =>
       call(subshell ? 'subshell_exec' : 'exec', {
@@ -140,7 +124,7 @@ export function CommandPanel({
     );
     if (response?.id) {
       try {
-        setResult(readResult(response));
+        setResult(readResult(response, asset));
       } catch {
         notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
       }
@@ -261,6 +245,7 @@ export function CommandPanel({
                 perform(async () => {
                   const next = readResult(
                     await call('operation_read', { operationId: result.id }),
+                    asset,
                     result.id,
                   );
                   setResult((current) =>
@@ -282,6 +267,7 @@ export function CommandPanel({
                         operationId: result.id,
                         cursor: result.cursor,
                       }),
+                      asset,
                       result.id,
                     );
                     // Cursors count raw bytes; cleaned output can be empty even after advancing.
@@ -351,7 +337,11 @@ export function CommandPanel({
             disabled={busy}
             onClick={() =>
               perform(async () => {
-                const next = readResult(await call('operation_read', { operationId: o.id }), o.id);
+                const next = readResult(
+                  await call('operation_read', { operationId: o.id }),
+                  asset,
+                  o.id,
+                );
                 setResult((current) =>
                   current?.id === next.id ? mergeSnapshot(current, next) : next,
                 );

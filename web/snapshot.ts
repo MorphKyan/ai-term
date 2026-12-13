@@ -1,6 +1,13 @@
 import * as z from 'zod/mini';
 import { connectionPattern, identifierPattern } from '../src/shared';
-import type { Batch, Config, Operation, PortalState, SessionView } from '../src/shared';
+import type {
+  Batch,
+  Config,
+  Operation,
+  OperationResult,
+  PortalState,
+  SessionView,
+} from '../src/shared';
 
 type Snapshot = {
   config: Config;
@@ -87,6 +94,27 @@ const operation = z.object({
   executionMode: z.optional(z.enum(['session', 'subshell'])),
   steps: z.optional(z.array(text)),
 });
+// RPC results reach the command panel independently of the event stream.
+const operationResult = z.extend(operation, {
+  id: text.check(z.minLength(1)),
+  output: text,
+  cursor: integer.check(z.nonnegative()),
+  truncated: z.boolean(),
+  leaseToken: optionalText,
+}) satisfies z.ZodMiniType<OperationResult>;
+
+export function readResult(value: unknown, asset: string, expectedId?: string): OperationResult {
+  const parsed = operationResult.safeParse(value);
+  if (
+    !parsed.success ||
+    parsed.data.asset !== asset ||
+    (expectedId !== undefined && parsed.data.id !== expectedId)
+  ) {
+    throw new Error('收到无效的操作结果，已保留之前的内容。');
+  }
+  return parsed.data;
+}
+
 const batch = z.object({
   id: text,
   assets: z.array(connection),
