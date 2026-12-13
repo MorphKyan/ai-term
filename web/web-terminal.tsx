@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -17,6 +17,8 @@ export function WebTerminal({
   onConnection: (online: boolean) => void;
 }) {
   const mount = useRef<HTMLDivElement>(null);
+  const [readingHistory, setReadingHistory] = useState(false);
+  const jumpToLatest = useRef<() => void>(undefined);
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const syncInputRef = useRef<() => void>(undefined);
@@ -46,6 +48,19 @@ export function WebTerminal({
     terminal.loadAddon(fit);
     terminal.open(mount.current!);
     fit.fit();
+    jumpToLatest.current = () => {
+      terminal.scrollToBottom();
+      terminal.focus();
+    };
+    // Rendering also covers buffer resets and resizes without a scroll event.
+    let wasReadingHistory = false;
+    const viewport = terminal.onRender(() => {
+      const { viewportY, baseY } = terminal.buffer.active;
+      const inHistory = viewportY < baseY;
+      if (wasReadingHistory === inHistory) return;
+      wasReadingHistory = inHistory;
+      setReadingHistory(inHistory);
+    });
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/terminal/${encodeURIComponent(asset)}`;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
@@ -155,6 +170,8 @@ export function WebTerminal({
       clearTimeout(connectionTimer);
       syncInputRef.current = undefined;
       setFont.current = undefined;
+      jumpToLatest.current = undefined;
+      viewport.dispose();
       observer.disconnect();
       subscription.dispose();
       const connection = socket;
@@ -164,11 +181,18 @@ export function WebTerminal({
     };
   }, [asset]);
   return (
-    <div
-      className="terminal-container"
-      ref={mount}
-      data-testid="terminal"
-      data-font-size={fontSize}
-    />
+    <>
+      <div
+        className="terminal-container"
+        ref={mount}
+        data-testid="terminal"
+        data-font-size={fontSize}
+      />
+      {readingHistory && (
+        <button type="button" className="terminal-latest" onClick={() => jumpToLatest.current?.()}>
+          ↓ 回到最新输出
+        </button>
+      )}
+    </>
   );
 }
