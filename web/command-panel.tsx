@@ -30,6 +30,7 @@ import {
 } from './command-history';
 import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
+import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
@@ -108,7 +109,7 @@ function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
               setSelected(0);
             }}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing || !match) return;
+              if (event.key !== 'Enter' || isImeKey(event.nativeEvent) || !match) return;
               event.preventDefault();
               const target = event.shiftKey ? match.previous : match.next;
               if (target >= 0) setSelected(target);

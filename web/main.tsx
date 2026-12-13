@@ -1,3 +1,4 @@
+import { isImeKey } from './keyboard';
 import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
@@ -81,9 +82,8 @@ const BatchHistory = memo(function BatchHistory({ batch }: { batch: Batch }) {
   );
 });
 
-function isImeKey(event: KeyboardEvent) {
-  // Some browsers report only 229 on the first or last key of a composition.
-  return event.isComposing || event.keyCode === 229;
+function skipAssetShortcut(event: KeyboardEvent) {
+  return event.altKey || event.ctrlKey || event.metaKey || isImeKey(event);
 }
 
 const assetSortKey = 'aiterm:assetSort';
@@ -291,12 +291,9 @@ function App() {
       if (
         modal ||
         event.defaultPrevented ||
-        isImeKey(event) ||
         event.repeat ||
         event.key !== '/' ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey
+        skipAssetShortcut(event)
       )
         return;
       const target = event.target;
@@ -314,15 +311,7 @@ function App() {
   }, [modal?.kind]);
   const navigateAssets = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
-      if (
-        event.defaultPrevented ||
-        isImeKey(event.nativeEvent) ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey
-      )
-        return;
+      if (event.defaultPrevented || event.shiftKey || skipAssetShortcut(event.nativeEvent)) return;
       const fromSearch = event.currentTarget === searchInput.current;
       if (event.key === 'Escape') {
         if (fromSearch && !event.currentTarget.value) return;

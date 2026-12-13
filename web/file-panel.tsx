@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
@@ -664,7 +665,7 @@ export function FilePanel({
               aria-label="远程目录"
               title="Enter 打开目录，Esc 恢复当前路径"
               onKeyDown={(event) => {
-                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                if (event.key !== 'Escape' || isImeKey(event.nativeEvent)) return;
                 pathDraft.current = undefined;
                 setPath(dir);
               }}

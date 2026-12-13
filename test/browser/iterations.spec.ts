@@ -1861,6 +1861,7 @@ test('find literal text only in loaded output and navigate without reading more'
   const search = page.getByRole('searchbox', { name: '查找已加载输出' });
   await search.fill('[.*]');
   await expect(log.locator('mark')).toHaveText('[.*]');
+  await search.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
   await expect(page.getByRole('button', { name: '上一个匹配' })).toBeDisabled();
   await search.press('Enter');
   await expect(page.getByRole('button', { name: '下一个匹配' })).toBeDisabled();

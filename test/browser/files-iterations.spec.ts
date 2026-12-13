@@ -979,6 +979,8 @@ test('refresh lists the confirmed directory without discarding a path draft', as
   await path.press('Enter');
   await expect(path).toHaveValue('/nested');
   await path.fill('/unfinished');
+  await path.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 });
+  await expect(path).toHaveValue('/unfinished');
   await path.press('Escape');
   await expect(path).toHaveValue('/nested');
   expect(paths).toEqual(['/', '/', '/nested']);
