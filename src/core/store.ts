@@ -187,11 +187,14 @@ export class Store {
     this.write(path.join(this.operationDir, `${o.id}.json`), o);
   }
   operations(): Operation[] {
-    return fs
-      .readdirSync(this.operationDir)
-      .filter((f) => /^[a-f0-9-]+\.json$/.test(f))
-      .map((f) => this.read<Operation | null>(path.join(this.operationDir, f), null))
-      .filter((operation) => operation !== null);
+    const directory = this.operationDir;
+    const operations: Operation[] = [];
+    for (const name of fs.readdirSync(directory)) {
+      if (!/^[a-f0-9-]+\.json$/.test(name)) continue;
+      const operation = this.read<Operation | null>(path.join(directory, name), null);
+      if (operation !== null) operations.push(operation);
+    }
+    return operations;
   }
   outputPath(id: string) {
     if (!/^[a-f0-9-]+$/.test(id)) throw new ToolError('INVALID_OPERATION', 'Invalid operation ID.');

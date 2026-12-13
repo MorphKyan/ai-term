@@ -52,3 +52,25 @@ test('configuration identity matches the editor and reports all conflicts in ord
     ],
   );
 });
+
+test('operation discovery preserves directory order, skips sidecars and fails closed on invalid records', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-operations-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  const dir = store.operationDir;
+  for (const id of ['f', '01', 'ab-c'])
+    fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify({ id }));
+  fs.writeFileSync(path.join(dir, 'b.json'), 'null');
+  for (const name of ['f.output', 'f.json.tmp', 'notes.json'])
+    fs.writeFileSync(path.join(dir, name), 'not JSON');
+  const expected = fs
+    .readdirSync(dir)
+    .filter((name) => ['f.json', '01.json', 'ab-c.json'].includes(name))
+    .map((name) => name.slice(0, -5));
+  assert.deepEqual(
+    store.operations().map((o) => o.id),
+    expected,
+  );
+  fs.writeFileSync(path.join(dir, 'b.json'), '{');
+  assert.throws(() => store.operations(), { code: 'STORE_INVALID' });
+});
