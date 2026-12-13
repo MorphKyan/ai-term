@@ -122,3 +122,35 @@ test('CLI distinguishes config import mistakes from exports without starting a d
     assert.doesNotMatch(child.stderr, /fixture-content|fixture\.json|missing\.json/);
   }
 });
+
+test('CLI call never silently drops a supplied argument file or reveals its contents', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-call-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'fixture.json');
+  for (const [message, content, ...args] of [
+    ['--args-file FILE', '{}', file],
+    ['--args-file FILE', '{}', '--args-file='],
+    ['无法读取', '{}', '--args-file', path.join(root, 'missing.json')],
+    ['不是有效的 JSON', '{"fixture-content":}', '--args-file', file],
+    ['JSON 对象', '["fixture-content"]', '--args-file', file],
+    ['JSON 对象', 'null', '--args-file', file],
+  ]) {
+    writeFileSync(file, content);
+    const child = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', 'call', 'list', ...args],
+      {
+        env: { ...process.env, BASTION_BRIDGE_HOME: root },
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(child.stdout, '');
+    assert.deepEqual(readdirSync(root), ['fixture.json']);
+    const { error } = JSON.parse(child.stderr);
+    assert.equal(error.code, 'INVALID_REQUEST');
+    assert.ok(error.message.includes(message), child.stderr);
+    assert.doesNotMatch(child.stderr, /fixture-content|missing\.json/);
+  }
+});

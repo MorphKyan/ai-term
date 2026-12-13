@@ -250,7 +250,20 @@ async function main() {
   } else if (command === 'call') {
     if (!p[1]?.trim()) throw new ToolError('INVALID_REQUEST', 'call 需要指定 ACTION。');
     action = p[1];
-    args = v['args-file'] ? JSON.parse(fs.readFileSync(v['args-file'], 'utf8')) : {};
+    const file = v['args-file'];
+    if (p.length > 2 || (file !== undefined && !file.trim()))
+      throw new ToolError('INVALID_REQUEST', '请使用 call ACTION --args-file FILE 指定参数文件。');
+    if (file !== undefined) {
+      try {
+        args = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch (error) {
+        if (error instanceof SyntaxError)
+          throw new ToolError('INVALID_REQUEST', '--args-file 不是有效的 JSON，请检查文件格式。');
+        throw new ToolError('INVALID_REQUEST', '无法读取 --args-file，请检查文件路径和读取权限。');
+      }
+      if (!args || typeof args !== 'object' || Array.isArray(args))
+        throw new ToolError('INVALID_REQUEST', '--args-file 必须是 JSON 对象。');
+    }
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
   if (p.length > 3 && ['exec', 'subshell-exec', 'send'].includes(command)) {
     const field = command === 'send' ? 'TEXT' : 'COMMAND';
