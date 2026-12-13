@@ -126,6 +126,20 @@ test('an exact lease owner or purpose beats busy substring hits within eligible 
   }
 });
 
+test('a folded label keeps snapshot order unless the exact spelling appears later', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
+  const first: SessionView = { asset: 'demo~Log', ip: asset.ip, status: 'ready', connected: true };
+  const busy = { ...first, asset: 'demo~LOG', activeOperation: 'job' };
+  const exact = { ...first, asset: 'demo~log' };
+  const filters = { ...initialFilters, query: 'DEMO~log' };
+  assert.equal(matchingSession(asset, [first, busy], filters), first);
+  assert.equal(matchingSession(asset, [first, busy, exact], filters), exact);
+  assert.equal(
+    matchingSession(asset, [first, busy, exact], { ...filters, runningOnly: true }),
+    busy,
+  );
+});
+
 test('only a live observed account is presented as the current identity', () => {
   const row: SessionView = { asset: 'demo', ip: '192.0.2.1', status: 'ready', connected: true };
   assert.equal(accountLabel(row, 'configured'), '当前账号未确认');
