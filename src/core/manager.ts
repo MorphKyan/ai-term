@@ -25,6 +25,7 @@ import {
   connectionPattern,
   emptySessionGroup,
   countSession,
+  batchActive,
 } from '../shared.js';
 import { ZodError } from 'zod';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
@@ -84,7 +85,7 @@ export class Manager extends EventEmitter {
   private requests?: Map<string, StoredOperation | Map<string, StoredOperation>>;
   private readonly recentIds: string[] = [];
   private commandBatches = new Map<string, { token: string; autoLease: boolean }>();
-  private readonly batches = new Map<string, Batch>();
+  private readonly batches: Batch[] = [];
   private readonly queue = new KeyedQueue();
   private knownSecrets = new Set<string>();
   private readonly portalFiles: PortalFiles;
@@ -1305,8 +1306,7 @@ export class Manager extends EventEmitter {
     });
   }
   async startBatch(assets: string[]) {
-    if ([...this.batches.values()].some((b) => b.status === 'running' || b.status === 'paused'))
-      throw new ToolError('BATCH_BUSY', '已有批量登录任务。');
+    if (this.batches.some(batchActive)) throw new ToolError('BATCH_BUSY', '已有批量登录任务。');
     const selected = this.store
       .config()
       .assets.filter((a) => assets.includes(a.name))
@@ -1319,63 +1319,63 @@ export class Manager extends EventEmitter {
       status: 'running',
       results: [],
     };
-    const last = [...this.batches.values()].at(-1);
-    this.batches.clear();
-    if (last) this.batches.set(last.id, last);
-    this.batches.set(b.id, b);
+    // Only the latest batch can run; keep its predecessor for the report.
+    if (this.batches.length === 2) this.batches.shift();
+    this.batches.push(b);
     this.advanceBatches();
     return b;
   }
   private batchAdvancing = false;
   private batchActionPending = false;
   private advanceBatches() {
-    if (this.batchAdvancing || this.batchActionPending) return;
+    const b = this.batches.at(-1);
+    if (!b || b.status !== 'running' || this.batchAdvancing || this.batchActionPending) return;
     this.batchAdvancing = true;
     queueMicrotask(async () => {
+      let index = b.index;
       try {
-        for (const b of this.batches.values()) {
-          if (b.status !== 'running' || this.batchActionPending) continue;
-          while (b.index < b.assets.length) {
-            const name = b.assets[b.index];
-            const configured = this.store.config().assets.find((a) => a.name === name);
-            if (!configured || configured.enabled === false) {
-              b.results.push({ asset: name, outcome: '资产已移除或停用，已跳过' });
-              b.index++;
-              continue;
-            }
-            let s = this.sessions.get(name);
-            if (!s || s.status === 'disconnected' || s.status === 'target_closed') {
-              await this.ensure(name);
-              s = this.sessions.get(name);
-            }
-            if (b.status !== 'running' || this.batchActionPending) break;
-            if (b.assets[b.index] !== name) continue;
-            if (s?.status === 'ready') {
-              b.results.push({
-                asset: name,
-                outcome: s.lease ? '复用已有连接（占用中）' : '已连接',
-              });
-              b.index++;
-              continue;
-            }
-            if (s && ['error', 'needs_attention', 'needs_host_verification'].includes(s.status))
-              b.status = 'paused';
-            break;
+        while (b.status === 'running' && !this.batchActionPending && b.index < b.assets.length) {
+          index = b.index;
+          const name = b.assets[b.index];
+          const configured = this.store.config().assets.find((a) => a.name === name);
+          if (!configured || configured.enabled === false) {
+            b.results.push({ asset: name, outcome: '资产已移除或停用，已跳过' });
+            b.index++;
+            continue;
           }
-          if (b.index === b.assets.length) b.status = 'completed';
+          let s = this.sessions.get(name);
+          if (!s || s.status === 'disconnected' || s.status === 'target_closed') {
+            await this.ensure(name);
+            s = this.sessions.get(name);
+          }
+          if (b.status !== 'running' || this.batchActionPending) break;
+          if (b.index !== index) continue;
+          if (s?.status === 'ready') {
+            b.results.push({
+              asset: name,
+              outcome: s.lease ? '复用已有连接（占用中）' : '已连接',
+            });
+            b.index++;
+            continue;
+          }
+          if (s && ['error', 'needs_attention', 'needs_host_verification'].includes(s.status))
+            b.status = 'paused';
+          break;
         }
+        if (b.index === b.assets.length) b.status = 'completed';
       } catch {
-        for (const b of this.batches.values()) if (b.status === 'running') b.status = 'paused';
+        if (b.status === 'running' && b.index === index) b.status = 'paused';
       } finally {
-        // Release before yielding: a completing batch action may already be queued.
+        // A cancelled or skipped attempt may finish after its successor was queued.
         this.batchAdvancing = false;
+        if (this.batches.at(-1) !== b || b.index !== index) this.advanceBatches();
         this.change();
       }
     });
   }
   async batchAction(id: string, action: 'retry' | 'skip' | 'cancel', expectedIndex?: number) {
-    const b = this.batches.get(id);
-    if (!b || !['running', 'paused'].includes(b.status) || b.index >= b.assets.length)
+    const b = this.batches.at(-1);
+    if (!b || b.id !== id || !batchActive(b) || b.index >= b.assets.length)
       throw new ToolError('UNKNOWN_BATCH', '批量登录任务不可操作。');
     if (this.batchActionPending) throw new ToolError('BATCH_BUSY', '正在处理上一项批量登录操作。');
     if (
@@ -1474,7 +1474,7 @@ export class Manager extends EventEmitter {
       config,
       configRevision: this.configRevision(config),
       sessions: this.list(config.assets),
-      batches: [...this.batches.values()],
+      batches: this.batches.slice(),
       portalCredentials: Object.fromEntries(
         config.bastions.map((b) => [b.id, Boolean(credentials[`portal:${b.id}`]?.password)]),
       ),

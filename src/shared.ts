@@ -214,6 +214,9 @@ export interface Batch {
   status: (typeof batchStatuses)[number];
   results: { asset: string; outcome: string }[];
 }
+export function batchActive(batch: Batch) {
+  return batch.status === 'running' || batch.status === 'paused';
+}
 export class ToolError extends Error {
   constructor(
     public code: string,

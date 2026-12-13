@@ -235,6 +235,44 @@ test('each file guard sees one fresh asset and gateway snapshot without renewing
   assert.throws(() => manager.webFileTarget('unknown', lease.token), { code: 'UNKNOWN_ASSET' });
 });
 
+test('a late failure cannot pause the next login batch or a skipped target', async (t) => {
+  const { store, manager } = fixture(t);
+  store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    assets: ['a', 'b'].map((name, i) => ({
+      name,
+      ip: '192.0.2.' + (i + 1),
+      bastion: 'test',
+      enabled: true,
+    })),
+  });
+  manager.sessions.set('b', {
+    asset: 'b',
+    status: 'ready',
+    output: '',
+    cursor: 0,
+    extraSecrets: [],
+    redactor: new Redactor(() => []),
+  });
+  for (const action of ['cancel', 'skip'] as const) {
+    const pending = Promise.withResolvers<never>();
+    const ensure = t.mock.method(manager, 'ensure', () => pending.promise);
+    const first = await manager.startBatch(['a', 'b']);
+    await assert.rejects(manager.startBatch(['b']), { code: 'BATCH_BUSY' });
+    await manager.batchAction(first.id, action, 0);
+    const current = action === 'cancel' ? await manager.startBatch(['b']) : first;
+    pending.reject(new Error('previous connection failed'));
+    await setImmediate();
+    assert.equal(current.status, 'completed');
+    assert.equal(current.results.at(-1)?.asset, 'b');
+    assert.equal(ensure.mock.callCount(), 1);
+    assert.ok(manager.state().batches.length <= 2);
+    await assert.rejects(manager.batchAction(first.id, 'retry'), { code: 'UNKNOWN_BATCH' });
+    ensure.mock.restore();
+  }
+});
+
 test('config guards respect revision priority and persist only normalized, valid input', (t) => {
   const { store, manager } = fixture(t);
   const { config, configRevision } = manager.state();

@@ -21,6 +21,7 @@ import './style.css';
 import { ConfigEditor } from './config-editor';
 import {
   acceptsTerminalText,
+  batchActive,
   assetOf,
   emptySessionGroup,
   groupSessions,
@@ -378,7 +379,7 @@ function App() {
     },
     [updateFilters],
   );
-  const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
+  const activeBatch = state?.batches.find(batchActive);
   function controlBatch(action: 'retry' | 'skip' | 'cancel') {
     if (!activeBatch) return;
     const { id, index } = activeBatch;
@@ -547,6 +548,7 @@ function App() {
         {retry}
       </main>
     );
+  const report = state.batches.filter((b) => !batchActive(b)).at(-1);
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
   const canTakeOver = !current?.lease && terminalVisible(current?.status);
@@ -1073,12 +1075,7 @@ function App() {
             perform={perform}
             notice={setNotice}
           />
-          {state.batches
-            .filter((b) => b.status === 'completed' || b.status === 'cancelled')
-            .slice(-1)
-            .map((b) => (
-              <BatchHistory key={b.id} batch={b} />
-            ))}
+          {report && <BatchHistory key={report.id} batch={report} />}
         </main>
       </div>
       {modal && (
