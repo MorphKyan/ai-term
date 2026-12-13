@@ -97,3 +97,30 @@ test('a case-insensitive asset prefix preserves exact shell label casing', () =>
   assert.equal(matchingSession(asset, [log, upper], { ...filters, query: 'Demo~LOG' }), upper);
   assert.equal(matchingSession(asset, [upper, log], { ...filters, runningOnly: true }), upper);
 });
+
+test('an exact lease owner or purpose beats busy substring hits within eligible shells', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture' };
+  const target: SessionView = {
+    asset: 'demo~idle',
+    ip: asset.ip,
+    status: 'ready',
+    connected: true,
+    lease: { owner: 'ops', purpose: 'audit', kind: 'agent', expiresAt: 1 },
+  };
+  const busy = {
+    ...target,
+    asset: 'demo~busy',
+    activeOperation: 'job',
+    lease: { ...target.lease!, owner: 'ops2', purpose: 'audit logs' },
+  };
+  for (const query of [' OPS ', 'audit']) {
+    const filters = { connectedOnly: true, runningOnly: false, occupiedOnly: true, query };
+    const rows = [busy, target];
+    assert.equal(matchingSession(asset, rows, filters), target);
+    assert.equal(matchingSession(asset, rows, { ...filters, runningOnly: true }), busy);
+    const tied = { ...busy, lease: target.lease };
+    assert.equal(matchingSession(asset, [target, tied], filters), tied);
+    const account = { ...busy, connectedUsername: query.trim() };
+    assert.equal(matchingSession(asset, [target, account], filters), account);
+  }
+});

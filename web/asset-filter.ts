@@ -37,14 +37,20 @@ export function matchingSession(
       matching.find((row) => row.asset.toLowerCase() === folded);
     if (exact) return exact;
 
-    // The configured username matches every sibling. Prefer the observed
-    // account, preserving activity ranking among equally good matches.
-    const accounts = matching.filter(
-      (row) => row.connected && row.connectedUsername?.toLowerCase() === term.toLowerCase(),
-    );
-    if (accounts.length) {
-      const sameCase = accounts.filter((row) => row.connectedUsername === term);
-      matching = sameCase.length ? sameCase : accounts;
+    // Prefer observed accounts, then lease identity over partial command/metadata hits.
+    // Keep activity ranking among equally good matches.
+    const normalized = term.toLowerCase();
+    const fields = [
+      (row: SessionView) => (row.connected ? row.connectedUsername : undefined),
+      (row: SessionView) => row.lease?.owner,
+      (row: SessionView) => row.lease?.purpose,
+    ];
+    for (const field of fields) {
+      const hits = matching.filter((row) => field(row)?.toLowerCase() === normalized);
+      if (!hits.length) continue;
+      const sameCase = hits.filter((row) => field(row) === term);
+      matching = sameCase.length ? sameCase : hits;
+      break;
     }
   }
   return (
