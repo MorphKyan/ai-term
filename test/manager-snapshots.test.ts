@@ -235,6 +235,29 @@ test('each file guard sees one fresh asset and gateway snapshot without renewing
   assert.throws(() => manager.webFileTarget('unknown', lease.token), { code: 'UNKNOWN_ASSET' });
 });
 
+test('batch selection follows configuration order and rejects a disabled match before starting', async (t) => {
+  const { store, manager } = fixture(t);
+  store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    assets: ['B', 'b', 'off', 'constructor'].map((name, i) => ({
+      name,
+      ip: '192.0.2.' + (i + 1),
+      bastion: 'test',
+      enabled: name !== 'off',
+    })),
+  });
+  const ensure = t.mock.method(manager, 'ensure', async () => {
+    throw new Error('mock');
+  });
+  await assert.rejects(manager.startBatch(['missing']), { code: 'EMPTY_BATCH' });
+  await assert.rejects(manager.startBatch(['B', 'off']), { code: 'ASSET_DISABLED' });
+  assert.equal(ensure.mock.callCount(), 0);
+  const batch = await manager.startBatch(['constructor', 'missing', 'b', 'b']);
+  assert.deepEqual(batch.assets, ['b', 'constructor']);
+  assert.equal(ensure.mock.calls[0].arguments[0], 'b');
+});
+
 test('a late failure cannot pause the next login batch or a skipped target', async (t) => {
   const { store, manager } = fixture(t);
   store.saveConfig({

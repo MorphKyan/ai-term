@@ -1307,10 +1307,11 @@ export class Manager extends EventEmitter {
   }
   async startBatch(assets: string[]) {
     if (this.batches.some(batchActive)) throw new ToolError('BATCH_BUSY', '已有批量登录任务。');
-    const selected = this.store
-      .config()
-      .assets.filter((a) => assets.includes(a.name))
-      .map((a) => requireEnabledAsset(a).name);
+    // Walk configuration order once, regardless of duplicate or stale selections.
+    const requested = new Set(assets);
+    const selected: string[] = [];
+    for (const asset of this.store.config().assets)
+      if (requested.has(asset.name)) selected.push(requireEnabledAsset(asset).name);
     if (!selected.length) throw new ToolError('EMPTY_BATCH', '请先选择资产。');
     const b: Batch = {
       id: randomUUID(),
