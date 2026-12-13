@@ -13,7 +13,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge start | stop | status
   bastion-bridge exec ASSET 'COMMAND' --lease TOKEN [--cwd DIR] [--request-id ID] [--wait-ms 30000]
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
-  bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID]
+  bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID] [--check]
   bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
   bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL [--purpose TEXT]
   bastion-bridge watch ASSET[~LABEL]
@@ -28,6 +28,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV] [--check]]
   bastion-bridge call ACTION [--args-file FILE]
 
+subshell-batch --check 仅离线校验请求和命令数组格式，不连接、不执行、不检查 Bash 语法。
 config --check 仅离线校验配置文件，不保存、不检查在线版本或连接占用。
 --purpose 用途会显示在网页上，最多 200 个字符，请勿填写敏感信息。
 list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占用者或用途；--occupied 表示存在租约。
@@ -116,8 +117,15 @@ async function main() {
     if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
       throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
-  if (v.check && (command !== 'config' || !v['config-file']?.trim()))
-    throw new ToolError('INVALID_REQUEST', '--check 仅用于 config --config-file FILE。');
+  if (
+    v.check &&
+    command !== 'subshell-batch' &&
+    (command !== 'config' || !v['config-file']?.trim())
+  )
+    throw new ToolError(
+      'INVALID_REQUEST',
+      '--check 仅用于 config --config-file FILE 或 subshell-batch ASSET --commands-file FILE。',
+    );
   if (command !== 'acquire' && v.purpose !== undefined)
     throw new ToolError('INVALID_REQUEST', '--purpose 仅用于 acquire。');
   if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))
@@ -204,6 +212,12 @@ async function main() {
           ? 'subshell-batch 需要有效的 ASSET。'
           : 'subshell-batch 参数无效，请使用 --help 检查。',
       );
+    }
+    if (v.check) {
+      process.stdout.write(
+        JSON.stringify({ valid: true, commands: parsed.data.commands.length }) + '\n',
+      );
+      return;
     }
     action = 'subshell_batch';
     args = parsed.data;

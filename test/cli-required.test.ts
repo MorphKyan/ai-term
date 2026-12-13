@@ -82,6 +82,44 @@ test('CLI rejects invalid execution inputs locally and checks the required lease
   }
 });
 
+test('CLI checks batch requests offline without echoing commands or starting a daemon', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-batch-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'batch.json');
+  function check(commands: unknown, ...args: string[]) {
+    writeFileSync(file, JSON.stringify(commands));
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        'src/cli.ts',
+        'subshell-batch',
+        'fixture',
+        '--commands-file',
+        file,
+        '--check',
+        ...args,
+      ],
+      { env: { ...process.env, BASTION_BRIDGE_HOME: root }, encoding: 'utf8', timeout: 10000 },
+    );
+    assert.deepEqual(readdirSync(root), ['batch.json']);
+    assert.doesNotMatch(child.stdout + child.stderr, /fixture-content|batch\.json/);
+    return child;
+  }
+  const valid = check(['true', 'fixture-content'], '--wait-ms', '0');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(valid.stderr, '');
+  assert.deepEqual(JSON.parse(valid.stdout), { valid: true, commands: 2 });
+  const invalid = check(['true', 'fixture-content\0']);
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, '');
+  assert.match(JSON.parse(invalid.stderr).error.message, /第 2 条/);
+  const badRequest = check(['true'], '--request-id=');
+  assert.equal(badRequest.status, 1);
+  assert.equal(JSON.parse(badRequest.stderr).error.code, 'INVALID_REQUEST');
+});
+
 test('CLI identifies invalid batch entries without echoing content or starting a daemon', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'bridge-batch-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
