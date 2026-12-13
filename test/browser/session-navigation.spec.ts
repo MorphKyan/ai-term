@@ -205,3 +205,25 @@ test('clear matching filters restores the inventory and focus without losing sel
   await expect(sort).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('h1')).toHaveText('demo~logs');
 });
+
+test('left and right follow horizontal asset cards without switching sessions', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo', 'replica'], {}, true);
+  await page.setViewportSize({ width: 650, height: 800 });
+  await page.goto('/?asset=demo');
+  const search = page.getByLabel('搜索资产');
+  const cards = page.locator('.asset-body');
+  await search.press('ArrowRight');
+  await expect(search).toBeFocused();
+  await search.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect(cards.last()).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(cards.first()).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press('ArrowRight');
+  await expect(cards.first()).toBeFocused();
+  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(page.locator('aside input:checked')).toHaveCount(0);
+});
