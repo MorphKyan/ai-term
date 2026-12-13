@@ -23,6 +23,19 @@ const stateStreamLabels = {
   reconnecting: '重连中',
   disconnected: '已断开',
 };
+const favoritesKey = 'aiterm:favorites';
+
+function readFavorites(fallback: string[] = []): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(favoritesKey) ?? '[]');
+    return Array.isArray(saved)
+      ? saved.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+  } catch {
+    return fallback;
+  }
+}
+
 function App() {
   const [state, setState] = useState<Snapshot>();
   const [selection, setSelection] = useState(() => ({
@@ -42,23 +55,30 @@ function App() {
   const [assetAvailability, setAssetAvailability] = useState('all');
   const [sortAssets, setSortAssets] = useState(false);
   const [favoriteOnly, setFavoriteOnly] = useState(false);
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const saved: unknown = JSON.parse(localStorage.getItem('aiterm:favorites') ?? '[]');
-      return Array.isArray(saved)
-        ? saved.filter((entry): entry is string => typeof entry === 'string')
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  const [favorites, setFavorites] = useState<string[]>(readFavorites);
+  const localOnly = useRef(false);
   useEffect(() => {
-    try {
-      localStorage.setItem('aiterm:favorites', JSON.stringify(favorites));
-    } catch {
-      /* persistence is optional */
+    function syncFavorites(event: StorageEvent) {
+      if (!localOnly.current && (event.key === favoritesKey || event.key === null))
+        setFavorites(readFavorites());
     }
-  }, [favorites]);
+    window.addEventListener('storage', syncFavorites);
+    return () => window.removeEventListener('storage', syncFavorites);
+  }, []);
+  function toggleFavorite(name: string) {
+    // A storage event from another tab may still be queued when we click.
+    const saved = localOnly.current ? favorites : readFavorites(favorites);
+    const next = favorites.includes(name)
+      ? saved.filter((entry) => entry !== name)
+      : [...new Set([...saved, name])];
+    setFavorites(next);
+    if (localOnly.current) return;
+    try {
+      localStorage.setItem(favoritesKey, JSON.stringify(next));
+    } catch {
+      localOnly.current = true;
+    }
+  }
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
@@ -631,13 +651,7 @@ function App() {
                     type="button"
                     aria-label={`收藏 ${a.name}`}
                     aria-pressed={favorites.includes(a.name)}
-                    onClick={() =>
-                      setFavorites((saved) =>
-                        saved.includes(a.name)
-                          ? saved.filter((x) => x !== a.name)
-                          : [...saved, a.name],
-                      )
-                    }
+                    onClick={() => toggleFavorite(a.name)}
                   >
                     {favorites.includes(a.name) ? '★' : '☆'}
                   </button>
