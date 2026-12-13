@@ -40,6 +40,14 @@ list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占�
 高级操作：subshell-exec/subshell-batch 使用独立子 Shell，可自动申请和释放占用。
 BASTION_BRIDGE_HOME 可指定独立配置/状态目录；默认使用 XDG 目录。`;
 
+function invalidRequest(message: string): never {
+  throw new ToolError('INVALID_REQUEST', message);
+}
+
+function objectArgs(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function readJsonFile(
   option: '--args-file' | '--config-file' | '--commands-file',
   file: string,
@@ -52,8 +60,20 @@ function readJsonFile(
         option === '--config-file' ? 'INVALID_CONFIG' : 'INVALID_REQUEST',
         `${option} 不是有效的 JSON，请检查文件格式。`,
       );
-    throw new ToolError('INVALID_REQUEST', `无法读取 ${option}，请检查文件路径和读取权限。`);
+    invalidRequest(`无法读取 ${option}，请检查文件路径和读取权限。`);
   }
+}
+
+function configImport(file: string, revision?: string) {
+  const source = readJsonFile('--config-file', file);
+  if (!objectArgs(source) || !('configRevision' in source))
+    return { config: source, expectedRevision: revision };
+  const version = actions.config_save.shape.expectedRevision.safeParse(source.configRevision);
+  if (!('config' in source) || !version.success)
+    throw new ToolError('INVALID_CONFIG', '配置快照缺少有效的配置或版本。');
+  if (revision !== undefined && revision !== version.data)
+    throw new ToolError('CONFIG_CONFLICT', '指定版本与配置快照不符，未导入。');
+  return { config: source.config, expectedRevision: version.data };
 }
 
 function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined) {
@@ -63,8 +83,7 @@ function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined)
   for (const raw of values ?? []) {
     const value = Number(raw);
     if (!/^\d+$/.test(raw) || !schema.safeParse(value).success)
-      throw new ToolError(
-        'INVALID_REQUEST',
+      invalidRequest(
         name === 'wait-ms'
           ? '--wait-ms 必须是 0 至 60000 的十进制整数。'
           : '--cursor 必须是非负十进制安全整数。',
@@ -77,7 +96,7 @@ function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined)
 function listFlag(name: 'enabled' | 'occupied', value: string | undefined) {
   if (value === undefined) return undefined;
   if (value === 'true' || value === 'false') return value === 'true';
-  throw new ToolError('INVALID_REQUEST', `--${name} 只接受 true 或 false。`);
+  invalidRequest(`--${name} 只接受 true 或 false。`);
 }
 
 const executionActions = new Map<string, 'exec' | 'subshell_exec' | 'subshell_batch'>([
@@ -141,8 +160,7 @@ async function main() {
     // parseArgs silently overwrites scalar values. Numeric arrays are checked separately.
     if (token.kind !== 'option' || token.value === undefined || Array.isArray(v[token.name]))
       continue;
-    if (seen.has(token.name))
-      throw new ToolError('INVALID_REQUEST', `--${token.name} 只能指定一次。`);
+    if (seen.has(token.name)) invalidRequest(`--${token.name} 只能指定一次。`);
     seen.add(token.name);
   }
   const execution = executionActions.get(command);
@@ -151,15 +169,13 @@ async function main() {
     execution !== 'subshell_batch' &&
     (command !== 'config' || !v['config-file']?.trim())
   )
-    throw new ToolError(
-      'INVALID_REQUEST',
+    invalidRequest(
       '--check 仅用于 config --config-file FILE 或 subshell-batch ASSET --commands-file FILE。',
     );
   function onlyFor(options: (keyof typeof v)[], ...commands: string[]) {
     if (commands.includes(command)) return;
     const misplaced = options.find((name) => v[name] !== undefined);
-    if (misplaced)
-      throw new ToolError('INVALID_REQUEST', `--${misplaced} 仅用于 ${commands.join('、')}。`);
+    if (misplaced) invalidRequest(`--${misplaced} 仅用于 ${commands.join('、')}。`);
   }
   const executionCommands = [...executionActions.keys()];
   onlyFor(['cwd', 'request-id'], ...executionCommands);
@@ -183,12 +199,11 @@ async function main() {
   onlyFor(['args-file'], 'call');
   onlyFor(['socket', 'name'], 'import');
   onlyFor(['submit'], 'send');
-  if (v.cwd === '')
-    throw new ToolError('INVALID_REQUEST', '--cwd 不能为空。要使用当前目录，请省略 --cwd。');
+  if (v.cwd === '') invalidRequest('--cwd 不能为空。要使用当前目录，请省略 --cwd。');
   const waitMs = numericOption('wait-ms', v['wait-ms']);
   const cursor = numericOption('cursor', v.cursor);
   if (p.length > 1 && ['serve', 'stop', 'start', 'status'].includes(command))
-    throw new ToolError('INVALID_REQUEST', `${command} 不接受额外参数。`);
+    invalidRequest(`${command} 不接受额外参数。`);
   if (command === 'serve') {
     const server = await startServer();
     process.stdout.write(`bastion bridge: ${server.manager.webUrl()}\n`);
@@ -204,16 +219,16 @@ async function main() {
   const asset = p[1];
   const leaseToken = v.lease;
   let action: string;
-  let args: any = {};
+  let args: Record<string, unknown> = {};
   if (command === 'start' || command === 'status') action = 'state';
   else if (command === 'list') {
-    if (p.length > 1) throw new ToolError('INVALID_REQUEST', '请使用 list --query TEXT 搜索资产。');
+    if (p.length > 1) invalidRequest('请使用 list --query TEXT 搜索资产。');
     const parsed = actions.list.safeParse({
       query: v.query,
       enabled: listFlag('enabled', v.enabled),
       occupied: listFlag('occupied', v.occupied),
     });
-    if (!parsed.success) throw new ToolError('INVALID_REQUEST', '--query 不能超过 200 个字符。');
+    if (!parsed.success) invalidRequest('--query 不能超过 200 个字符。');
     action = 'list';
     args = parsed.data;
   } else if (execution) {
@@ -221,15 +236,11 @@ async function main() {
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
     let input: { command: string } | { commands: unknown };
     if (execution === 'subshell_batch') {
-      if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
+      if (!asset?.trim()) invalidRequest('subshell-batch 需要指定 ASSET。');
       if (p.length > 2)
-        throw new ToolError(
-          'INVALID_REQUEST',
-          'subshell-batch 仅接受一个 ASSET，请用 --commands-file FILE 指定命令文件。',
-        );
+        invalidRequest('subshell-batch 仅接受一个 ASSET，请用 --commands-file FILE 指定命令文件。');
       const commandsFile = v['commands-file'];
-      if (!commandsFile?.trim())
-        throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
+      if (!commandsFile?.trim()) invalidRequest('subshell-batch 需要指定 --commands-file FILE。');
       input = { commands: readJsonFile('--commands-file', commandsFile) };
     } else input = { command: p[2] };
     const parsed = actions[execution].safeParse({
@@ -243,18 +254,17 @@ async function main() {
     if (!parsed.success) {
       const [field, index] = parsed.error.issues[0]?.path ?? [];
       if (field === 'commands')
-        throw new ToolError(
-          'INVALID_REQUEST',
+        invalidRequest(
           typeof index === 'number'
             ? `--commands-file 第 ${index + 1} 条命令无效，请提供 1 至 65536 个字符且不含空字符的字符串。`
             : '--commands-file 必须是包含 1 至 100 条命令的 JSON 数组。',
         );
       if (field === 'asset' || field === 'command')
-        throw new ToolError('INVALID_REQUEST', `${command} 需要有效的 ${field.toUpperCase()}。`);
-      throw new ToolError('INVALID_REQUEST', `${command} 参数无效，请使用 --help 检查。`);
+        invalidRequest(`${command} 需要有效的 ${field.toUpperCase()}。`);
+      invalidRequest(`${command} 参数无效，请使用 --help 检查。`);
     }
     if (v.check) {
-      if (!('commands' in parsed.data)) throw new ToolError('INVALID_REQUEST', '缺少命令数组。');
+      if (!('commands' in parsed.data)) invalidRequest('缺少命令数组。');
       process.stdout.write(
         JSON.stringify({ valid: true, commands: parsed.data.commands.length }) + '\n',
       );
@@ -263,16 +273,12 @@ async function main() {
     action = execution;
     args = parsed.data;
   } else if (command === 'acquire') {
-    if (p.length > 2)
-      throw new ToolError(
-        'INVALID_REQUEST',
-        'acquire 仅接受一个资产，请用引号包住完整的 --purpose 用途。',
-      );
+    if (p.length > 2) invalidRequest('acquire 仅接受一个资产，请用引号包住完整的 --purpose 用途。');
     const parsed = actions.acquire.safeParse({ asset, purpose: v.purpose });
     if (!parsed.success && parsed.error.issues[0]?.path[0] === 'asset')
-      throw new ToolError('INVALID_REQUEST', 'acquire 需要资产名、IPv4 或资产名~标签。');
+      invalidRequest('acquire 需要资产名、IPv4 或资产名~标签。');
     if (!parsed.success || parsed.data.purpose === '')
-      throw new ToolError('INVALID_REQUEST', '--purpose 不能为空或超过 200 个字符。');
+      invalidRequest('--purpose 不能为空或超过 200 个字符。');
     action = 'acquire';
     args = parsed.data;
   } else if (session) {
@@ -280,8 +286,7 @@ async function main() {
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
     const field = session === 'key' ? 'KEY' : session === 'send' ? 'TEXT' : undefined;
     if (p.length !== (field ? 3 : 2))
-      throw new ToolError(
-        'INVALID_REQUEST',
+      invalidRequest(
         field
           ? `${command} 需要一个 ASSET 和一个 ${field}，请用引号包住完整内容。`
           : `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
@@ -307,24 +312,21 @@ async function main() {
             'LEASE_REQUIRED',
             '请通过 --lease TOKEN 传入当前连接的 lease.token。',
           );
-        throw new ToolError('INVALID_REQUEST', '--lease 格式无效，请使用完整的 lease.token。');
+        invalidRequest('--lease 格式无效，请使用完整的 lease.token。');
       }
       if (invalid === 'socket' || invalid === 'name')
-        throw new ToolError('INVALID_REQUEST', `import 需要有效的 --${invalid}。`);
-      throw new ToolError(
-        'INVALID_REQUEST',
-        `${command} 需要有效的 ${invalid === 'text' ? 'TEXT' : 'ASSET'}。`,
-      );
+        invalidRequest(`import 需要有效的 --${invalid}。`);
+      invalidRequest(`${command} 需要有效的 ${invalid === 'text' ? 'TEXT' : 'ASSET'}。`);
     }
     action = session;
     args = parsed.data;
   } else if (command === 'wait' || command === 'result') {
     const operationId = p[1];
     if (p.length !== 2 || !actions.operation_read.shape.operationId.safeParse(operationId).success)
-      throw new ToolError('INVALID_REQUEST', `${command} 需要且仅接受一个有效的 OPERATION ID。`);
+      invalidRequest(`${command} 需要且仅接受一个有效的 OPERATION ID。`);
     if (command === 'wait') {
       if (!actions.operation_wait.shape.leaseToken.safeParse(leaseToken).success)
-        throw new ToolError('INVALID_REQUEST', '--lease 格式无效，请使用完整的 lease.token。');
+        invalidRequest('--lease 格式无效，请使用完整的 lease.token。');
       action = 'operation_wait';
       args = { operationId, waitMs, leaseToken };
     } else {
@@ -333,32 +335,17 @@ async function main() {
     }
   } else if (command === 'config') {
     if (p.length > 1 || (v['config-file'] !== undefined && !v['config-file'].trim()))
-      throw new ToolError(
-        'INVALID_REQUEST',
-        '导入配置请使用 config --config-file FILE，文件路径不能为空。',
-      );
-    if (v.snapshot && v['config-file'])
-      throw new ToolError('INVALID_REQUEST', '--snapshot 仅用于导出配置。');
-    const revisionSchema = actions.config_save.shape.expectedRevision;
+      invalidRequest('导入配置请使用 config --config-file FILE，文件路径不能为空。');
+    if (v.snapshot && v['config-file']) invalidRequest('--snapshot 仅用于导出配置。');
     const revision = v['config-revision'];
     if (
       revision !== undefined &&
-      (!v['config-file'] || !revisionSchema.safeParse(revision).success)
+      (!v['config-file'] || !actions.config_save.shape.expectedRevision.safeParse(revision).success)
     )
-      throw new ToolError(
-        'INVALID_REQUEST',
-        '--config-revision 必须随 --config-file 提供有效版本。',
-      );
+      invalidRequest('--config-revision 必须随 --config-file 提供有效版本。');
     action = v['config-file'] ? 'config_save' : 'state';
     if (v['config-file']) {
-      const source = readJsonFile('--config-file', v['config-file']);
-      if (source && typeof source === 'object' && 'configRevision' in source) {
-        if (!('config' in source) || !revisionSchema.safeParse(source.configRevision).success)
-          throw new ToolError('INVALID_CONFIG', '配置快照缺少有效的配置或版本。');
-        if (revision !== undefined && revision !== source.configRevision)
-          throw new ToolError('CONFIG_CONFLICT', '指定版本与配置快照不符，未导入。');
-        args = { config: source.config, expectedRevision: source.configRevision };
-      } else args = { config: source, expectedRevision: revision };
+      args = configImport(v['config-file'], revision);
       if (v.check) {
         const parsed = configSchema.safeParse(args.config);
         if (!parsed.success) {
@@ -378,22 +365,19 @@ async function main() {
       }
     }
   } else if (command === 'call') {
-    if (!p[1]?.trim()) throw new ToolError('INVALID_REQUEST', 'call 需要指定 ACTION。');
+    if (!p[1]?.trim()) invalidRequest('call 需要指定 ACTION。');
     action = p[1];
     const file = v['args-file'];
     if (p.length > 2 || (file !== undefined && !file.trim()))
-      throw new ToolError('INVALID_REQUEST', '请使用 call ACTION --args-file FILE 指定参数文件。');
+      invalidRequest('请使用 call ACTION --args-file FILE 指定参数文件。');
     if (file !== undefined) {
-      args = readJsonFile('--args-file', file);
-      if (!args || typeof args !== 'object' || Array.isArray(args))
-        throw new ToolError('INVALID_REQUEST', '--args-file 必须是 JSON 对象。');
+      const source = readJsonFile('--args-file', file);
+      if (!objectArgs(source)) invalidRequest('--args-file 必须是 JSON 对象。');
+      args = source;
     }
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
   if (p.length > 3 && execution)
-    throw new ToolError(
-      'INVALID_REQUEST',
-      `${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`,
-    );
+    invalidRequest(`${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`);
   await ensureDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.
