@@ -502,6 +502,28 @@ test('malformed SFTP data keeps the last valid list and updates status separatel
   await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
 });
 
+test('conflicting edit rows for the same path leave the last confirmed status in place', async ({
+  page,
+  request,
+}) => {
+  const edit = { remotePath: '/alpha.txt', file: 'fixture', status: '监听中' };
+  let duplicate = false;
+  const panel = await files(page, request, (route, action) => {
+    if (action === 'status')
+      return route.fulfill({
+        json: duplicate ? [edit, { ...edit, status: '已同步' }] : [edit],
+      });
+  });
+  const stop = panel.getByRole('button', { name: '停止同步' });
+  await expect(stop).toHaveCount(1);
+  duplicate = true;
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await page.getByRole('button', { name: 'SFTP ‹' }).click();
+  await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+  await expect(stop).toHaveCount(1);
+  await expect(panel.locator('footer')).not.toContainText('已同步');
+});
+
 test('duplicate upload names block the entire batch until files are reselected', async ({
   page,
   request,

@@ -22,6 +22,17 @@ test('SFTP rows bind the displayed basename to the requested directory', () => {
   assert.throws(() => readEntries([folder, file], '/work'), /目录数据无效/);
 });
 
+test('SFTP snapshots reject missing rows and nonnumeric metadata before rendering', () => {
+  for (const row of [
+    null,
+    { ...file, size: '1' },
+    { ...file, mtime: null },
+    { ...file, size: Infinity },
+  ])
+    assert.throws(() => readEntries([row], '/'), /目录数据无效/);
+  assert.throws(() => readEntries(new Array(1), '/'), /目录数据无效/);
+});
+
 test('SFTP totals cover all matching regular files, not just the first 100 rows', () => {
   const others = ['directory', 'link'].map((type) => ({ ...file, type, size: 4096 }));
   const matches = Array.from({ length: 128 }, () => ({ ...file, size: 8 }));

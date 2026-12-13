@@ -19,50 +19,53 @@ interface Edit {
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
-export function readEntries(value: unknown, directory: string): Entry[] {
-  // Labels drive user decisions, but actions and React keys use the returned path.
-  const prefix = directory === '/' ? '/' : directory + '/';
+// The same path drives React keys and remote actions. Reject ambiguous lists as a unit.
+function readRows<T>(
+  value: unknown,
+  valid: (row: unknown) => row is T,
+  path: (row: T) => string,
+  error: string,
+): T[] {
+  if (!Array.isArray(value)) throw new Error(error);
   const seen = new Set<string>();
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (e): e is Entry =>
-        record(e) &&
-        typeof e.name === 'string' &&
-        e.name !== '' &&
-        e.name !== '.' &&
-        e.name !== '..' &&
-        !e.name.includes('/') &&
-        e.path === prefix + e.name &&
-        typeof e.type === 'string' &&
-        typeof e.size === 'number' &&
-        Number.isFinite(e.size) &&
-        typeof e.mtime === 'number' &&
-        Number.isFinite(e.mtime),
-    )
-  ) {
-    throw new Error('目录数据无效，已保留上次读取的内容。');
-  }
-  for (const entry of value) {
-    if (seen.has(entry.path)) throw new Error('目录数据无效，已保留上次读取的内容。');
-    seen.add(entry.path);
+  for (const row of value) {
+    if (!valid(row)) throw new Error(error);
+    const key = path(row);
+    if (seen.has(key)) throw new Error(error);
+    seen.add(key);
   }
   return value;
 }
+export function readEntries(value: unknown, directory: string): Entry[] {
+  const prefix = directory === '/' ? '/' : directory + '/';
+  return readRows(
+    value,
+    (e): e is Entry =>
+      record(e) &&
+      typeof e.name === 'string' &&
+      e.name !== '' &&
+      e.name !== '.' &&
+      e.name !== '..' &&
+      !e.name.includes('/') &&
+      e.path === prefix + e.name &&
+      typeof e.type === 'string' &&
+      Number.isFinite(e.size) &&
+      Number.isFinite(e.mtime),
+    (e) => e.path,
+    '目录数据无效，已保留上次读取的内容。',
+  );
+}
 function readEdits(value: unknown): Edit[] {
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (e): e is Edit =>
-        record(e) &&
-        typeof e.remotePath === 'string' &&
-        typeof e.file === 'string' &&
-        typeof e.status === 'string',
-    )
-  ) {
-    throw new Error('无法确认编辑状态。');
-  }
-  return value;
+  return readRows(
+    value,
+    (e): e is Edit =>
+      record(e) &&
+      typeof e.remotePath === 'string' &&
+      typeof e.file === 'string' &&
+      typeof e.status === 'string',
+    (e) => e.remotePath,
+    '无法确认编辑状态。',
+  );
 }
 // Make collapsed whitespace and invisible direction changes visible in labels only.
 export function fileLabel(name: string) {
