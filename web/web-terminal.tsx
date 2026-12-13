@@ -1,5 +1,5 @@
 import { onVisibleResume } from './resume';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -19,22 +19,16 @@ export function WebTerminal({
 }) {
   const mount = useRef<HTMLDivElement>(null);
   const [scrollback, setScrollback] = useState<'latest' | 'history' | 'unread'>('latest');
-  const jumpToLatest = useRef<() => void>(undefined);
-  const tokenRef = useRef(token);
-  tokenRef.current = token;
-  const syncInputRef = useRef<() => void>(undefined);
-  const setFont = useRef<(size: number) => void>(undefined);
-  const fontRef = useRef(fontSize);
-  fontRef.current = fontSize;
+  const controls = useRef<{
+    update: (size: number, token?: string) => void;
+    jumpToLatest: () => void;
+  }>(undefined);
+  // Never expose a pending render's lease to an already-open socket.
+  useLayoutEffect(() => controls.current?.update(fontSize, token), [fontSize, token]);
   useEffect(() => {
-    setFont.current?.(fontSize);
-  }, [fontSize]);
-  useEffect(() => {
-    syncInputRef.current?.();
-  }, [token]);
-  useEffect(() => {
+    let leaseToken = token;
     const terminal = new Terminal({
-      fontSize: fontRef.current,
+      fontSize,
       fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
       cursorBlink: true,
       scrollback: 5000,
@@ -48,11 +42,6 @@ export function WebTerminal({
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(mount.current!);
-    fit.fit();
-    jumpToLatest.current = () => {
-      terminal.scrollToBottom();
-      terminal.focus();
-    };
     // Rendering also covers buffer resets and resizes without a scroll event.
     let position: typeof scrollback = 'latest';
     const updatePosition = (next: typeof scrollback) => {
@@ -73,24 +62,31 @@ export function WebTerminal({
     let lastSize: { cols: number; rows: number } | undefined;
     const resize = () => {
       fit.fit();
-      if (socket?.readyState !== WebSocket.OPEN || !tokenRef.current) return;
+      if (socket?.readyState !== WebSocket.OPEN || !leaseToken) return;
       const { cols, rows } = terminal;
       if (lastSize?.cols === cols && lastSize.rows === rows) return;
-      socket.send(JSON.stringify({ type: 'resize', leaseToken: tokenRef.current, cols, rows }));
+      socket.send(JSON.stringify({ type: 'resize', leaseToken, cols, rows }));
       lastSize = { cols, rows };
-    };
-    setFont.current = (size) => {
-      terminal.options.fontSize = size;
-      resize();
     };
     const syncInput = () => {
       lastSize = undefined;
-      terminal.options.disableStdin = socket?.readyState !== WebSocket.OPEN || !tokenRef.current;
+      terminal.options.disableStdin = socket?.readyState !== WebSocket.OPEN || !leaseToken;
       if (socket?.readyState === WebSocket.OPEN)
-        socket.send(JSON.stringify({ type: 'lease', leaseToken: tokenRef.current ?? null }));
+        socket.send(JSON.stringify({ type: 'lease', leaseToken: leaseToken ?? null }));
       resize();
     };
-    syncInputRef.current = syncInput;
+    controls.current = {
+      update(size, nextToken) {
+        if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
+        if (leaseToken === nextToken) return resize();
+        leaseToken = nextToken;
+        syncInput();
+      },
+      jumpToLatest() {
+        terminal.scrollToBottom();
+        terminal.focus();
+      },
+    };
     const encoder = new TextEncoder();
     const scratch = new Uint8Array(64 * 1024);
     function outputBytes(text: string) {
@@ -172,8 +168,8 @@ export function WebTerminal({
     connect();
     const stopResume = onVisibleResume(connect);
     const subscription = terminal.onData((text) => {
-      if (socket?.readyState === WebSocket.OPEN && tokenRef.current)
-        socket.send(JSON.stringify({ type: 'input', text, leaseToken: tokenRef.current }));
+      if (socket?.readyState === WebSocket.OPEN && leaseToken)
+        socket.send(JSON.stringify({ type: 'input', text, leaseToken }));
     });
     const observer = new ResizeObserver(resize);
     observer.observe(mount.current!);
@@ -181,9 +177,7 @@ export function WebTerminal({
       stopResume();
       clearTimeout(retry);
       clearTimeout(connectionTimer);
-      syncInputRef.current = undefined;
-      setFont.current = undefined;
-      jumpToLatest.current = undefined;
+      controls.current = undefined;
       viewport.dispose();
       observer.disconnect();
       subscription.dispose();
@@ -202,7 +196,11 @@ export function WebTerminal({
         data-font-size={fontSize}
       />
       {scrollback !== 'latest' && (
-        <button type="button" className="terminal-latest" onClick={() => jumpToLatest.current?.()}>
+        <button
+          type="button"
+          className="terminal-latest"
+          onClick={() => controls.current?.jumpToLatest()}
+        >
           {scrollback === 'unread' && '有新输出 · '}↓ 回到最新输出
         </button>
       )}
