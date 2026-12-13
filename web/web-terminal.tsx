@@ -91,6 +91,19 @@ export function WebTerminal({
       resize();
     };
     syncInputRef.current = syncInput;
+    const encoder = new TextEncoder();
+    const scratch = new Uint8Array(64 * 1024);
+    function outputBytes(text: string) {
+      let bytes = 0;
+      // encodeInto stops before a partial code point; read counts UTF-16 units.
+      while (text.length) {
+        const { read, written } = encoder.encodeInto(text, scratch);
+        bytes += written;
+        if (read === text.length) break;
+        text = text.slice(read);
+      }
+      return bytes;
+    }
     const connect = () => {
       if (socket && socket.readyState < WebSocket.CLOSING) return;
       clearTimeout(retry);
@@ -131,7 +144,7 @@ export function WebTerminal({
               connection.send(
                 JSON.stringify({
                   type: 'ack',
-                  bytes: new TextEncoder().encode(text).length,
+                  bytes: outputBytes(text),
                 }),
               );
           });

@@ -59,3 +59,19 @@ test('return to latest output from scrollback without reconnecting or sending in
   expect(connections).toBe(1);
   expect(inputs).toEqual([]);
 });
+
+test('terminal acknowledges the UTF-8 byte count of each complete output frame', async ({
+  page,
+}) => {
+  const frames = ['a'.repeat(65535) + '🙂尾', '中'.repeat(21845) + 'é', 'x\ud800y\udc00', 'ok\r\n'];
+  const received: number[] = [];
+  await page.routeWebSocket('**/terminal/demo', (socket) => {
+    socket.onMessage((frame) => {
+      const message = JSON.parse(String(frame));
+      if (message.type === 'ack') received.push(message.bytes);
+    });
+    for (const text of frames) socket.send(JSON.stringify({ type: 'output', text }));
+  });
+  await page.goto('/?asset=demo');
+  await expect.poll(() => received).toEqual(frames.map((text) => Buffer.byteLength(text)));
+});
