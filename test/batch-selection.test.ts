@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { batchReport, batchSelection } from '../web/batch-selection.js';
+import { batchReport, batchSelection, outcomeCategory } from '../web/batch-selection.js';
 
 test('keeping visible checks removes hidden selections even after clearing filters', () => {
   const selected = ['z', 'hidden', 'a'];
@@ -29,6 +29,11 @@ test('completed batches distinguish skipped and occupied targets without losing 
   const report = batchReport({ assets: ['a', 'b', 'c', 'd'], results });
   assert.equal(report.summary, '已连接 1 · 已跳过 2 · 复用连接（占用中） 1');
   assert.deepEqual(report.rows, results);
+  assert.equal(report.counts.get('已跳过'), 2);
+  assert.deepEqual(
+    report.rows.filter(({ outcome }) => outcomeCategory(outcome) === '已跳过'),
+    results.slice(1, 3),
+  );
 });
 
 test('unrecorded and unfamiliar results never count as a success or skip', () => {

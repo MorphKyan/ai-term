@@ -1,5 +1,5 @@
 import { matchingSession } from './asset-filter';
-import { batchReport, batchSelection } from './batch-selection';
+import { batchReport, batchSelection, outcomeCategory } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
   useEffect,
@@ -18,7 +18,7 @@ import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
-import type { Config, SessionView, Binding, PortalState } from '../src/shared';
+import type { Batch, Config, SessionView, Binding, PortalState } from '../src/shared';
 import { parseSnapshot, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
@@ -35,6 +35,43 @@ const stateStreamLabels = {
 const terminalFontKey = 'aiterm:terminalFont';
 const terminalFontSizes = [11, 13, 15, 17, 19];
 const defaultTerminalFont = 13;
+
+function BatchHistory({ batch }: { batch: Batch }) {
+  const [category, setCategory] = useState('');
+  const { rows, counts, summary } = batchReport(batch);
+  const filter = counts.has(category) ? category : '';
+  return (
+    <details className="history">
+      <summary>
+        上次批量登录：{labels[batch.status]} · {summary}
+      </summary>
+      {counts.size > 1 && (
+        <label>
+          筛选结果{' '}
+          <select
+            aria-label="筛选批量登录结果"
+            value={filter}
+            onChange={(event) => setCategory(event.target.value)}
+          >
+            <option value="">全部（{rows.length}）</option>
+            {Array.from(counts, ([label, count]) => (
+              <option key={label} value={label}>
+                {label}（{count}）
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {rows
+        .filter((row) => !filter || outcomeCategory(row.outcome) === filter)
+        .map((r) => (
+          <p key={r.asset}>
+            {r.asset} · {r.outcome}
+          </p>
+        ))}
+    </details>
+  );
+}
 
 function isImeKey(event: KeyboardEvent) {
   // Some browsers report only 229 on the first or last key of a composition.
@@ -1109,21 +1146,9 @@ function App() {
           {state.batches
             .filter((b) => b.status === 'completed' || b.status === 'cancelled')
             .slice(-1)
-            .map((b) => {
-              const { rows, summary } = batchReport(b);
-              return (
-                <details className="history" key={b.id}>
-                  <summary>
-                    上次批量登录：{labels[b.status]} · {summary}
-                  </summary>
-                  {rows.map((r) => (
-                    <p key={r.asset}>
-                      {r.asset} · {r.outcome}
-                    </p>
-                  ))}
-                </details>
-              );
-            })}
+            .map((b) => (
+              <BatchHistory key={b.id} batch={b} />
+            ))}
         </main>
       </div>
       {modal && (

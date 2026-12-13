@@ -19,15 +19,23 @@ const outcomeLabels = new Map([
   ['无结果记录', '无结果记录'],
 ]);
 
+export function outcomeCategory(outcome: string) {
+  return outcomeLabels.get(outcome) ?? '其他结果';
+}
+
 // Cancellation can leave the current target and the rest of the queue without a result.
 export function batchReport({ assets, results }: Pick<Batch, 'assets' | 'results'>) {
   const outcomes = new Map(results.map(({ asset, outcome }) => [asset, outcome]));
   const counts = new Map<string, number>();
   const rows = assets.map((asset) => {
     const outcome = outcomes.get(asset) || '无结果记录';
-    const label = outcomeLabels.get(outcome) ?? '其他结果';
+    const label = outcomeCategory(outcome);
     counts.set(label, (counts.get(label) ?? 0) + 1);
     return { asset, outcome };
   });
-  return { rows, summary: Array.from(counts, ([label, count]) => label + ' ' + count).join(' · ') };
+  return {
+    rows,
+    counts,
+    summary: Array.from(counts, ([label, count]) => label + ' ' + count).join(' · '),
+  };
 }
