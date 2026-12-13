@@ -979,6 +979,7 @@ export class Manager extends EventEmitter {
         ),
       ),
       cursor: cursor + buf.length,
+      totalBytes: total,
       truncated: cursor + buf.length < total,
     };
     if (o.kind === 'batch')

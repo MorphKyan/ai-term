@@ -5,15 +5,20 @@ import { labels } from './status-labels';
 import { readResult } from './snapshot';
 
 function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
-  // A read issued before completion may still carry a useful page, but not a newer status.
-  if (previous.status !== 'running' && next.status === 'running') {
-    return next.cursor > previous.cursor
-      ? { ...previous, output: next.output, cursor: next.cursor, truncated: next.truncated }
+  // Status, loaded prefix and file size can advance independently when reads race a poll.
+  const status = previous.status !== 'running' && next.status === 'running' ? previous : next;
+  const prefix =
+    next.cursor > previous.cursor || (next.cursor === previous.cursor && status === next)
+      ? next
       : previous;
-  }
-  return next.cursor < previous.cursor
-    ? { ...next, output: previous.output, cursor: previous.cursor, truncated: previous.truncated }
-    : next;
+  const totalBytes = Math.max(previous.totalBytes ?? 0, next.totalBytes ?? 0, prefix.cursor);
+  return {
+    ...status,
+    output: prefix.output,
+    cursor: prefix.cursor,
+    totalBytes,
+    truncated: prefix.truncated || totalBytes > prefix.cursor,
+  };
 }
 function elapsed(operation: Operation) {
   const ms = (operation.finishedAt ?? NaN) - operation.createdAt;

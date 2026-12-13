@@ -129,6 +129,7 @@ export interface OperationResult extends Operation {
   output: string;
   truncated: boolean;
   cursor: number;
+  totalBytes?: number;
   leaseToken?: string;
   results?: OperationResult[];
 }

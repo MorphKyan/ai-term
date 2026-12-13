@@ -612,6 +612,8 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
     { output: '', cursor: 4, truncated: false },
     { output: 'hello', cursor: 5, truncated: false },
     { output: '', cursor: 5, truncated: true },
+    { output: 'x', cursor: 6, totalBytes: 5, truncated: false },
+    { output: 'x', cursor: 6, totalBytes: 7, truncated: false },
     { output: '', cursor: 9, truncated: true },
     { output: '好', cursor: 12, truncated: true },
     { output: '', cursor: 12, truncated: false },
@@ -629,7 +631,7 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
   const more = page.getByRole('button', { name: '读取后续输出' });
   const output = page.locator('.result pre');
   const warning = page.getByRole('alert').filter({ hasText: '输出分页异常' });
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     await more.click();
     await expect(warning).toBeVisible();
     await expect(output).toHaveText('hello');
@@ -642,7 +644,9 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
   await expect(more).toBeHidden();
   await expect(output).toHaveText('hello好');
   await expect(warning).toBeHidden();
-  expect(reads).toEqual([undefined, 5, 5, 5, 5, 9, 12].map((cursor) => ['operation_read', cursor]));
+  expect(reads).toEqual(
+    [undefined, 5, 5, 5, 5, 5, 5, 9, 12].map((cursor) => ['operation_read', cursor]),
+  );
 });
 
 for (const button of ['刷新操作结果', '读取后续输出']) {
@@ -729,4 +733,45 @@ test('history refresh isolates malformed metadata and results from a sibling ses
   await expect(output).toHaveText('recovered');
   await expect(page.locator('.result')).toContainText('fresh result');
   expect(actions).toEqual(Array(4).fill('operation_read'));
+});
+
+test('completion exposes output appended after the last loaded page', async ({ page, request }) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const reads: [string, number | undefined][] = [];
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    reads.push([action, args.cursor]);
+    const done = action === 'operation_wait' || args.cursor === 11;
+    const result = {
+      ...state.operations[0],
+      status: done ? 'completed' : 'running',
+      totalBytes: done ? 14 : 11,
+      ...(args.cursor === 11
+        ? { output: '好', cursor: 14, truncated: false }
+        : args.cursor === 5
+          ? { output: ' world', cursor: 11, truncated: false }
+          : { output: 'hello', cursor: 5, truncated: true }),
+    };
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const more = page.getByRole('button', { name: '读取后续输出' });
+  await more.click();
+  await expect(more).toBeHidden();
+  await page.clock.fastForward(2200);
+  await expect(page.locator('.result strong')).toContainText('已完成');
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(page.locator('.result pre')).toHaveText('hello world好');
+  await expect(more).toBeHidden();
+  expect(reads).toEqual([
+    ['operation_read', undefined],
+    ['operation_read', 5],
+    ['operation_wait', undefined],
+    ['operation_read', 11],
+  ]);
 });

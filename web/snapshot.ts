@@ -99,6 +99,7 @@ const operationResult = z.extend(operation, {
   id: text.check(z.minLength(1)),
   output: text,
   cursor: integer.check(z.nonnegative()),
+  totalBytes: z.optional(integer.check(z.nonnegative())),
   truncated: z.boolean(),
   leaseToken: optionalText,
 }) satisfies z.ZodMiniType<OperationResult>;
@@ -111,6 +112,10 @@ export function readResult(value: unknown, asset: string, expectedId?: string): 
     (expectedId !== undefined && parsed.data.id !== expectedId)
   ) {
     throw new Error('收到无效的操作结果，已保留之前的内容。');
+  }
+  const { totalBytes, cursor, truncated } = parsed.data;
+  if (totalBytes !== undefined && (cursor > totalBytes || truncated !== cursor < totalBytes)) {
+    throw new Error('输出分页异常，已保留当前内容。请重试读取，无需重新执行命令。');
   }
   return parsed.data;
 }
