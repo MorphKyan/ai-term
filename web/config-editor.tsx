@@ -57,6 +57,7 @@ export function ConfigEditor({
     window.addEventListener('beforeunload', protectDraft);
     return () => window.removeEventListener('beforeunload', protectDraft);
   }, [dirty]);
+  const originalAsset = assetIndex === undefined ? undefined : initial.assets[assetIndex];
   const asset =
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
@@ -335,7 +336,9 @@ export function ConfigEditor({
       )}
       {removedAsset && assetIndex !== undefined && (
         <p role="status">
-          待删除：{removedAsset.name}，保存后生效。{' '}
+          {originalAsset?.name
+            ? `待删除：${originalAsset.name}（${originalAsset.ip}），保存后生效。`
+            : '已移除未保存的新资产，不影响现有资产。'}{' '}
           <button
             type="button"
             disabled={busy}
