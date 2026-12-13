@@ -16,15 +16,21 @@ interface Edit {
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
-function readEntries(value: unknown): Entry[] {
+export function readEntries(value: unknown, directory: string): Entry[] {
+  // Labels drive user decisions, but actions and React keys use the returned path.
+  const prefix = directory === '/' ? '/' : directory + '/';
+  const seen = new Set<string>();
   if (
     !Array.isArray(value) ||
     !value.every(
       (e): e is Entry =>
         record(e) &&
         typeof e.name === 'string' &&
-        typeof e.path === 'string' &&
-        e.path.startsWith('/') &&
+        e.name !== '' &&
+        e.name !== '.' &&
+        e.name !== '..' &&
+        !e.name.includes('/') &&
+        e.path === prefix + e.name &&
         typeof e.type === 'string' &&
         typeof e.size === 'number' &&
         Number.isFinite(e.size) &&
@@ -33,6 +39,10 @@ function readEntries(value: unknown): Entry[] {
     )
   ) {
     throw new Error('目录数据无效，已保留上次读取的内容。');
+  }
+  for (const entry of value) {
+    if (seen.has(entry.path)) throw new Error('目录数据无效，已保留上次读取的内容。');
+    seen.add(entry.path);
   }
   return value;
 }
@@ -216,7 +226,7 @@ export function FilePanel({
       if (!signal || signal.aborted) return;
       let items: Entry[] | undefined;
       try {
-        items = readEntries(await request('list', normalized, undefined, signal));
+        items = readEntries(await request('list', normalized, undefined, signal), normalized);
       } catch (error) {
         // Keep failed destinations editable. A cancelled visit instead resumes the
         // last confirmed directory on reconnect, unless the user typed a newer draft.
