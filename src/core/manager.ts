@@ -233,15 +233,19 @@ export class Manager extends EventEmitter {
     }
     return findAsset(this.store.config().assets, key).name;
   }
-  private asset(name: string): Asset {
+  private asset(name: string, config?: Config): Asset {
     if (!connectionPattern.test(name))
       throw new ToolError('INVALID_CONNECTION', '连接键格式无效。');
-    const a = this.store.config().assets.find((a) => a.name === assetOf(name));
+    const base = assetOf(name);
+    const a = (config ?? this.store.config()).assets.find((a) => a.name === base);
     if (!a) throw new ToolError('UNKNOWN_ASSET', '未找到配置的资产。');
     return a;
   }
   private session(name: string): Session {
     this.asset(name);
+    return this.registeredSession(name);
+  }
+  private registeredSession(name: string): Session {
     const s = this.sessions.get(name);
     if (!s) throw new ToolError('NOT_CONNECTED', '会话尚未建立。');
     return s;
@@ -1441,12 +1445,11 @@ export class Manager extends EventEmitter {
     return `http://127.0.0.1:${this.runningPort}${asset ? '/?asset=' + encodeURIComponent(asset) : ''}`;
   }
   webFileTarget(name: string, token: string) {
-    this.checkLease(this.session(name), token, 'human', false);
-    const asset = this.asset(name);
-    return JSON.stringify([
-      asset,
-      this.store.config().bastions.find((b) => b.id === asset.bastion),
-    ]);
+    // Re-read on every guard, but never mix asset and gateway from different file versions.
+    const config = this.store.config();
+    const asset = this.asset(name, config);
+    this.checkLease(this.registeredSession(name), token, 'human', false);
+    return JSON.stringify([asset, config.bastions.find((b) => b.id === asset.bastion)]);
   }
   async sftp(args: SftpArgs, options: SftpOptions = {}) {
     try {

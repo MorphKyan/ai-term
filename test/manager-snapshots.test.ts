@@ -21,6 +21,36 @@ function fixture(t: TestContext, saved: Operation[] = []) {
   return { store, manager };
 }
 
+test('each file guard sees one fresh asset and gateway snapshot without renewing a lease', (t) => {
+  const { manager, store } = fixture(t);
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'test' };
+  const bastion = { id: 'test', name: 'Test', host: 'example.test' };
+  const config = store.saveConfig({ ...store.config(), assets: [asset], bastions: [bastion] });
+  const key = 'demo~logs';
+  const expiresAt = Date.now() + 10000;
+  const lease = { owner: 'test', token: 'fixture', expiresAt, kind: 'human' as const };
+  manager.sessions.set(key, {
+    asset: key,
+    status: 'ready',
+    lease,
+    output: '',
+    cursor: 0,
+    extraSecrets: [],
+    redactor: new Redactor(() => []),
+  });
+  const reads = t.mock.method(store, 'config');
+  const target = () => JSON.parse(manager.webFileTarget(key, lease.token));
+  assert.deepEqual(target(), [asset, bastion]);
+  const changed = { ...bastion, host: 'new.example.test' };
+  store.saveConfig({ ...config, bastions: [changed] });
+  assert.deepEqual(target(), [asset, changed]);
+  assert.equal(lease.expiresAt, expiresAt);
+  assert.equal(reads.mock.callCount(), 2);
+  assert.throws(() => manager.webFileTarget(key, 'old'), { code: 'LEASE_INVALID' });
+  assert.throws(() => manager.webFileTarget('demo', lease.token), { code: 'NOT_CONNECTED' });
+  assert.throws(() => manager.webFileTarget('unknown', lease.token), { code: 'UNKNOWN_ASSET' });
+});
+
 test('config guards respect revision priority and persist only normalized, valid input', (t) => {
   const { store, manager } = fixture(t);
   const { config, configRevision } = manager.state();
