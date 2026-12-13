@@ -70,6 +70,9 @@ export function fileLabel(name: string) {
   return JSON.stringify(name).replaceAll('␣', '\\u2423').replaceAll(' ', '␣');
 }
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function fileKind(type: string) {
+  return type === 'file' || type === 'directory' || type === 'link' ? type : 'other';
+}
 function compareEntries(a: Entry, b: Entry, order: string) {
   return (
     Number(b.type === 'directory') - Number(a.type === 'directory') ||
@@ -363,14 +366,14 @@ export function FilePanel({
   const visible = entries
     .filter(
       (entry) =>
-        (entryType === 'all' || entry.type === entryType) &&
+        (entryType === 'all' || fileKind(entry.type) === entryType) &&
         (!term || entry.name.toLowerCase().includes(term)),
     )
     .sort((a, b) => compareEntries(a, b, sortOrder));
   const isFiltered = Boolean(term || entryType !== 'all');
   const totalSize = fileSizeSummary(visible);
-  const files = entries.filter((e) => e.type === 'file').length;
-  const folders = entries.filter((e) => e.type === 'directory').length;
+  const counts = { directory: 0, file: 0, link: 0, other: 0 };
+  for (const entry of entries) counts[fileKind(entry.type)]++;
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
@@ -607,7 +610,9 @@ export function FilePanel({
           </nav>
           {listingConfirmed ? (
             <small>
-              {folders} 个目录 · {files} 个文件 · 共 {entries.length} 项
+              {counts.directory} 个目录 · {counts.file} 个文件
+              {counts.link > 0 && ` · ${counts.link} 个符号链接`}
+              {counts.other > 0 && ` · ${counts.other} 个其他条目`} · 共 {entries.length} 项
               {isFiltered && ` · 匹配 ${visible.length} 项`}
               {totalSize && ` · ${isFiltered ? '匹配' : ''}文件合计 ${totalSize}`}
             </small>
@@ -694,6 +699,8 @@ export function FilePanel({
               <option value="all">所有类型</option>
               <option value="directory">仅目录</option>
               <option value="file">仅文件</option>
+              <option value="link">仅符号链接</option>
+              <option value="other">仅其他条目</option>
             </select>
           )}
           <div key={dir} className="file-list" ref={fileList}>
@@ -717,11 +724,17 @@ export function FilePanel({
                       (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')
                     }
                   >
-                    <span aria-hidden="true">{e.type === 'file' ? '📄' : '↗'}</span>
+                    <span aria-hidden="true">
+                      {e.type === 'file' ? '📄' : e.type === 'link' ? '↗' : '◇'}
+                    </span>
                     {fileLabel(e.name)}
                   </div>
                 )}
-                {e.type === 'file' && <small>{size(e.size)}</small>}
+                {e.type !== 'directory' && (
+                  <small>
+                    {e.type === 'file' ? size(e.size) : e.type === 'link' ? '符号链接' : '其他条目'}
+                  </small>
+                )}
                 {(e.type === 'file' || e.type === 'directory') && (
                   <button
                     type="button"

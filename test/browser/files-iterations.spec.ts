@@ -1010,3 +1010,36 @@ for (const stop of ['取消下载', '释放'] as const) {
     }
   });
 }
+
+test('distinguish SFTP links from other read-only entries and combine type with name', async ({
+  page,
+  request,
+}) => {
+  const special = ['link', 'other', 'unknown'].map((type) => ({
+    ...entries[2],
+    type,
+    name: type,
+    path: '/' + type,
+  }));
+  const panel = await files(
+    page,
+    request,
+    (route, action) =>
+      action === 'list' ? route.fulfill({ json: [...entries, ...special] }) : undefined,
+    6,
+  );
+  await expect(
+    panel.getByText('1 个符号链接 · 2 个其他条目 · 共 6 项 · 文件合计 2.0 KiB'),
+  ).toBeVisible();
+  const rows = panel.locator('.file-list > div');
+  const type = panel.getByLabel('文件类型');
+  await type.selectOption('link');
+  await expect(rows).toHaveText([/link符号链接/]);
+  await expect(rows.getByRole('button')).toHaveCount(0);
+  await expect(panel.getByText(/文件合计/)).toHaveCount(0);
+  await type.selectOption('other');
+  await expect(rows).toHaveText([/other其他条目/, /unknown其他条目/]);
+  await expect(rows.getByRole('button')).toHaveCount(0);
+  await panel.getByLabel('筛选当前目录文件').fill('UNK');
+  await expect(rows).toHaveText([/unknown其他条目/]);
+});
