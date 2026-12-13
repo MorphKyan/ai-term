@@ -13,7 +13,13 @@ function portalSnapshot(status: 'logged_out' | 'awaiting_code', saved = false) {
     sessions: [],
     operations: [],
     batches: [],
-    portal: { demo: { status, url: 'https://portal.example.test' } },
+    portal: {
+      demo: {
+        status,
+        url: 'https://portal.example.test',
+        username: status === 'awaiting_code' ? 'pending-user' : undefined,
+      },
+    },
     portalCredentials: { demo: saved },
   };
 }
@@ -71,9 +77,10 @@ for (const scenario of [
     const input = page.getByLabel('短信验证码');
     const submit = page.getByRole('button', { name: '提交验证码' });
     if (scenario === 'validate and trim') {
+      await expect(input).toHaveAccessibleDescription(/门户账号：\s*pending-user/);
       for (const invalid of ['  ', 'xy', 'mock code', 'mock!', 'x'.repeat(33)]) {
         await input.fill(invalid);
-        await expect(input).toHaveAccessibleDescription(/3 至 32 位验证码/);
+        await expect(input).toHaveAccessibleDescription(/pending-user.*3 至 32 位验证码/);
         await expect(submit).toBeDisabled();
         await input.press('Enter');
       }

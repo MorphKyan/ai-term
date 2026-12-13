@@ -145,7 +145,14 @@ export function PortalDialog({
             void submitCode();
           }}
         >
-          <p className="portal-hint">{portal.message}</p>
+          <p className="portal-hint" id="portal-code-hint">
+            {portal.username && (
+              <>
+                门户账号：<bdi>{portal.username}</bdi>。若账号不对，请点击重新登录。{' '}
+              </>
+            )}
+            {portal.message}
+          </p>
           <label>
             短信验证码
             <input
@@ -153,7 +160,9 @@ export function PortalDialog({
               value={code}
               onChange={(event) => setCode(event.target.value)}
               aria-invalid={showCodeError}
-              aria-describedby={showCodeError ? 'portal-code-error' : undefined}
+              aria-describedby={
+                showCodeError ? 'portal-code-hint portal-code-error' : 'portal-code-hint'
+              }
               autoCapitalize="none"
               spellCheck={false}
               autoComplete="one-time-code"
