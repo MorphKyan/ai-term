@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { rpc, ensureDaemon, stopDaemon, streamRpc } from './client.js';
 import { startServer } from './server.js';
 import { actions, isStreamAction } from './actions.js';
+import { configSchema } from './core/store.js';
 import { ToolError } from './shared.js';
 
 const help = `bastion bridge — 本机堡垒机会话工具
@@ -22,9 +23,10 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
   bastion-bridge result OPERATION [--cursor N]
   bastion-bridge import ASSET --socket TMUX_SOCKET --name TMUX_SESSION
-  bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV]]
+  bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV] [--check]]
   bastion-bridge call ACTION [--args-file FILE]
 
+config --check 仅离线校验配置文件，不保存、不检查在线版本或连接占用。
 --purpose 用途会显示在网页上，最多 200 个字符，请勿填写敏感信息。
 list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占用者或用途；--occupied 表示存在租约。
 --wait-ms 为 0 至 60000 的十进制整数（0 立即返回）；--cursor 为非负十进制安全整数。
@@ -91,6 +93,7 @@ async function main() {
       name: { type: 'string' },
       'config-file': { type: 'string' },
       'config-revision': { type: 'string' },
+      check: { type: 'boolean' },
       snapshot: { type: 'boolean' },
       'args-file': { type: 'string' },
       'commands-file': { type: 'string' },
@@ -102,6 +105,8 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
+  if (v.check && (command !== 'config' || !v['config-file']?.trim()))
+    throw new ToolError('INVALID_REQUEST', '--check 仅用于 config --config-file FILE。');
   if (command !== 'acquire' && v.purpose !== undefined)
     throw new ToolError('INVALID_REQUEST', '--purpose 仅用于 acquire。');
   if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))
@@ -259,6 +264,23 @@ async function main() {
           throw new ToolError('CONFIG_CONFLICT', '指定版本与配置快照不符，未导入。');
         args = { config: source.config, expectedRevision: source.configRevision };
       } else args = { config: source, expectedRevision: revision };
+      if (v.check) {
+        const parsed = configSchema.safeParse(args.config);
+        if (!parsed.success) {
+          const field = parsed.error.issues[0]?.path.join('.');
+          throw new ToolError(
+            'INVALID_CONFIG',
+            field
+              ? `配置字段无效：${field}。`
+              : '配置无效，请检查名称和连接是否重复、堡垒机引用、门户地址及提示符正则。',
+          );
+        }
+        const { assets, bastions } = parsed.data;
+        process.stdout.write(
+          JSON.stringify({ valid: true, assets: assets.length, bastions: bastions.length }) + '\n',
+        );
+        return;
+      }
     }
   } else if (command === 'call') {
     if (!p[1]?.trim()) throw new ToolError('INVALID_REQUEST', 'call 需要指定 ACTION。');

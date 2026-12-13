@@ -157,3 +157,56 @@ test('CLI call never silently drops a supplied argument file or reveals its cont
     assert.doesNotMatch(child.stderr, /fixture-content|missing\.json/);
   }
 });
+
+test('CLI checks bare configs and snapshots offline without writing state or revealing values', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'fixture.json');
+  const asset = { name: 'private-name', ip: '192.0.2.1', bastion: 'demo' };
+  const config = {
+    port: 8765,
+    leaseSeconds: 300,
+    assets: [asset],
+    bastions: [{ id: 'demo', name: 'Demo', host: '192.0.2.2' }],
+  };
+  function check(input: unknown, ...args: string[]) {
+    writeFileSync(file, JSON.stringify(input));
+    const child = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', ...args, '--check'],
+      {
+        env: { ...process.env, BASTION_BRIDGE_HOME: root },
+        encoding: 'utf8',
+        timeout: 10000,
+      },
+    );
+    assert.deepEqual(readdirSync(root), ['fixture.json']);
+    assert.doesNotMatch(child.stdout + child.stderr, /private-name|192\.0\.2|fixture\.json/);
+    return child;
+  }
+  const args = ['config', '--config-file', file];
+  for (const input of [config, { config, configRevision: 'a'.repeat(64) }]) {
+    const child = check(input, ...args);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), { valid: true, assets: 1, bastions: 1 });
+  }
+  for (const invalid of [
+    { ...asset, ip: 'invalid' },
+    { ...asset, bastion: 'missing' },
+  ]) {
+    const child = check({ ...config, assets: [invalid] }, ...args);
+    assert.equal(child.status, 1);
+    assert.equal(child.stdout, '');
+    assert.equal(JSON.parse(child.stderr).error.code, 'INVALID_CONFIG');
+    if (invalid.ip === 'invalid') assert.match(child.stderr, /assets\.0\.ip/);
+  }
+  for (const misplaced of [
+    ['config'],
+    ['status', '--config-file', file],
+    [...args, '--snapshot'],
+  ]) {
+    const child = check(config, ...misplaced);
+    assert.equal(child.status, 1);
+    assert.equal(JSON.parse(child.stderr).error.code, 'INVALID_REQUEST');
+  }
+});
