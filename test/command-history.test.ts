@@ -114,6 +114,9 @@ test('history dates use local midnight and narrow other filters without dropping
   assert.equal(historyTime(row.createdAt), '2025-12-31 23:59:59');
   assert.equal(historyTime(midnight), '2026-01-01 00:00:00');
   assert.equal(historyTime(invalid.createdAt), '');
+  assert.equal(historyTime(row.createdAt, 'milliseconds'), '2025-12-31 23:59:59.999');
+  assert.equal(historyTime(midnight + 5, 'milliseconds'), '2026-01-01 00:00:00.005');
+  assert.equal(historyTime(invalid.createdAt, 'milliseconds'), '');
   assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'session', '2025-12-31'), [row]);
   assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'subshell', '2026-01-01'), []);
   assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2026-01-01'), [later]);

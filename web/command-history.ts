@@ -7,7 +7,7 @@ export function executionLabel(operation: Operation) {
 }
 
 // Use the browser's local calendar for both display and the date picker.
-export function historyTime(createdAt: number) {
+export function historyTime(createdAt: number, precision: 'seconds' | 'milliseconds' = 'seconds') {
   const date = new Date(createdAt);
   if (!Number.isFinite(date.getTime())) return '';
   const pad = (value: number) => String(value).padStart(2, '0');
@@ -17,7 +17,10 @@ export function historyTime(createdAt: number) {
     pad(date.getDate()),
   ];
   const time = [date.getHours(), date.getMinutes(), date.getSeconds()];
-  return day.join('-') + ' ' + time.map(pad).join(':');
+  const stamp = day.join('-') + ' ' + time.map(pad).join(':');
+  return precision === 'milliseconds'
+    ? stamp + '.' + String(date.getMilliseconds()).padStart(3, '0')
+    : stamp;
 }
 
 export function elapsedMs(operation: Operation) {

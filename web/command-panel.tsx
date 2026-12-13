@@ -102,6 +102,10 @@ export function CommandPanel({
   if (historySort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
   const duration = result ? elapsed(result) : '';
+  const endTime =
+    duration && result?.finishedAt !== undefined
+      ? historyTime(result.finishedAt, 'milliseconds')
+      : '';
   const [wrapOutput, setWrapOutput] = useState(false);
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
@@ -288,7 +292,8 @@ export function CommandPanel({
               <CopyResult text={result.id} label="操作编号" />
             </div>
             <p className="result-time">
-              开始时间（本地）：{historyTime(result.createdAt) || '未知'}
+              开始时间（本地）：{historyTime(result.createdAt, 'milliseconds') || '未知'}
+              {endTime && ' · 记录结束（本地）：' + endTime}
               {duration && ' · 耗时 ' + duration}
             </p>
             <details className="result-command">
