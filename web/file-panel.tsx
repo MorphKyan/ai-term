@@ -194,7 +194,6 @@ export function FilePanel({
     message: string;
     refreshWarning?: string;
   }>();
-  const [canStopBatch, setCanStopBatch] = useState(false);
   const stopAfterCurrent = useRef(false);
   const [uploadDraft, setUploadDraft] = useState<{
     files: File[];
@@ -210,16 +209,9 @@ export function FilePanel({
   const actionPending = useRef(false);
   const pendingRefresh = useRef<() => Promise<void>>(undefined);
   const listing = useRef<AbortController>(undefined);
-  const uploadController = useRef<AbortController>(undefined);
-  const downloadController = useRef<AbortController>(undefined);
-  const [downloading, setDownloading] = useState(false);
-  useEffect(
-    () => () => {
-      uploadController.current?.abort();
-      downloadController.current?.abort();
-    },
-    [online],
-  );
+  const activeTransfer = useRef<AbortController>(undefined);
+  const [stopAction, setStopAction] = useState<'download' | 'batch'>();
+  useEffect(() => () => activeTransfer.current?.abort(), [online]);
   const request = useCallback(
     async (action: string, remotePath = '/', file?: File, signal?: AbortSignal) => {
       const res = await fetch('/api/files', {
@@ -389,6 +381,83 @@ export function FilePanel({
       clearTimeout(timer);
     };
   }, [request, online, collapsed, statusRevision]);
+  // perform serializes user actions. Only one transfer can own cancellation at a time.
+  function transfer(message: string, task: (signal: AbortSignal) => Promise<void>) {
+    return perform(message, async () => {
+      const controller = new AbortController();
+      activeTransfer.current = controller;
+      try {
+        await task(controller.signal);
+      } finally {
+        activeTransfer.current = undefined;
+        setStopAction(undefined);
+      }
+    });
+  }
+  function download(entry: Entry) {
+    return transfer('正在下载：' + fileLabel(entry.name), async (signal) => {
+      setStopAction('download');
+      try {
+        await request('download', entry.path, undefined, signal);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      }
+    });
+  }
+  function confirmUpload() {
+    if (!uploadDraft) return;
+    const { files, destination } = uploadDraft;
+    setUploadDraft(undefined);
+    return transfer('正在上传…', async (signal) => {
+      setUploadResult(undefined);
+      // Even an unacknowledged upload may have changed this directory.
+      if (destination === listedDir.current) setListingConfirmed(false);
+      const reportUpload = (message: string) => setUploadResult({ destination, message });
+      stopAfterCurrent.current = false;
+      let completed = 0;
+      for (const file of files) {
+        try {
+          signal.throwIfAborted();
+          setBusy(
+            `正在上传第 ${completed + 1}/${files.length} 个文件：${file.name}（${size(file.size)}）`,
+          );
+          setStopAction(completed + 1 < files.length ? 'batch' : undefined);
+          const uploaded = await request(
+            'upload',
+            (destination === '/' ? '' : destination) + '/' + file.name,
+            file,
+            signal,
+          );
+          if (uploaded?.ok !== true) throw new Error('无法确认上传结果，请先核对上传目标。');
+          completed++;
+          if (stopAfterCurrent.current) break;
+        } catch (error) {
+          reportUpload(
+            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请核对上传目标。`,
+          );
+          throw error;
+        }
+      }
+      signal.throwIfAborted();
+      const success =
+        completed < files.length
+          ? `已确认上传 ${completed}/${files.length} 个，已停止上传剩余文件`
+          : files.length === 1
+            ? `${files[0].name} 已上传`
+            : `${completed} 个文件已上传`;
+      reportUpload(success + '。');
+      setBusy('正在刷新目录…');
+      try {
+        if (listedDir.current === destination) await list(destination);
+      } catch {
+        setUploadResult({
+          destination,
+          message: success + '。',
+          refreshWarning: success + '，但目录未刷新。请重新查看上传目录，不必再上传。',
+        });
+      }
+    });
+  }
   function changeEdit(action: 'edit' | 'stop', remotePath: string) {
     return perform(action === 'edit' ? '正在打开…' : '停止中…', async () => {
       try {
@@ -527,70 +596,7 @@ export function FilePanel({
               <button
                 type="button"
                 disabled={!!busy || uploadDraft.duplicate !== undefined}
-                onClick={() => {
-                  const { files, destination } = uploadDraft;
-                  setUploadDraft(undefined);
-                  void perform('正在上传…', async () => {
-                    setUploadResult(undefined);
-                    // Even an unacknowledged upload may have changed this directory.
-                    if (destination === listedDir.current) setListingConfirmed(false);
-                    const reportUpload = (message: string) =>
-                      setUploadResult({ destination, message });
-                    const controller = new AbortController();
-                    uploadController.current = controller;
-                    stopAfterCurrent.current = false;
-                    let completed = 0;
-                    try {
-                      for (const file of files) {
-                        try {
-                          controller.signal.throwIfAborted();
-                          setBusy(
-                            `正在上传第 ${completed + 1}/${files.length} 个文件：${file.name}（${size(file.size)}）`,
-                          );
-                          setCanStopBatch(completed + 1 < files.length);
-                          const uploaded = await request(
-                            'upload',
-                            (destination === '/' ? '' : destination) + '/' + file.name,
-                            file,
-                            controller.signal,
-                          );
-                          if (uploaded?.ok !== true)
-                            throw new Error('无法确认上传结果，请先核对上传目标。');
-                          completed++;
-                          if (stopAfterCurrent.current) break;
-                        } catch (error) {
-                          reportUpload(
-                            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请核对上传目标。`,
-                          );
-                          throw error;
-                        }
-                      }
-                      controller.signal.throwIfAborted();
-                      const success =
-                        completed < files.length
-                          ? `已确认上传 ${completed}/${files.length} 个，已停止上传剩余文件`
-                          : files.length === 1
-                            ? `${files[0].name} 已上传`
-                            : `${completed} 个文件已上传`;
-                      reportUpload(success + '。');
-                      setBusy('正在刷新目录…');
-                      try {
-                        if (listedDir.current === destination) await list(destination);
-                      } catch {
-                        setUploadResult({
-                          destination,
-                          message: success + '。',
-                          refreshWarning:
-                            success + '，但目录未刷新。请重新查看上传目录，不必再上传。',
-                        });
-                      }
-                    } finally {
-                      setCanStopBatch(false);
-                      if (uploadController.current === controller)
-                        uploadController.current = undefined;
-                    }
-                  });
-                }}
+                onClick={confirmUpload}
               >
                 确认上传
               </button>
@@ -669,17 +675,17 @@ export function FilePanel({
             )
           )}
           {busy && <small role="status">{busy}</small>}
-          {downloading && (
-            <button type="button" onClick={() => downloadController.current?.abort()}>
+          {stopAction === 'download' && (
+            <button type="button" onClick={() => activeTransfer.current?.abort()}>
               取消下载
             </button>
           )}
-          {canStopBatch && (
+          {stopAction === 'batch' && (
             <button
               type="button"
               onClick={() => {
                 stopAfterCurrent.current = true;
-                setCanStopBatch(false);
+                setStopAction(undefined);
                 setBusy('正在等待当前文件的上传结果，不再上传剩余文件。');
               }}
             >
@@ -824,21 +830,7 @@ export function FilePanel({
                       disabled={!!busy}
                       aria-label={'下载 ' + fileLabel(e.name)}
                       title="下载"
-                      onClick={() =>
-                        perform('正在下载：' + fileLabel(e.name), async () => {
-                          const controller = new AbortController();
-                          downloadController.current = controller;
-                          setDownloading(true);
-                          try {
-                            await request('download', e.path, undefined, controller.signal);
-                          } catch (error) {
-                            if (!controller.signal.aborted) throw error;
-                          } finally {
-                            downloadController.current = undefined;
-                            setDownloading(false);
-                          }
-                        })
-                      }
+                      onClick={() => download(e)}
                     >
                       ↓
                     </button>
