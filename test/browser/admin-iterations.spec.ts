@@ -127,6 +127,31 @@ test('linked IDs stay read-only without locking a new ID with the same prefix', 
   await expect(draft.getByRole('button', { name: '删除堡垒机 2' })).toBeEnabled();
 });
 
+test('duplicate bastion hints follow the first remaining peer after a deletion', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
+  const id = (index: number) =>
+    page.getByRole('group', { name: `堡垒机 ${index}`, exact: true }).getByLabel('标识');
+  for (const n of [2, 3, 4]) {
+    await page.getByRole('button', { name: '添加堡垒机' }).click();
+    await id(n).fill('constructor');
+  }
+  await expect(id(2)).toHaveAccessibleDescription(/与堡垒机 3 的标识重复/);
+  await expect(id(4)).toHaveAccessibleDescription(/与堡垒机 2 的标识重复/);
+  await page.getByRole('button', { name: '删除堡垒机 2' }).click();
+  await expect(id(3)).toHaveAccessibleDescription(/与堡垒机 2 的标识重复/);
+  await id(2).fill('other');
+  await expect(id(3)).toHaveAccessibleDescription('');
+  await expect(id(1)).toHaveAccessibleDescription(/标识只读.*demo、staging/);
+  await page.getByRole('button', { name: '还原表单' }).click();
+  await expect(id(2)).toHaveCount(0);
+  await expect(id(1)).not.toBeEditable();
+});
+
 test('undo restores the edited asset draft rather than its older values', async ({
   page,
   request,

@@ -12,6 +12,26 @@ function leaseDuration(seconds: number) {
     .join(' ');
 }
 
+function bastionIdErrors(bastions: Config['bastions']) {
+  const first = new Map<string, number>();
+  const errors: string[] = [];
+  const duplicate = (index: number) => `与堡垒机 ${index + 1} 的标识重复，请使用不同的标识。`;
+  bastions.forEach(({ id }, index) => {
+    if (!id) return;
+    if (!identifierPattern.test(id)) {
+      errors[index] = '堡垒机标识限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
+      return;
+    }
+    const other = first.get(id);
+    if (other === undefined) first.set(id, index);
+    else {
+      errors[other] ??= duplicate(index);
+      errors[index] = duplicate(other);
+    }
+  });
+  return errors;
+}
+
 export function ConfigEditor({
   initial,
   stale,
@@ -36,10 +56,18 @@ export function ConfigEditor({
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [removed, setRemoved] = useState(false);
-  // Track saved IDs through deletions so typing a linked ID as a prefix cannot lock a draft.
-  const [savedIds, setSavedIds] = useState<(string | null)[]>(() =>
-    initial.bastions.map((b) => b.id),
-  );
+  // Links belong to the original row, not the ID being typed. Null marks a new row.
+  const [originalLinks] = useState(() => {
+    if (assetIndex !== undefined) return [];
+    const names = new Map<string, string[]>();
+    for (const { bastion, name } of assets) {
+      const group = names.get(bastion);
+      if (group) group.push(name);
+      else names.set(bastion, [name]);
+    }
+    return initial.bastions.map(({ id }) => names.get(id)?.join('、') ?? '');
+  });
+  const [links, setLinks] = useState<(string | null)[]>(originalLinks);
   const form = useRef<HTMLFormElement>(null);
   const assetName = useRef<HTMLInputElement>(null);
   const wasRemoved = useRef(false);
@@ -98,16 +126,7 @@ export function ConfigEditor({
     ip: invalidIp ? 'invalid-asset-ip' : connectionHint,
     username: connectionHint,
   };
-  const idErrors =
-    assetIndex === undefined
-      ? config.bastions.map(({ id }, index) => {
-          if (!id) return;
-          if (!identifierPattern.test(id))
-            return '堡垒机标识限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
-          const other = config.bastions.findIndex((b, i) => i !== index && b.id === id);
-          if (other >= 0) return `与堡垒机 ${other + 1} 的标识重复，请使用不同的标识。`;
-        })
-      : [];
+  const idErrors = assetIndex === undefined ? bastionIdErrors(config.bastions) : [];
   const cannotSave =
     busy ||
     stale ||
@@ -115,7 +134,7 @@ export function ConfigEditor({
     Boolean(invalidName) ||
     invalidIp ||
     Boolean(duplicateConnection) ||
-    idErrors.some(Boolean);
+    idErrors.length > 0;
   function updateAsset(values: Partial<Asset>) {
     if (asset) setDraft({ ...asset, ...values });
   }
@@ -165,10 +184,9 @@ export function ConfigEditor({
         <fieldset disabled={busy} className="config-fields">
           <legend>堡垒机</legend>
           {config.bastions.map((bastion, index) => {
-            const savedId = savedIds[index];
-            const linked = savedId ? assets.filter((asset) => asset.bastion === savedId) : [];
-            const idError = linked.length ? undefined : idErrors[index];
-            const hint = linked.length
+            const linked = links[index];
+            const idError = linked ? undefined : idErrors[index];
+            const hint = linked
               ? `linked-bastion-${index}`
               : idError
                 ? `invalid-bastion-${index}`
@@ -189,10 +207,8 @@ export function ConfigEditor({
                         }[field]
                       }
                       <input
-                        autoFocus={
-                          field === 'id' && savedId === null && index === savedIds.length - 1
-                        }
-                        readOnly={field === 'id' && linked.length > 0}
+                        autoFocus={field === 'id' && linked === null && index === links.length - 1}
+                        readOnly={field === 'id' && Boolean(linked)}
                         aria-invalid={field === 'id' && idError ? true : undefined}
                         aria-describedby={field === 'id' ? hint : undefined}
                         required={field !== 'fingerprint' && field !== 'portalUrl'}
@@ -220,19 +236,19 @@ export function ConfigEditor({
                     {idError}
                   </p>
                 )}
-                {linked.length > 0 && (
+                {Boolean(linked) && (
                   <p id={hint}>
                     标识只读，改名请修改显示名称。如需修改标识或删除堡垒机，请先调整关联资产：
-                    {linked.map((asset) => asset.name).join('、')}
+                    {linked}
                   </p>
                 )}
                 <button
                   type="button"
                   className="danger"
-                  disabled={linked.length > 0}
+                  disabled={Boolean(linked)}
                   aria-describedby={hint}
                   onClick={() => {
-                    setSavedIds(savedIds.filter((_, i) => i !== index));
+                    setLinks(links.filter((_, i) => i !== index));
                     setConfig({
                       ...config,
                       bastions: config.bastions.filter((_, i) => i !== index),
@@ -247,7 +263,7 @@ export function ConfigEditor({
           <button
             type="button"
             onClick={() => {
-              setSavedIds([...savedIds, null]);
+              setLinks([...links, null]);
               setConfig({
                 ...config,
                 bastions: [...config.bastions, { id: '', name: '', host: '' }],
@@ -449,7 +465,7 @@ export function ConfigEditor({
           onClick={() => {
             setConfig(settings);
             setDraft(originalAsset);
-            setSavedIds(initial.bastions.map((b) => b.id));
+            setLinks(originalLinks);
             setRemoved(false);
             setError('');
             setConfirmClose(false);
