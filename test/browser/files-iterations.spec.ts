@@ -545,6 +545,9 @@ test('large directories show a limited set of rows but search the whole listing'
   await expect(panel.locator('.file-list > div')).toHaveCount(1);
   await expect(panel.getByRole('button', { name: '下载 file-124', exact: true })).toBeVisible();
   await filter.clear();
-  await panel.getByRole('button', { name: '显示更多文件（100/125）' }).click();
+  await panel.getByRole('button', { name: '显示更多文件（100/125）' }).press('Enter');
   await expect(panel.locator('.file-list > div')).toHaveCount(125);
+  await expect(panel.locator('.file-list > div').nth(100)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(panel.getByRole('button', { name: '复制路径 file-100', exact: true })).toBeFocused();
 });

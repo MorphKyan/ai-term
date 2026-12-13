@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 interface Entry {
   name: string;
   path: string;
@@ -89,6 +89,15 @@ export function FilePanel({
   const [sortOrder, setSortOrder] = useState('name');
   const [entryType, setEntryType] = useState('all');
   const [rowLimit, setRowLimit] = useState(100);
+  const fileList = useRef<HTMLDivElement>(null);
+  const focusRow = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const index = focusRow.current;
+    focusRow.current = undefined;
+    if (index === undefined) return;
+    const row = fileList.current?.children[index];
+    if (row instanceof HTMLDivElement) row.focus();
+  }, [rowLimit]);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
@@ -504,9 +513,9 @@ export function FilePanel({
               <option value="file">仅文件</option>
             </select>
           )}
-          <div className="file-list">
+          <div className="file-list" ref={fileList}>
             {visible.slice(0, rowLimit).map((e) => (
-              <div key={e.path}>
+              <div key={e.path} tabIndex={-1}>
                 {e.type === 'directory' ? (
                   <button
                     type="button"
@@ -571,7 +580,13 @@ export function FilePanel({
               </div>
             ))}
             {visible.length > rowLimit && (
-              <button type="button" onClick={() => setRowLimit((n) => n + 100)}>
+              <button
+                type="button"
+                onClick={(event) => {
+                  if (event.detail === 0) focusRow.current = rowLimit;
+                  setRowLimit((n) => n + 100);
+                }}
+              >
                 显示更多文件（{rowLimit}/{visible.length}）
               </button>
             )}
