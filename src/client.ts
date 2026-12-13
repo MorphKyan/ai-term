@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { SftpProgress } from './core/sftp.js';
 import { Store } from './core/store.js';
 import { ToolError } from './shared.js';
+import { isStreamAction } from './actions.js';
 
 const rpcEnvelope = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), result: z.unknown().nonoptional() }),
@@ -190,11 +191,16 @@ function post(action: string, args: unknown, owner: string, store: Store, option
   });
 }
 
-export async function ensureDaemon() {
+// Keep the readiness probe and subsequent calls on the same local store.
+export async function connectDaemon(owner = 'CLI') {
   const store = new Store();
+  const call = (action: string, args: unknown = {}, options?: StreamOptions) =>
+    isStreamAction(action)
+      ? streamRpc(action, args, owner, options, store)
+      : rpc(action, args, owner, store);
   try {
     await rpc('list', {}, 'CLI', store);
-    return;
+    return call;
   } catch (e) {
     if (!(e instanceof ToolError) || e.code !== 'DAEMON_UNAVAILABLE') throw e;
   }
@@ -211,7 +217,7 @@ export async function ensureDaemon() {
     await delay(100);
     try {
       await rpc('list', {}, 'CLI', store);
-      return;
+      return call;
     } catch {}
   }
   throw new ToolError(

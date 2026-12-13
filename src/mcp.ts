@@ -4,8 +4,8 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { randomUUID } from 'node:crypto';
-import { actions, type Action, isStreamAction } from './actions.js';
-import { ensureDaemon, rpc, streamRpc } from './client.js';
+import { actions, type Action } from './actions.js';
+import { connectDaemon } from './client.js';
 import { publicError } from './shared.js';
 import type { SftpProgress } from './core/sftp.js';
 
@@ -35,7 +35,7 @@ function register(
     },
     async (args: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => {
       try {
-        await ensureDaemon();
+        const call = await connectDaemon(owner);
         const token = extra._meta?.progressToken;
         const progress =
           token === undefined
@@ -53,9 +53,7 @@ function register(
                   })
                   .catch(() => {});
               };
-        const result = isStreamAction(action)
-          ? await streamRpc(action, args, owner, { signal: extra.signal, progress })
-          : await rpc(action, args, owner);
+        const result = await call(action, args, { signal: extra.signal, progress });
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
           structuredContent: { result },

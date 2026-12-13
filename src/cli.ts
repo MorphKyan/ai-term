@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import fs from 'node:fs';
-import { rpc, ensureDaemon, stopDaemon, streamRpc } from './client.js';
+import { connectDaemon, stopDaemon } from './client.js';
 import { startServer } from './server.js';
-import { actions, isStreamAction } from './actions.js';
+import { actions } from './actions.js';
 import { controlKeys } from './core/tmux.js';
 import { configSchema } from './core/store.js';
 import { publicError, ToolError } from './shared.js';
@@ -378,14 +378,12 @@ async function main() {
   } else throw new ToolError('UNKNOWN_COMMAND', '未知命令，使用 --help 查看。');
   if (p.length > 3 && execution)
     invalidRequest(`${command} 的 COMMAND 必须是单个参数，请用引号包住完整内容。`);
-  await ensureDaemon();
+  const call = await connectDaemon();
   if (command === 'config' && v['config-file']) {
     // Without a revision, this command explicitly imports a full replacement, not a patch.
-    args.expectedRevision ??= (await rpc('state', {})).configRevision;
+    args.expectedRevision ??= (await call('state')).configRevision;
   }
-  const result = isStreamAction(action)
-    ? await streamRpc(action, args, 'CLI')
-    : await rpc(action, args);
+  const result = await call(action, args);
   if (command === 'start') process.stdout.write(JSON.stringify({ webUrl: result.webUrl }) + '\n');
   else if (command === 'config' && !v['config-file']) {
     const { config, configRevision } = result;
