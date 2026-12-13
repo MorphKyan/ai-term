@@ -786,3 +786,38 @@ test('SFTP keeps the scroll position on refresh but starts a new directory at th
   await expect(panel.getByRole('button', { name: 'next', exact: true })).toBeVisible();
   await expect(list).toHaveJSProperty('scrollTop', 0);
 });
+
+test('failed status refresh cannot silently stop a previously clean edit', async ({
+  page,
+  request,
+}) => {
+  let unavailable = false;
+  const stops: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action === 'stop') stops.push(path);
+    if (action === 'status')
+      return unavailable
+        ? route.fulfill({ status: 503, json: {} })
+        : route.fulfill({
+            json: [{ remotePath: '/alpha.txt', file: 'fixture', status: '监听中' }],
+          });
+  });
+  await expect(panel.getByText('监听中', { exact: false })).toBeVisible();
+  unavailable = true;
+  await panel.getByRole('button', { name: '收起文件面板' }).click();
+  await page.getByRole('button', { name: 'SFTP ‹' }).click();
+  await expect(panel.getByText('暂时无法确认编辑同步状态。')).toBeVisible();
+  const stop = panel.getByRole('button', { name: '停止同步' });
+  let warning = '';
+  page.once('dialog', async (dialog) => {
+    warning = dialog.message();
+    await dialog.dismiss();
+  });
+  await stop.click();
+  expect(warning).toContain('/alpha.txt');
+  expect(warning).toContain('未同步');
+  expect(stops).toEqual([]);
+  page.once('dialog', (dialog) => dialog.accept());
+  await stop.click();
+  await expect.poll(() => stops).toEqual(['/alpha.txt']);
+});

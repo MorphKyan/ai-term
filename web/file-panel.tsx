@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
   name: string;
@@ -121,6 +122,7 @@ export function FilePanel({
     destination: string;
     duplicate?: string;
   }>();
+  const [checkedAt, setCheckedAt] = useState<number>();
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
@@ -255,20 +257,26 @@ export function FilePanel({
     };
   }, [online, perform, list]);
   useEffect(() => {
+    setCheckedAt(undefined);
     if (!online || collapsed) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function poll() {
+      const startedAt = performance.now();
       try {
         const state = readEdits(await request('status', '/', undefined, controller.signal));
         if (!controller.signal.aborted) {
+          setCheckedAt(startedAt);
           setEdits(state);
           setStatusUnavailable(false);
         }
       } catch {
-        if (!controller.signal.aborted) setStatusUnavailable(true);
+        if (!controller.signal.aborted) {
+          setCheckedAt(undefined);
+          setStatusUnavailable(true);
+        }
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000);
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, editPollMs);
       }
     }
     void poll();
@@ -657,13 +665,13 @@ export function FilePanel({
             <button
               disabled={!!busy}
               onClick={() => {
-                if (
-                  (e.status === '待同步' ||
-                    e.status === '上传中' ||
-                    e.status.startsWith('同步失败')) &&
-                  !window.confirm(`停止 ${e.remotePath} 的同步？未同步的修改可能丢失。`)
-                )
-                  return;
+                const warning = stopEditWarning(
+                  e.remotePath,
+                  e.status,
+                  checkedAt,
+                  performance.now(),
+                );
+                if (warning && !window.confirm(warning)) return;
                 void perform('停止中…', async () => {
                   await request('stop', e.remotePath);
                   setStatusRevision((n) => n + 1);
