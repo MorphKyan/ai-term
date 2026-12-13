@@ -32,6 +32,15 @@ export function ConfigEditor({
     if (confirmClose) continueEditing.current?.focus();
   }, [confirmClose]);
   const dirty = JSON.stringify(config) !== JSON.stringify(initial);
+  useEffect(() => {
+    if (!dirty) return;
+    function protectDraft(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', protectDraft);
+    return () => window.removeEventListener('beforeunload', protectDraft);
+  }, [dirty]);
   const asset =
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
