@@ -50,6 +50,16 @@ function readTerminalFont(): number {
   }
 }
 
+const assetSortKey = 'aiterm:assetSort';
+
+function readAssetSort() {
+  try {
+    return localStorage.getItem(assetSortKey) === 'name';
+  } catch {
+    return false;
+  }
+}
+
 const favoritesKey = 'aiterm:favorites';
 
 function readFavorites(fallback: string[] = []): string[] {
@@ -94,7 +104,16 @@ function App() {
   const [runningOnly, setRunningOnly] = useState(false);
   const [bastionFilter, setBastionFilter] = useState('');
   const [assetAvailability, setAssetAvailability] = useState('all');
-  const [sortAssets, setSortAssets] = useState(false);
+  const [sortAssets, setSortAssets] = useState(readAssetSort);
+  function toggleAssetSort() {
+    setSortAssets(!sortAssets);
+    try {
+      if (sortAssets) localStorage.removeItem(assetSortKey);
+      else localStorage.setItem(assetSortKey, 'name');
+    } catch {
+      // Keep this tab usable even when browser storage is blocked.
+    }
+  }
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const localOnly = useRef(false);
@@ -638,11 +657,7 @@ function App() {
               <option value="enabled">已启用</option>
               <option value="disabled">已停用</option>
             </select>
-            <button
-              type="button"
-              aria-pressed={sortAssets}
-              onClick={() => setSortAssets(!sortAssets)}
-            >
+            <button type="button" aria-pressed={sortAssets} onClick={toggleAssetSort}>
               按名称排序
             </button>
             <button

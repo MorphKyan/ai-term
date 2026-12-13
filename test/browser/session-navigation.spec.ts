@@ -227,3 +227,38 @@ test('left and right follow horizontal asset cards without switching sessions', 
   await expect(page.locator('h1')).toHaveText('demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
 });
+
+test('name sorting survives reload without restoring filters or batch selections', async ({
+  page,
+}) => {
+  await mockSessions(page, ['zulu', 'replica'], {}, true);
+  await page.goto('/?asset=zulu');
+  const sort = page.getByRole('button', { name: '按名称排序' });
+  const names = page.locator('.asset-body strong');
+  const check = page.getByLabel('选择 replica', { exact: true });
+  await expect(names).toHaveText(['zulu', 'replica']);
+  await sort.click();
+  await check.check();
+  await page.getByLabel('搜索资产').fill('zulu');
+  await page.reload();
+  await expect(names).toHaveText(['replica', 'zulu']);
+  await expect(check).not.toBeChecked();
+  await expect(page.locator('h1')).toHaveText('zulu');
+  await sort.click();
+  await page.reload();
+  await expect(names).toHaveText(['zulu', 'replica']);
+});
+
+test('name sorting still works with browser storage disabled', async ({ page }) => {
+  await mockSessions(page, ['zulu', 'replica'], {}, true);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new Error('blocked');
+      },
+    });
+  });
+  await page.goto('/?asset=zulu');
+  await page.getByRole('button', { name: '按名称排序' }).click();
+  await expect(page.locator('.asset-body strong')).toHaveText(['replica', 'zulu']);
+});
