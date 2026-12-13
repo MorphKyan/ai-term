@@ -33,6 +33,31 @@ test('a viewed sibling survives reload without taking over', async ({ page, requ
   await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
 });
 
+test('restoring and returning to SSH sessions reveals their cards inside a long grid', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.config.maxSshConnections = 40;
+  for (let i = 1; i <= 30; i++)
+    state.sessions.push({ ...state.sessions[0], asset: 'demo~slot' + i });
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/?asset=demo~slot30');
+  const selected = page.locator('.connection-list button[aria-pressed="true"]');
+  const visibleInsideGrid = () =>
+    selected.evaluate((card) => {
+      const grid = card.parentElement!;
+      const top = grid.getBoundingClientRect().top + grid.clientTop;
+      const bounds = card.getBoundingClientRect();
+      return bounds.top >= top - 1 && bounds.bottom <= top + grid.clientHeight + 1;
+    });
+  await expect(selected).toHaveAttribute('title', 'demo~slot30');
+  await expect.poll(visibleInsideGrid).toBe(true);
+  await page.getByRole('button', { name: '返回默认连接' }).click();
+  await expect(selected).toHaveAttribute('title', 'demo');
+  await expect.poll(visibleInsideGrid).toBe(true);
+});
+
 test('disabled assets can be isolated and are never batch-selectable', async ({
   page,
   request,

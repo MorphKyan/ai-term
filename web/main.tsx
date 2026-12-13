@@ -50,6 +50,18 @@ function readFavorites(fallback: string[] = []): string[] {
   }
 }
 
+// A new or restored SSH can be below the fold. Only scroll this grid when the selected
+// card mounts or changes, not on every snapshot while someone browses other sessions.
+function revealConnection(card: HTMLButtonElement | null) {
+  const grid = card?.parentElement;
+  if (!card || !grid) return;
+  const top = grid.getBoundingClientRect().top + grid.clientTop;
+  const bounds = card.getBoundingClientRect();
+  if (bounds.top < top) grid.scrollTop += bounds.top - top;
+  else if (bounds.bottom > top + grid.clientHeight)
+    grid.scrollTop += bounds.bottom - top - grid.clientHeight;
+}
+
 function App() {
   const [state, setState] = useState<Snapshot>();
   const [selection, setSelection] = useState(() => ({
@@ -731,6 +743,7 @@ function App() {
                 {connections.map((row) => (
                   <button
                     key={row.asset}
+                    ref={asset === row.asset ? revealConnection : undefined}
                     aria-pressed={asset === row.asset}
                     onClick={() => setAsset(row.asset)}
                     title={row.asset}
