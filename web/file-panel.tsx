@@ -73,10 +73,21 @@ const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity:
 function fileKind(type: string) {
   return type === 'file' || type === 'directory' || type === 'link' ? type : 'other';
 }
+function knownTime(ms: number) {
+  return ms !== 0 && Math.abs(ms) <= 8.64e15; // Date range; zero denotes missing metadata.
+}
+function compareMetadata(a: Entry, b: Entry, order: string) {
+  if (order === 'size') return b.size - a.size;
+  if (order !== 'mtime' && order !== 'oldest') return 0;
+  const left = knownTime(a.mtime);
+  const right = knownTime(b.mtime);
+  if (!left || !right) return Number(right) - Number(left);
+  return order === 'oldest' ? a.mtime - b.mtime : b.mtime - a.mtime;
+}
 function compareEntries(a: Entry, b: Entry, order: string) {
   return (
     Number(b.type === 'directory') - Number(a.type === 'directory') ||
-    (order === 'size' ? b.size - a.size : order === 'mtime' ? b.mtime - a.mtime : 0) ||
+    compareMetadata(a, b, order) ||
     fileNameOrder.compare(a.name, b.name) ||
     (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
@@ -96,8 +107,7 @@ function unsigned(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 export function fileDetails({ mtime, mode, uid, gid }: Entry) {
-  const modified =
-    mtime && Number.isFinite(new Date(mtime).getTime()) ? listingDate.format(mtime) : '未知';
+  const modified = knownTime(mtime) ? listingDate.format(mtime) : '未知';
   const permissions =
     unsigned(mode) && mode <= 0xffff ? (mode & 0o7777).toString(8).padStart(4, '0') : '未知';
   return `修改 ${modified} · 权限 ${permissions} · UID ${unsigned(uid) ? uid : '未知'} · GID ${unsigned(gid) ? gid : '未知'}`;
@@ -687,6 +697,7 @@ export function FilePanel({
               <option value="name">名称</option>
               <option value="size">大小（降序）</option>
               <option value="mtime">修改时间（最新优先）</option>
+              <option value="oldest">修改时间（最早优先）</option>
             </select>
           )}
           {entries.length > 0 && (
@@ -736,7 +747,7 @@ export function FilePanel({
                     className="file-name"
                     title={
                       fileLabel(e.name) +
-                      (e.mtime ? ' · ' + new Date(e.mtime).toLocaleString() : '')
+                      (knownTime(e.mtime) ? ' · ' + new Date(e.mtime).toLocaleString() : '')
                     }
                   >
                     <span aria-hidden="true">

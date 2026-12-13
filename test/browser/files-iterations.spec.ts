@@ -181,6 +181,9 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   await expect(rows).toHaveText([/nested/, /omega/, /alpha/]);
   await panel.getByLabel('文件排序').selectOption('mtime');
   await expect(rows).toHaveText([/nested/, /alpha/, /omega/]);
+  await panel.getByLabel('文件排序').selectOption('oldest');
+  await expect(rows).toHaveText([/nested/, /omega/, /alpha/]);
+  await panel.getByLabel('文件排序').selectOption('mtime');
   const details = panel.getByLabel('显示详情');
   const metadata = panel.getByText('权限 0640 · UID 0 · GID 20', { exact: false });
   await expect(metadata).toHaveCount(0);
@@ -190,6 +193,32 @@ test('size and modified sorting keep folders first and do not fetch again', asyn
   await details.uncheck();
   await expect(metadata).toHaveCount(0);
   expect(lists).toBe(1);
+});
+
+test('unknown dates sort last in either direction with natural name ties', async ({
+  page,
+  request,
+}) => {
+  const unknown = ['item10', 'item2'].map((name, index) => ({
+    ...entries[1],
+    name,
+    path: '/' + name,
+    mtime: index ? 0 : 1e30,
+  }));
+  const panel = await files(
+    page,
+    request,
+    (route, action) => {
+      if (action === 'list') return route.fulfill({ json: [...unknown, ...entries] });
+    },
+    5,
+  );
+  const sort = panel.getByLabel('文件排序');
+  const rows = panel.locator('.file-list > div > :first-child');
+  await sort.selectOption('oldest');
+  await expect(rows).toHaveText([/nested/, /omega/, /alpha/, /item2/, /item10/]);
+  await sort.selectOption('mtime');
+  await expect(rows).toHaveText([/nested/, /alpha/, /omega/, /item2/, /item10/]);
 });
 
 test('details reveal long file and directory names without hovering', async ({ page, request }) => {
