@@ -671,6 +671,45 @@ test('a delayed history read respects focus moved to another control', async ({
   await expect(page.getByLabel('筛选最近操作')).toBeFocused();
 });
 
+test('a stalled result poll cannot overlap or revive a closed result', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const pending = Promise.withResolvers<void>();
+  const actions: string[] = [];
+  await page.route('**/api/rpc', async (route) => {
+    const { action } = route.request().postDataJSON();
+    actions.push(action);
+    if (action === 'operation_wait') await pending.promise;
+    const result = {
+      ...state.operations[0],
+      status: 'running',
+      output: 'done',
+      cursor: 4,
+      truncated: false,
+    };
+    await route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.clock.install();
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result strong')).toContainText('执行中');
+  try {
+    await page.clock.fastForward(2100);
+    await expect.poll(() => actions.length).toBe(2);
+    await page.clock.runFor(8100);
+    await page.getByRole('button', { name: '收起当前结果' }).click();
+  } finally {
+    pending.resolve();
+  }
+  await page.clock.runFor(4100);
+  await expect(page.locator('.result')).toHaveCount(0);
+  expect(actions).toEqual(['operation_read', 'operation_wait']);
+});
+
 test('a failed poll preserves the last known status and offers a read-only recovery', async ({
   page,
   request,

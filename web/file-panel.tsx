@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { poll } from './poll';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 interface Entry {
@@ -459,31 +460,20 @@ export function FilePanel({
   useEffect(() => {
     setCheckedAt(undefined);
     if (!online || collapsed) return;
-    const controller = new AbortController();
-    let timer: number | undefined;
-    async function poll() {
-      const startedAt = performance.now();
-      try {
-        const state = readEdits(await request('status', '/', undefined, controller.signal));
-        if (!controller.signal.aborted) {
-          setCheckedAt(startedAt);
-          setEdits(state);
-          setStatusUnavailable(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setCheckedAt(undefined);
-          setStatusUnavailable(true);
-        }
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(poll, editPollMs);
-      }
-    }
-    void poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    return poll(
+      editPollMs,
+      'now',
+      (signal) => request('status', '/', undefined, signal),
+      (value, startedAt) => {
+        setEdits(readEdits(value));
+        setCheckedAt(startedAt);
+        setStatusUnavailable(false);
+      },
+      () => {
+        setCheckedAt(undefined);
+        setStatusUnavailable(true);
+      },
+    );
   }, [request, online, collapsed, statusRevision]);
   // perform serializes user actions. Only one transfer can own cancellation at a time.
   const transfer = useCallback(

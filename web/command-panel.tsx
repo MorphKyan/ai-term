@@ -30,6 +30,7 @@ import {
 } from './command-history';
 import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
+import { poll } from './poll';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
 
@@ -226,39 +227,21 @@ export function CommandPanel({
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
     if (result?.status !== 'running' || pollIssue === result.id) return;
-    const controller = new AbortController();
-    let waiting = false;
-    const timer = setInterval(() => {
-      if (waiting) return;
-      waiting = true;
-      void call(
-        'operation_wait',
-        {
-          operationId: result.id,
-          waitMs: 0,
-          leaseToken: result.leaseToken,
-        },
-        controller.signal,
-      )
-        .then((value) => {
-          if (controller.signal.aborted) return;
-          const next = readResult(value, asset, { id: result.id });
-          setResult((r) => {
-            if (r?.id !== result.id || r.status !== 'running') return r;
-            return mergeSnapshot(r, next);
-          });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setPollIssue(result.id);
-        })
-        .finally(() => {
-          waiting = false;
-        });
-    }, 2000);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
+    const { id, leaseToken } = result;
+    return poll(
+      2000,
+      'later',
+      (signal) => call('operation_wait', { operationId: id, waitMs: 0, leaseToken }, signal),
+      (value) => {
+        const next = readResult(value, asset, { id });
+        setResult((current) =>
+          current?.id === id && current.status === 'running'
+            ? mergeSnapshot(current, next)
+            : current,
+        );
+      },
+      () => setPollIssue(id),
+    );
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
