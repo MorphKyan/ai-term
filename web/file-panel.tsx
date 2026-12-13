@@ -101,6 +101,17 @@ export function FilePanel({
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
+  const copyRevision = useRef(0);
+  async function copyPath(value: string, success: string, failure: string) {
+    const revision = ++copyRevision.current;
+    setCopyMessage('');
+    try {
+      await navigator.clipboard.writeText(value);
+      if (revision === copyRevision.current) setCopyMessage(success);
+    } catch {
+      if (revision === copyRevision.current) setCopyMessage(failure);
+    }
+  }
   const [uploadResult, setUploadResult] = useState<{ destination: string; message: string }>();
   const [canStopBatch, setCanStopBatch] = useState(false);
   const stopAfterCurrent = useRef(false);
@@ -211,6 +222,7 @@ export function FilePanel({
       }
       listedDir.current = normalized;
       setDir(normalized);
+      copyRevision.current++;
       setCopyMessage('');
       if (!hasPathDraft.current) setPath(normalized);
     },
@@ -430,14 +442,7 @@ export function FilePanel({
             </button>
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(dir);
-                  setCopyMessage('已复制当前目录。');
-                } catch {
-                  setCopyMessage('无法访问剪贴板，请手动复制目录。');
-                }
-              }}
+              onClick={() => copyPath(dir, '已复制当前目录。', '无法访问剪贴板，请手动复制目录。')}
             >
               复制目录
             </button>
@@ -563,14 +568,7 @@ export function FilePanel({
                       type="button"
                       aria-label={'复制路径 ' + e.name}
                       title="复制完整远程路径"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(e.path);
-                          setCopyMessage('已复制文件路径。');
-                        } catch {
-                          setCopyMessage('无法访问剪贴板。');
-                        }
-                      }}
+                      onClick={() => copyPath(e.path, '已复制文件路径。', '无法访问剪贴板。')}
                     >
                       路径
                     </button>

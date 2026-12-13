@@ -180,6 +180,43 @@ test('copy directory copies the confirmed path, not a typed unsaved path', async
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('/');
 });
 
+for (const next of ['navigation', 'a newer file copy']) {
+  test('late directory clipboard feedback is ignored after ' + next, async ({ page, request }) => {
+    const panel = await files(page, request);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        value: (path: string) =>
+          path !== '/'
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                window.addEventListener('finish-copy', () => resolve(), { once: true });
+              }),
+      });
+    });
+    await panel.getByRole('button', { name: '复制目录' }).click();
+    const fileNotice = panel.getByText('已复制文件路径。');
+    if (next === 'navigation') {
+      await panel.getByLabel('远程目录').fill('/nested');
+      await panel.getByLabel('远程目录').press('Enter');
+      await expect(panel.getByRole('button', { name: 'nested' })).toHaveAttribute(
+        'aria-current',
+        'location',
+      );
+    } else {
+      await panel.getByRole('button', { name: '复制路径 alpha.txt' }).click();
+      await expect(fileNotice).toBeVisible();
+    }
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('finish-copy'));
+      return new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    await expect(panel.getByText('已复制当前目录。')).toHaveCount(0);
+    if (next !== 'navigation') await expect(fileNotice).toBeVisible();
+  });
+}
+
 test('download accepts binary payloads but never saves a proxy HTML page', async ({
   page,
   request,
