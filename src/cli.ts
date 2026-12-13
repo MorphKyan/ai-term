@@ -118,15 +118,40 @@ async function main() {
     const commandsFile = v['commands-file'];
     if (!commandsFile?.trim())
       throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
-    action = 'subshell_batch';
-    args = {
+    const source = fs.readFileSync(commandsFile, 'utf8');
+    let commands: unknown;
+    try {
+      commands = JSON.parse(source);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new ToolError('INVALID_REQUEST', '--commands-file 不是有效的 JSON，请检查文件格式。');
+    }
+    const parsed = actions.subshell_batch.safeParse({
       asset,
-      commands: JSON.parse(fs.readFileSync(commandsFile, 'utf8')),
+      commands,
       cwd: v.cwd,
       leaseToken,
       requestId: v['request-id'],
       waitMs,
-    };
+    });
+    if (!parsed.success) {
+      const [field, index] = parsed.error.issues[0]?.path ?? [];
+      if (field === 'commands')
+        throw new ToolError(
+          'INVALID_REQUEST',
+          typeof index === 'number'
+            ? `--commands-file 第 ${index + 1} 条命令无效，请提供 1 至 65536 个字符且不含空字符的字符串。`
+            : '--commands-file 必须是包含 1 至 100 条命令的 JSON 数组。',
+        );
+      throw new ToolError(
+        'INVALID_REQUEST',
+        field === 'asset'
+          ? 'subshell-batch 需要有效的 ASSET。'
+          : 'subshell-batch 参数无效，请使用 --help 检查。',
+      );
+    }
+    action = 'subshell_batch';
+    args = parsed.data;
   } else if (
     [
       'acquire',

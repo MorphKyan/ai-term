@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -66,5 +66,32 @@ test('CLI rejects invalid execution inputs locally and checks the required lease
       assert.ok(error.message.includes(expected), child.stderr);
       assert.doesNotMatch(child.stderr, /trailing/);
     }
+  }
+});
+
+test('CLI identifies invalid batch entries without echoing content or starting a daemon', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-batch-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'batch.json');
+  for (const [commands, expected] of [
+    ['["fixture-content",]', '--commands-file 不是有效的 JSON'],
+    [[], 'JSON 数组'],
+    [Array(101).fill('fixture-content'), 'JSON 数组'],
+    [['true', 'fixture-content\0'], '第 2 条'],
+    [[{ command: 'fixture-content' }], '第 1 条'],
+  ] as const) {
+    writeFileSync(file, typeof commands === 'string' ? commands : JSON.stringify(commands));
+    const child = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', 'subshell-batch', 'fixture', '--commands-file', file],
+      { env: { ...process.env, BASTION_BRIDGE_HOME: root }, encoding: 'utf8', timeout: 10000 },
+    );
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(child.stdout, '');
+    assert.deepEqual(readdirSync(root), ['batch.json']);
+    const { error } = JSON.parse(child.stderr);
+    assert.equal(error.code, 'INVALID_REQUEST');
+    assert.ok(error.message.includes(expected), child.stderr);
+    assert.doesNotMatch(child.stderr, /fixture-content/);
   }
 });
