@@ -351,7 +351,12 @@ export function CommandPanel({
             </p>
             <details className="result-command">
               <summary>查看本次操作的完整命令</summary>
-              {result.cwd && <div>工作目录：{result.cwd}</div>}
+              {result.cwd && (
+                <div>
+                  工作目录：<span style={{ whiteSpace: 'break-spaces' }}>{result.cwd}</span>
+                  <CopyResult text={result.cwd} label="工作目录" feedback="已复制工作目录。" />
+                </div>
+              )}
               <code>{result.command}</code>
               <CopyResult text={result.command} label="完整命令" feedback="已复制完整命令。" />
             </details>

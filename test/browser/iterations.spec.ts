@@ -400,7 +400,8 @@ test('copying a full history command never replaces the draft or repeats the ope
 }) => {
   const state = await workspace(page, request);
   const command = '  ' + '示例'.repeat(60) + '\nsecond line  ';
-  state.operations = [{ ...operations(1)[0], command }];
+  const cwd = '/srv/多  空格  ';
+  state.operations = [{ ...operations(1)[0], command, cwd }];
   const result = { ...state.operations[0], output: '', truncated: false, cursor: 0 };
   const calls: string[] = [];
   await page.route('**/api/rpc', (route) => {
@@ -417,6 +418,9 @@ test('copying a full history command never replaces the draft or repeats the ope
   await page.getByRole('button', { name: '复制完整命令' }).click();
   await expect(page.getByText('已复制完整命令。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  await page.getByRole('button', { name: '复制工作目录' }).click();
+  await expect(page.getByText('已复制工作目录。')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(cwd);
   await expect(draft).toHaveValue('keep this');
   expect(calls).toEqual(['operation_read']);
 });
@@ -1543,6 +1547,7 @@ test('late clipboard feedback stays with the original connection', async ({ page
   await page.getByText('最近操作 (1)', { exact: true }).click();
   await page.locator('.history > button').click();
   await page.getByText('查看本次操作的完整命令').click();
+  await expect(page.getByRole('button', { name: '复制工作目录' })).toHaveCount(0);
   await page.getByRole('button', { name: '复制完整命令' }).click();
   await page.locator('.connections button[title="demo~scratch"]').click();
   await expect(page.locator('h1')).toHaveText('demo~scratch');
