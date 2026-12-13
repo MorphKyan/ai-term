@@ -17,7 +17,9 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
   bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL [--purpose TEXT]
   bastion-bridge watch ASSET[~LABEL]
-  bastion-bridge connect | reconnect | takeover | release | renew | close | confirm ASSET [--lease TOKEN]
+  bastion-bridge connect | reconnect | takeover | close ASSET
+  bastion-bridge confirm ASSET [--lease TOKEN]
+  bastion-bridge release | renew ASSET --lease TOKEN
   bastion-bridge send ASSET 'TEXT' --lease TOKEN [--submit]
   bastion-bridge key ASSET KEY --lease TOKEN
     KEY: ${controlKeys.join(', ')}
@@ -113,7 +115,7 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
-  for (const name of ['config-file', 'config-revision', 'args-file', 'commands-file']) {
+  for (const name of ['config-file', 'config-revision', 'args-file', 'commands-file', 'lease']) {
     if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
       throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
@@ -244,6 +246,15 @@ async function main() {
         'INVALID_REQUEST',
         `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
       );
+    if (command === 'release' || command === 'renew') {
+      if (!leaseToken)
+        throw new ToolError('LEASE_REQUIRED', '请通过 --lease TOKEN 传入当前连接的 lease.token。');
+      if (!actions[command].shape.leaseToken.safeParse(leaseToken).success)
+        throw new ToolError(
+          'INVALID_REQUEST',
+          '--lease 格式无效，请使用 acquire 返回的完整 lease.token。',
+        );
+    }
     action = command;
     args = { asset, leaseToken };
   } else if (command === 'send') {

@@ -142,3 +142,36 @@ test('CLI key sends one supported control key or rejects the whole request local
     args: { asset: 'web~logs', key: 'Enter', leaseToken },
   });
 });
+
+test('CLI renew and release require one valid lease before reaching the daemon', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-lease-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const leaseToken = '00000000-0000-4000-8000-000000000001';
+  for (const action of ['renew', 'release']) {
+    for (const [code, ...args] of [
+      ['LEASE_REQUIRED'],
+      ['INVALID_REQUEST', '--lease=malformed'],
+      ['INVALID_REQUEST', '--lease=malformed', '--lease', leaseToken],
+    ]) {
+      await assert.rejects(
+        run(root, action, 'web~logs', ...args),
+        (e: Error & { stderr: string }) => {
+          const { error } = JSON.parse(e.stderr);
+          assert.equal(error.code, code);
+          assert.match(error.message, /--lease/);
+          assert.doesNotMatch(e.stderr, /malformed|00000000/);
+          return true;
+        },
+      );
+      assert.deepEqual(readdirSync(root), []);
+    }
+  }
+  for (const action of ['renew', 'release']) {
+    const { stdout } = await run(root, action, 'web~logs', '--lease', leaseToken);
+    assert.deepEqual(JSON.parse(stdout), {
+      action,
+      owner: 'CLI',
+      args: { asset: 'web~logs', leaseToken },
+    });
+  }
+});
