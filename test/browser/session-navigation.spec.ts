@@ -103,3 +103,15 @@ test('a connection named constructor stays read-only before takeover and after r
   await expect(release).toBeDisabled();
   await expect(page.getByRole('button', { name: '接管终端' })).toBeEnabled();
 });
+
+test('account search previews and opens the exact live account, not a prefix', async ({ page }) => {
+  await mockSessions(page, ['demo', 'demo~logs'], { demo: 'reader2', 'demo~logs': 'reader' });
+  await page.goto('/?asset=demo');
+  const row = page.locator('.asset-body');
+  await page.getByLabel('搜索资产').fill(' reader ');
+  await expect(row.locator('.asset-target')).toHaveText('打开 demo~logs');
+  await expect(row).toContainText('当前账号：reader');
+  await expect(row).not.toContainText('reader2');
+  await row.click();
+  await expect(page.locator('h1')).toHaveText('demo~logs');
+});

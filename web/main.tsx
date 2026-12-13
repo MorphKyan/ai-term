@@ -687,7 +687,10 @@ function App() {
                   >
                     <strong>{a.name}</strong>
                     <span>
-                      {a.ip} · {a.username ?? '门户自动选择'}
+                      {a.ip} ·{' '}
+                      {s.connected && s.connectedUsername
+                        ? '当前账号：' + s.connectedUsername
+                        : (a.username ?? '门户自动选择')}
                     </span>
                     {s.asset !== a.name && <small className="asset-target">打开 {s.asset}</small>}
                     {s.lease && (

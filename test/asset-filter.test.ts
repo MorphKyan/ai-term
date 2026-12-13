@@ -53,3 +53,32 @@ test('exact short labels beat busy prefix matches without changing asset-wide se
   assert.equal(matchingSession(asset, [running, sameName], { ...filters, query: 'DEMO' }), running);
   assert.equal(matchingSession(asset, rows, { ...filters, query: 'lo' }), running);
 });
+
+test('a live account match beats a busy partial match but not an explicit shell label', () => {
+  const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'fixture', username: 'reader' };
+  const busy: SessionView = {
+    asset: 'demo',
+    ip: asset.ip,
+    status: 'ready',
+    connected: true,
+    connectedUsername: 'reader2',
+    activeOperation: 'job',
+  };
+  const exact = {
+    ...busy,
+    asset: 'demo~logs',
+    activeOperation: undefined,
+    connectedUsername: 'reader',
+  };
+  const filters = {
+    connectedOnly: false,
+    runningOnly: false,
+    occupiedOnly: false,
+    query: ' reader ',
+  };
+  assert.equal(matchingSession(asset, [busy, exact], filters), exact);
+  assert.equal(matchingSession(asset, [busy, exact], { ...filters, runningOnly: true }), busy);
+  const labeled = { ...busy, asset: 'demo~reader' };
+  assert.equal(matchingSession(asset, [labeled, exact], filters), labeled);
+  assert.equal(matchingSession(asset, [busy, { ...exact, connected: false }], filters), busy);
+});
