@@ -302,3 +302,24 @@ test('continuing after Escape returns keyboard input to the edited field', async
   await page.keyboard.type('8');
   await expect(ip).toHaveValue('192.0.2.98');
 });
+
+test('restoring the implicit enabled default does not leave a dirty asset draft', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  delete state.config.assets[0].enabled;
+  await page.route('**/api/state', (route) => route.fulfill({ json: state }));
+  await page.routeWebSocket(/.*/, () => {});
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 demo', exact: true }).click();
+  const enabled = page.getByRole('checkbox', { name: '允许建立新连接' });
+  const reset = page.getByRole('button', { name: '还原表单' });
+  await expect(enabled).toBeChecked();
+  await enabled.uncheck();
+  await expect(reset).toBeEnabled();
+  await enabled.check();
+  await expect(reset).toBeDisabled();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});

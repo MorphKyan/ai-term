@@ -185,7 +185,16 @@ export function ConfigEditor({
             <input
               type="checkbox"
               checked={asset.enabled !== false}
-              onChange={(event) => updateAsset({ enabled: event.target.checked })}
+              onChange={(event) => {
+                // Preserve the implicit enabled default when undoing a toggle.
+                const checked = event.target.checked;
+                updateAsset({
+                  enabled:
+                    checked && initial.assets[assetIndex].enabled === undefined
+                      ? undefined
+                      : checked,
+                });
+              }}
             />
             允许建立新连接
           </label>
