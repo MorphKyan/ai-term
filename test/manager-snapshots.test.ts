@@ -124,6 +124,42 @@ test('renew and cursor reads use one fresh config and keep public views token-fr
   assert.equal(events.mock.callCount(), 1);
 });
 
+test('list keeps disconnected primary metadata but only includes live siblings in order', async (t) => {
+  const { store, manager } = fixture(t);
+  store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Demo', host: 'example.test' }],
+    assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+  });
+  for (const asset of ['demo~first', 'demo~gone', 'demo', 'demo~last']) {
+    manager.sessions.set(asset, {
+      asset,
+      status: asset === 'demo' || asset === 'demo~gone' ? 'disconnected' : 'connecting',
+      lease:
+        asset === 'demo'
+          ? { owner: 'fixture', kind: 'human', token: 'private', expiresAt: Date.now() + 60000 }
+          : undefined,
+      output: '',
+      cursor: 0,
+      extraSecrets: [],
+      redactor: new Redactor(() => []),
+    });
+  }
+  const list = await manager.call('list', { occupied: true, query: 'last' });
+  assert.partialDeepStrictEqual(list, [
+    {
+      asset: 'demo',
+      status: 'disconnected',
+      occupiedCount: 1,
+      usedSlots: 2,
+      connections: [{ asset: 'demo~first' }, { asset: 'demo~last' }],
+    },
+  ]);
+  assert.ok(!JSON.stringify(list).includes('private'));
+  assert.deepEqual(await manager.call('list', { query: 'gone' }), []);
+  assert.deepEqual(await manager.call('list', { occupied: false }), []);
+});
+
 test('each file guard sees one fresh asset and gateway snapshot without renewing a lease', (t) => {
   const { manager, store } = fixture(t);
   const asset = { name: 'demo', ip: '192.0.2.1', bastion: 'test' };

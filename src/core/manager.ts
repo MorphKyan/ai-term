@@ -21,7 +21,8 @@ import {
   sessionMatcher,
   assetOf,
   connectionPattern,
-  groupSessions,
+  emptySessionGroup,
+  countSession,
 } from '../shared.js';
 import { ZodError } from 'zod';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
@@ -180,7 +181,7 @@ export class Manager extends EventEmitter {
       fingerprint: s.fingerprint,
     };
   }
-  list(assets = this.store.config().assets): SessionView[] {
+  private siblings() {
     const extra = new Map<string, Session[]>();
     for (const s of this.sessions.values()) {
       const base = assetOf(s.asset);
@@ -189,35 +190,40 @@ export class Manager extends EventEmitter {
       group.push(s);
       extra.set(base, group);
     }
+    return extra;
+  }
+  private appendAsset(rows: SessionView[], { name, ip }: Asset, siblings?: Session[]) {
+    const primary = this.sessions.get(name);
+    rows.push(primary ? this.view(primary, ip) : { asset: name, ip, status: 'disconnected' });
+    if (siblings) for (const sibling of siblings) rows.push(this.view(sibling, ip));
+  }
+  list(assets = this.store.config().assets): SessionView[] {
+    const extra = this.siblings();
     const rows: SessionView[] = [];
-    for (const { name, ip } of assets) {
-      const primary = this.sessions.get(name);
-      rows.push(primary ? this.view(primary, ip) : { asset: name, ip, status: 'disconnected' });
-      const siblings = extra.get(name);
-      if (siblings) for (const sibling of siblings) rows.push(this.view(sibling, ip));
-    }
+    for (const asset of assets) this.appendAsset(rows, asset, extra.get(asset.name));
     return rows;
   }
   private listAssets({ query = '', enabled, occupied }: ActionArgs<'list'>) {
     const { assets, bastions, maxSshConnections } = this.store.config();
     const portals = this.portalFiles.state(bastions);
-    const selected =
-      enabled === undefined ? assets : assets.filter((a) => (a.enabled !== false) === enabled);
-    const groups = groupSessions(this.list(selected));
+    const extra = this.siblings();
     const search = sessionMatcher(query);
     const listed = [];
-    for (const asset of selected) {
-      const { rows: sessions, stats } = groups.get(asset.name)!;
-      if (
-        (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) ||
-        !sessions.some(search.forAsset(asset))
-      )
-        continue;
+    for (const asset of assets) {
+      if (enabled !== undefined && (asset.enabled !== false) !== enabled) continue;
+      const { rows, stats } = emptySessionGroup();
+      this.appendAsset(rows, asset, extra.get(asset.name));
+      for (const row of rows) countSession(stats, row);
+      if (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) continue;
+      if (!rows.some(search.forAsset(asset))) continue;
+      const primary = rows[0];
+      // Only the primary can be a disconnected placeholder.
+      if (primary.status === 'disconnected') rows.shift();
       listed.push({
-        ...sessions[0],
+        ...primary,
         ...stats,
         maxSshConnections,
-        connections: sessions.filter((s) => s.status !== 'disconnected'),
+        connections: rows,
         enabled: asset.enabled !== false,
         bastion: asset.bastion,
         username: asset.username,

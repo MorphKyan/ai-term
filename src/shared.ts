@@ -142,6 +142,15 @@ export function emptySessionGroup() {
     stats: { connectionCount: 0, runningCount: 0, occupiedCount: 0, usedSlots: 0 },
   };
 }
+export function countSession(
+  stats: ReturnType<typeof emptySessionGroup>['stats'],
+  session: SessionView,
+) {
+  if (session.connected) stats.connectionCount++;
+  if (session.activeOperation) stats.runningCount++;
+  if (session.lease) stats.occupiedCount++;
+  if (session.connected || session.status === 'connecting') stats.usedSlots++;
+}
 export function groupSessions(sessions: readonly SessionView[]) {
   const groups = new Map<string, ReturnType<typeof emptySessionGroup>>();
   for (const session of sessions) {
@@ -153,10 +162,7 @@ export function groupSessions(sessions: readonly SessionView[]) {
     }
     const { rows, stats } = group;
     rows.push(session);
-    if (session.connected) stats.connectionCount++;
-    if (session.activeOperation) stats.runningCount++;
-    if (session.lease) stats.occupiedCount++;
-    if (session.connected || session.status === 'connecting') stats.usedSlots++;
+    countSession(stats, session);
   }
   return groups;
 }
