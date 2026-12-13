@@ -179,6 +179,22 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
     await expect(submit).toBeEnabled();
     await expect(input).toHaveValue(revised);
     await expect(page.getByText('门户已登录。', { exact: true })).toHaveCount(0);
+    // A replacement can also arrive while typing, with no pending request.
+    const dialog = page.getByRole('dialog');
+    for (const change of ['account', 'target']) {
+      await input.fill(revised);
+      await expect(input).toBeFocused();
+      if (change === 'account') state.portal.demo.username = 'another';
+      else state.config.bastions[0].host = 'replacement.example.test';
+      await publish();
+      await expect(input).toHaveValue('');
+      await expect(dialog.locator(':focus')).toHaveCount(1);
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: login ? '门户未登录' : '门户待验证码' }),
+    ).toBeFocused();
   });
 }
 

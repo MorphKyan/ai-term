@@ -28,9 +28,15 @@ export function Dialog({
     [opener],
   );
   useLayoutEffect(() => {
-    // Disabling submit can leave Escape and Tab outside the dialog.
-    if (!busy && document.activeElement === document.body) panel.current?.focus();
-  }, [busy]);
+    // A snapshot or draft reset can remove or disable the focused control.
+    const active = document.activeElement;
+    if (
+      !busy &&
+      (active === document.body ||
+        (panel.current?.contains(active) && active?.matches(':disabled')))
+    )
+      panel.current?.focus({ preventScroll: true });
+  });
   return (
     <dialog
       ref={show}

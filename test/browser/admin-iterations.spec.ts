@@ -179,6 +179,30 @@ test('duplicate bastion hints follow the first remaining peer after a deletion',
   await expect(id(1)).not.toBeEditable();
 });
 
+test('Escape closes a clean editor after the focused control disappears or disables', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '系统配置' });
+  const dialog = page.getByRole('dialog');
+  for (const reset of [false, true]) {
+    await open.click();
+    if (reset) {
+      await dialog.getByLabel('占用时长（秒）').fill('550');
+      await dialog.getByRole('button', { name: '还原表单' }).click();
+    } else {
+      await dialog.getByRole('button', { name: '添加堡垒机' }).click();
+      await dialog.getByRole('button', { name: '删除堡垒机 2' }).click();
+    }
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+  }
+});
+
 test('undo restores the edited asset draft rather than its older values', async ({
   page,
   request,
