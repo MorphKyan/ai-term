@@ -19,7 +19,7 @@ async function files(
   page: Page,
   request: APIRequestContext,
   intercept?: (route: Route, action: string, path: string) => Promise<unknown> | undefined,
-  expectedCount = 3,
+  expectedCount: number | null = 3,
 ) {
   const state = await (await request.get('/api/state')).json();
   state.portal[state.config.assets[0].bastion] = {
@@ -54,7 +54,8 @@ async function files(
   await page.goto('/?asset=demo');
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   const panel = page.getByLabel('SFTP 文件');
-  await expect(panel.getByText(`共 ${expectedCount} 项`, { exact: false })).toBeVisible();
+  if (expectedCount === null) await expect(panel.getByRole('alert')).toBeVisible();
+  else await expect(panel.getByText(`共 ${expectedCount} 项`, { exact: false })).toBeVisible();
   return panel;
 }
 
@@ -76,6 +77,29 @@ test('SFTP breadcrumbs jump to ancestors', async ({ page, request }) => {
   await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
   await nav.getByRole('button', { name: '根目录' }).click();
   await expect(panel.getByLabel('远程目录')).toHaveValue('/');
+});
+
+test('an unavailable initial root is not a previously visited directory', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(
+    page,
+    request,
+    (route, action, path) =>
+      action === 'list' && path === '/' ? route.fulfill({ status: 503, json: {} }) : undefined,
+    null,
+  );
+  const input = panel.getByLabel('远程目录');
+  const back = panel.getByRole('button', { name: '返回上一目录' });
+  await input.fill('/first');
+  await input.press('Enter');
+  await expect(panel.locator('[aria-current="location"]')).toHaveText('first');
+  await expect(back).toHaveCount(0);
+  await input.fill('/second');
+  await input.press('Enter');
+  await expect(back).toHaveAttribute('title', '/first');
+  await expect(panel.getByLabel('最近访问的目录')).toHaveCount(0);
 });
 
 test('recent directories track only successful visits and reopen fresh listings', async ({

@@ -119,9 +119,9 @@ export function FilePanel({
   online: boolean;
   login: () => void;
 }) {
-  const [dir, setDir] = useState('/');
   const listedDir = useRef('/');
-  const [recentDirs, setRecentDirs] = useState<string[]>([]);
+  const [visitedDirs, setVisitedDirs] = useState<string[]>([]);
+  const [dir = '/', ...recentDirs] = visitedDirs;
   const previousDir = recentDirs[0];
   const [path, setPath] = useState('/');
   const pathDraft = useRef<symbol | undefined>(undefined);
@@ -299,13 +299,14 @@ export function FilePanel({
         setFilter('');
         setEntryType('all');
         setRowLimit(100);
-        const previous = listedDir.current;
-        setRecentDirs((recent) =>
-          [previous, ...recent.filter((item) => item !== normalized)].slice(0, 10),
-        );
       }
+      // Include the current directory only after a successful read, even for the initial root.
+      setVisitedDirs((recent) =>
+        recent[0] === normalized
+          ? recent
+          : [normalized, ...recent.filter((item) => item !== normalized)].slice(0, 11),
+      );
       listedDir.current = normalized;
-      setDir(normalized);
       copyRevision.current++;
       setCopyMessage('');
       if (!pathDraft.current) setPath(normalized);
