@@ -100,6 +100,7 @@ export function CommandPanel({
   }, [historyLimit]);
   const filtering = historyQuery || historyDay || historyStatus !== 'all' || historyMode !== 'all';
   const history = filterHistory(operations, historyQuery, historyStatus, historyMode, historyDay);
+  if (historySort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
   if (historySort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
   const duration = result ? elapsed(result) : '';
@@ -487,6 +488,7 @@ export function CommandPanel({
             }}
           >
             <option value="recent">最近操作优先</option>
+            <option value="oldest">最早开始优先</option>
             <option value="duration">耗时最长优先（无耗时置后）</option>
           </select>
         )}
