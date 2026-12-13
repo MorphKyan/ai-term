@@ -76,3 +76,13 @@ test('SFTP details distinguish files with the same rounded size without claiming
     assert.doesNotMatch(fileDetails({ ...file, type, size: 4096 }), /字节/);
   }
 });
+
+test('SFTP details distinguish changes within a minute and show the local UTC offset', () => {
+  const mtime = Date.UTC(2026, 10, 1, 5, 30, 15);
+  const first = fileDetails({ ...file, mtime });
+  assert.notEqual(first, fileDetails({ ...file, mtime: mtime + 1000 }));
+  assert.match(first, /GMT/);
+  assert.match(first, /\d{2}:\d{2}:15/);
+  // The same wall clock hour repeats in New York when daylight saving ends.
+  assert.notEqual(first, fileDetails({ ...file, mtime: mtime + 3600000 }));
+});

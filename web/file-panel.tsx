@@ -102,7 +102,15 @@ function size(bytes: number) {
   }
   return bytes.toFixed(index === 0 ? 0 : 1) + ' ' + units[index];
 }
-const listingDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const listingDate = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZoneName: 'shortOffset',
+});
 function unsigned(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -748,7 +756,7 @@ export function FilePanel({
                     className="file-name"
                     title={
                       fileLabel(e.name) +
-                      (knownTime(e.mtime) ? ' · ' + new Date(e.mtime).toLocaleString() : '')
+                      (knownTime(e.mtime) ? ' · ' + listingDate.format(e.mtime) : '')
                     }
                   >
                     <span aria-hidden="true">
