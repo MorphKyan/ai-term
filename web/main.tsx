@@ -4,6 +4,7 @@ import { FilePanel } from './file-panel';
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -12,13 +13,13 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
-import { assetOf, connectionStats, groupSessions } from '../src/shared';
+import { assetOf, emptySessionGroup, groupSessions } from '../src/shared';
 import { call, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { accountLabel, labels } from './status-labels';
-import type { Batch, Config, SessionView, Binding, PortalState } from '../src/shared';
+import type { Batch, Config, Binding, PortalState } from '../src/shared';
 import { parseSnapshot, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
@@ -399,7 +400,12 @@ function App() {
       // Browsers may throttle history writes. Keep the workspace and retry on the next snapshot.
     }
   }, [asset, state]);
-  const current = state?.sessions.find((s) => s.asset === asset);
+  const groups = useMemo(() => groupSessions(state?.sessions ?? []), [state?.sessions]);
+  const {
+    rows: connections,
+    stats: { usedSlots, runningCount },
+  } = groups.get(assetOf(asset)) ?? emptySessionGroup();
+  const current = connections.find((s) => s.asset === asset);
   const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
   const allEnabled =
@@ -518,9 +524,6 @@ function App() {
           ]),
         )
       : undefined;
-  const groups = groupSessions(state.sessions);
-  const connections = groups.get(assetOf(asset)) ?? [];
-  const { usedSlots, runningCount } = connectionStats(connections);
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
   const canTakeOver =
@@ -555,11 +558,12 @@ function App() {
     if (filters.favoriteOnly && !favorites.includes(a.name)) return [];
     if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
       return [];
-    const rows: SessionView[] = groups.get(a.name) ?? [
-      { asset: a.name, ip: a.ip, status: 'disconnected' },
-    ];
-    const stats = connectionStats(rows);
-    const s = matchingSession(a, rows, filters);
+    const { rows, stats } = groups.get(a.name) ?? emptySessionGroup();
+    const s = matchingSession(
+      a,
+      rows.length ? rows : [{ asset: a.name, ip: a.ip, status: 'disconnected' }],
+      filters,
+    );
     return s ? [{ a, index, s, stats }] : [];
   });
   if (sortAssets)

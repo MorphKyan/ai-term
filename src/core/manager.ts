@@ -21,7 +21,6 @@ import {
   matchesAsset,
   assetOf,
   connectionPattern,
-  connectionStats,
   groupSessions,
 } from '../shared.js';
 import { Store, configSchema, findAsset, requireEnabledAsset } from './store.js';
@@ -200,8 +199,7 @@ export class Manager extends EventEmitter {
     const portals = this.portalFiles.state(bastions);
     const groups = groupSessions(this.list(assets));
     return assets.flatMap((asset) => {
-      const sessions = groups.get(asset.name)!;
-      const stats = connectionStats(sessions);
+      const { rows: sessions, stats } = groups.get(asset.name)!;
       const session = sessions[0];
       const active = asset.enabled !== false;
       if (

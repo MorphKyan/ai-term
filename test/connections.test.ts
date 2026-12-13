@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assetOf, groupSessions, connectionStats } from '../src/shared.js';
+import { assetOf, groupSessions } from '../src/shared.js';
 import { actions } from '../src/actions.js';
 import { configSchema } from '../src/core/store.js';
 
@@ -38,7 +38,11 @@ test('grouping separates running jobs, leased terminals and pending slots', () =
     { ...row, asset: 'db2' },
   ]);
   assert.equal(groups.size, 2);
-  assert.deepEqual(connectionStats(groups.get('db')!), {
+  assert.deepEqual(
+    groups.get('db')!.rows.map(({ asset }) => asset),
+    ['db', 'db~logs', 'db~new', 'db~failed'],
+  );
+  assert.deepEqual(groups.get('db')!.stats, {
     connectionCount: 2,
     occupiedCount: 1,
     runningCount: 1,
@@ -57,4 +61,20 @@ test('saved server names cannot collide or contain a connection label', () => {
     }).success;
   assert.ok(accepts('stage_2-' + 'x'.repeat(56)));
   for (const name of ['demo', 'web~logs', 'x'.repeat(65)]) assert.ok(!accepts(name));
+});
+
+test('one slot per connection even during transitions, with independent sibling counts', () => {
+  const row = { asset: 'constructor', ip: '192.0.2.1', status: 'connecting' as const };
+  const groups = groupSessions([
+    { ...row, connected: true, activeOperation: '' },
+    { ...row, asset: 'other', status: 'disconnected' },
+    { ...row, asset: 'constructor~log' },
+  ]);
+  assert.deepEqual(groups.get('constructor')!.stats, {
+    connectionCount: 1,
+    runningCount: 0,
+    occupiedCount: 0,
+    usedSlots: 2,
+  });
+  assert.equal(groups.get('other')!.stats.usedSlots, 0);
 });

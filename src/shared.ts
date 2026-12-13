@@ -2,7 +2,8 @@ export const identifierPattern = /^[A-Za-z0-9_-]{1,64}$/;
 // '~' cannot occur in an asset name, so the default connection remains backwards compatible.
 export const connectionPattern = /^[A-Za-z0-9_-]{1,64}(?:~[A-Za-z0-9_-]{1,32})?$/;
 export function assetOf(key: string) {
-  return key.split('~', 1)[0];
+  const separator = key.indexOf('~');
+  return separator === -1 ? key : key.slice(0, separator);
 }
 
 export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
@@ -88,21 +89,27 @@ export function matchesAsset(asset: Asset, session: SessionView, query: string) 
   );
 }
 
-export function connectionStats(connections: SessionView[]) {
+export function emptySessionGroup() {
   return {
-    connectionCount: connections.filter((c) => c.connected).length,
-    runningCount: connections.filter((c) => c.activeOperation).length,
-    occupiedCount: connections.filter((c) => c.lease).length,
-    usedSlots: connections.filter((c) => c.connected || c.status === 'connecting').length,
+    rows: [] as SessionView[],
+    stats: { connectionCount: 0, runningCount: 0, occupiedCount: 0, usedSlots: 0 },
   };
 }
-export function groupSessions(sessions: SessionView[]) {
-  const groups = new Map<string, SessionView[]>();
+export function groupSessions(sessions: readonly SessionView[]) {
+  const groups = new Map<string, ReturnType<typeof emptySessionGroup>>();
   for (const session of sessions) {
     const name = assetOf(session.asset);
-    const group = groups.get(name) ?? [];
-    group.push(session);
-    groups.set(name, group);
+    let group = groups.get(name);
+    if (!group) {
+      group = emptySessionGroup();
+      groups.set(name, group);
+    }
+    const { rows, stats } = group;
+    rows.push(session);
+    if (session.connected) stats.connectionCount++;
+    if (session.activeOperation) stats.runningCount++;
+    if (session.lease) stats.occupiedCount++;
+    if (session.connected || session.status === 'connecting') stats.usedSlots++;
   }
   return groups;
 }
