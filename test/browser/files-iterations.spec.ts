@@ -242,12 +242,14 @@ test('an upload is not reported as failed just because the directory refresh fai
   request,
 }) => {
   let sent = 0;
-  const panel = await files(page, request, (route, action) => {
+  const reads: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action === 'list') reads.push(path);
     if (action === 'upload') {
       sent++;
       return route.fulfill({ json: { ok: true } });
     }
-    return action === 'list' && sent ? route.fulfill({ status: 502 }) : undefined;
+    return action === 'list' && reads.length === 2 ? route.fulfill({ status: 502 }) : undefined;
   });
   await panel
     .locator('input[type=file]')
@@ -256,6 +258,11 @@ test('an upload is not reported as failed just because the directory refresh fai
   expect(sent).toBe(0);
   await panel.getByRole('button', { name: '确认上传' }).click();
   await expect(panel.getByText('new.txt 已上传，但目录未刷新。', { exact: false })).toBeVisible();
+  const retry = panel.getByRole('button', { name: '重试读取目录：/', exact: true });
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(panel.getByText('new.txt 已上传。', { exact: true })).toBeVisible();
+  expect(reads).toEqual(['/', '/', '/']);
   expect(sent).toBe(1);
 });
 

@@ -125,7 +125,11 @@ export function FilePanel({
       if (revision === copyRevision.current) setCopyMessage(failure);
     }
   }
-  const [uploadResult, setUploadResult] = useState<{ destination: string; message: string }>();
+  const [uploadResult, setUploadResult] = useState<{
+    destination: string;
+    message: string;
+    refreshWarning?: string;
+  }>();
   const [canStopBatch, setCanStopBatch] = useState(false);
   const stopAfterCurrent = useRef(false);
   const [uploadDraft, setUploadDraft] = useState<{
@@ -250,6 +254,11 @@ export function FilePanel({
       if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
       if (signal.aborted || !items) return;
       setEntries(items);
+      setUploadResult((result) =>
+        result?.refreshWarning && result.destination === normalized
+          ? { destination: normalized, message: result.message }
+          : result,
+      );
       if (listedDir.current !== normalized) {
         setFilter('');
         setEntryType('all');
@@ -469,7 +478,12 @@ export function FilePanel({
                       try {
                         if (listedDir.current === destination) await list(destination);
                       } catch {
-                        reportUpload(`${success}，但目录未刷新。请重新查看上传目录，不必再上传。`);
+                        setUploadResult({
+                          destination,
+                          message: success + '。',
+                          refreshWarning:
+                            success + '，但目录未刷新。请重新查看上传目录，不必再上传。',
+                        });
                       }
                     } finally {
                       setCanStopBatch(false);
@@ -547,7 +561,7 @@ export function FilePanel({
           {uploadResult && (
             <>
               <small role="status">
-                <span>{uploadResult.message}</span>
+                <span>{uploadResult.refreshWarning ?? uploadResult.message}</span>
                 {uploadResult.destination !== dir && <> 上传目标：{uploadResult.destination}</>}
               </small>
               {uploadResult.destination !== dir && (
@@ -701,7 +715,7 @@ export function FilePanel({
         </>
       )}
       {error && <small role="alert">{error}</small>}
-      {online && !busy && error && failedList && (
+      {online && !busy && failedList && (
         <button
           style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
           title={failedList.target}
