@@ -43,7 +43,16 @@ test('reload protects a rejected configuration draft until reset or successful s
   const seconds = page.getByLabel('占用时长（秒）');
   const save = page.getByRole('button', { name: '保存配置' });
   await open.click();
+  await expect(seconds).toHaveAccessibleDescription('占用时长：5 分钟');
+  await seconds.fill('3661');
+  await expect(seconds).toHaveAccessibleDescription('占用时长：1 小时 1 分钟 1 秒');
+  await seconds.fill('10.5');
+  await expect(seconds).toHaveAccessibleDescription('请输入 10 至 86400 之间的整数秒。');
+  await expect(seconds).toHaveAttribute('aria-invalid', 'true');
   await seconds.fill('350');
+  await expect(seconds).toHaveAccessibleDescription('占用时长：5 分钟 50 秒');
+  await expect(seconds).not.toHaveAttribute('aria-invalid');
+  expect(saves).toBe(0);
   await save.click();
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
   // A cancelled reload never commits a navigation. Wait for its prompt instead.
@@ -64,6 +73,7 @@ test('reload protects a rejected configuration draft until reset or successful s
 
   await page.getByRole('button', { name: '还原表单' }).click();
   await expect(seconds).toHaveValue('300');
+  await expect(seconds).toHaveAccessibleDescription('占用时长：5 分钟');
   await page.reload();
   await open.click();
   await seconds.fill('380');

@@ -4,6 +4,16 @@ import { identifierPattern, type Asset, type Config } from '../src/shared';
 
 const assetIp = z.ipv4();
 
+function leaseDuration(seconds: number) {
+  if (!Number.isInteger(seconds) || seconds < 10 || seconds > 86400) return;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分钟`, remainder && `${remainder} 秒`]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function ConfigEditor({
   initial,
   stale,
@@ -36,6 +46,7 @@ export function ConfigEditor({
   useEffect(() => {
     if (confirmClose) continueEditing.current?.focus();
   }, [confirmClose]);
+  const duration = leaseDuration(config.leaseSeconds);
   const dirty = JSON.stringify(config) !== JSON.stringify(initial);
   useEffect(() => {
     if (!dirty) return;
@@ -343,19 +354,27 @@ export function ConfigEditor({
         <fieldset disabled={busy} className="config-fields">
           <legend>后台设置</legend>
           <div className="config-grid">
-            <label>
-              占用时长（秒）
-              <input
-                required
-                type="number"
-                min={10}
-                max={86400}
-                value={config.leaseSeconds}
-                onChange={(event) =>
-                  setConfig({ ...config, leaseSeconds: Number(event.target.value) })
-                }
-              />
-            </label>
+            <div>
+              <label htmlFor="lease-seconds">
+                占用时长（秒）
+                <input
+                  id="lease-seconds"
+                  aria-describedby="lease-preview"
+                  aria-invalid={!duration || undefined}
+                  required
+                  type="number"
+                  min={10}
+                  max={86400}
+                  value={config.leaseSeconds}
+                  onChange={(event) =>
+                    setConfig({ ...config, leaseSeconds: Number(event.target.value) })
+                  }
+                />
+              </label>
+              <p id="lease-preview" aria-live="polite">
+                {duration ? `占用时长：${duration}` : '请输入 10 至 86400 之间的整数秒。'}
+              </p>
+            </div>
             <label>
               每个资产的 SSH 并行上限
               <input
