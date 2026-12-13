@@ -10,6 +10,9 @@ import { Store } from './core/store.js';
 import { ToolError } from './shared.js';
 import { isStreamAction } from './actions.js';
 
+// Only the transport can establish absence. A daemon error code is not socket evidence.
+class DaemonUnavailable extends ToolError {}
+
 const rpcEnvelope = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), result: z.unknown().nonoptional() }),
   z.strictObject({
@@ -186,7 +189,7 @@ function post(action: string, args: unknown, owner: string, store: Store, option
       if (options) return fail(error);
       // Only a missing or refused socket can signal daemon startup or shutdown.
       if (!submitted && (error.code === 'ENOENT' || error.code === 'ECONNREFUSED'))
-        return fail(new ToolError('DAEMON_UNAVAILABLE', '后台未运行。'));
+        return fail(new DaemonUnavailable('DAEMON_UNAVAILABLE', '后台未运行。'));
       disconnected();
     });
     req.on('close', disconnected);
@@ -199,50 +202,56 @@ function post(action: string, args: unknown, owner: string, store: Store, option
   });
 }
 
-// Keep the readiness probe and subsequent calls on the same local store.
-export async function connectDaemon(owner = 'CLI') {
-  const store = new Store();
-  const call = (action: string, args: unknown = {}, options?: StreamOptions) =>
-    isStreamAction(action)
-      ? streamRpc(action, args, owner, options, store)
-      : rpc(action, args, owner, store);
+async function daemonReady(store: Store) {
   try {
     await rpc('list', {}, 'CLI', store);
-    return call;
-  } catch (e) {
-    if (!(e instanceof ToolError) || e.code !== 'DAEMON_UNAVAILABLE') throw e;
+    return true;
+  } catch (error) {
+    if (error instanceof DaemonUnavailable) return false;
+    throw error;
   }
+}
+async function waitForDaemon(store: Store, ready: boolean) {
+  for (let i = 0; i < 100; i++) {
+    await delay(100);
+    if ((await daemonReady(store)) === ready) return true;
+  }
+  return false;
+}
+
+function launchDaemon(store: Store) {
   const source = import.meta.url.endsWith('.ts');
   const entry = fileURLToPath(new URL(source ? './cli.ts' : './cli.js', import.meta.url));
   const log = fs.openSync(path.join(store.stateDir, 'daemon.log'), 'a', 0o600);
-  const child = spawn(process.execPath, [...(source ? ['--import', 'tsx'] : []), entry, 'serve'], {
-    detached: true,
-    stdio: ['ignore', log, log],
-  });
-  child.unref();
-  fs.closeSync(log);
-  for (let i = 0; i < 100; i++) {
-    await delay(100);
-    try {
-      await rpc('list', {}, 'CLI', store);
-      return call;
-    } catch {}
+  try {
+    spawn(process.execPath, [...(source ? ['--import', 'tsx'] : []), entry, 'serve'], {
+      detached: true,
+      stdio: ['ignore', log, log],
+    }).unref();
+  } finally {
+    fs.closeSync(log);
   }
-  throw new ToolError(
-    'DAEMON_START_FAILED',
-    '后台启动失败，请检查本机私有 daemon.log；可能端口已被占用。',
-  );
+}
+
+// Keep the readiness probe and subsequent calls on the same local store.
+export async function connectDaemon(owner = 'CLI') {
+  const store = new Store();
+  if (!(await daemonReady(store))) {
+    launchDaemon(store);
+    if (!(await waitForDaemon(store, true)))
+      throw new ToolError(
+        'DAEMON_START_FAILED',
+        '后台启动失败，请检查本机私有 daemon.log；可能端口已被占用。',
+      );
+  }
+  return (action: string, args: unknown = {}, options?: StreamOptions) =>
+    isStreamAction(action)
+      ? streamRpc(action, args, owner, options, store)
+      : rpc(action, args, owner, store);
 }
 export async function stopDaemon(store = new Store()) {
   const result = await rpc('shutdown', {}, 'CLI', store);
-  for (let i = 0; i < 100; i++) {
-    await delay(100);
-    try {
-      await rpc('list', {}, 'CLI', store);
-    } catch (e) {
-      if (e instanceof ToolError && e.code === 'DAEMON_UNAVAILABLE') return result;
-      throw e;
-    }
-  }
-  throw new ToolError('STOP_TIMEOUT', '后台停止尚未完成，请检查本机状态。');
+  if (!(await waitForDaemon(store, false)))
+    throw new ToolError('STOP_TIMEOUT', '后台停止尚未完成，请检查本机状态。');
+  return result;
 }

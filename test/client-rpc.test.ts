@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { test, type TestContext } from 'node:test';
-import { rpc } from '../src/client.js';
+import { rpc, stopDaemon } from '../src/client.js';
 import type { Store } from '../src/core/store.js';
 import { publicError, ToolError } from '../src/shared.js';
 
@@ -180,3 +180,26 @@ for (const statusCode of [200, 206, 400, 409, 413]) {
     await assert.rejects(result, safeError('INVALID_RPC_RESPONSE'));
   });
 }
+
+test('a typed daemon error does not prove the socket closed after shutdown', async (t) => {
+  const actions: string[] = [];
+  const error = { code: 'DAEMON_UNAVAILABLE', message: 'typed error' };
+  t.mock.method(http, 'request', (_options: unknown, receive: (response: EventEmitter) => void) =>
+    Object.assign(new EventEmitter(), {
+      setTimeout() {},
+      end(body: string) {
+        const { action } = JSON.parse(body);
+        actions.push(action);
+        const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {} });
+        receive(response);
+        response.emit(
+          'data',
+          JSON.stringify(action === 'shutdown' ? { ok: true, result: {} } : { ok: false, error }),
+        );
+        response.emit('end');
+      },
+    }),
+  );
+  await assert.rejects(stopDaemon({ socketPath: 'mock' } as Store), error);
+  assert.deepEqual(actions, ['shutdown', 'list']);
+});
