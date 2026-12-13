@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ToolError, type Bastion, type PortalState } from '../src/shared';
+import { ToolError, portalCodePattern, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
 
 export function PortalDialog({
@@ -22,6 +22,9 @@ export function PortalDialog({
   const [username, setUsername] = useState(portal?.username ?? bastion.username ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  const trimmedCode = code.trim();
+  const validCode = portalCodePattern.test(trimmedCode);
+  const showCodeError = code.length > 0 && !validCode;
   const [remember, setRemember] = useState(saved);
 
   async function login() {
@@ -41,9 +44,10 @@ export function PortalDialog({
   }
 
   async function submitCode() {
+    if (busy || !validCode) return;
     const result: PortalState | undefined = await perform(async () => {
       try {
-        return await call('portal_code', { bastion: bastion.id, code });
+        return await call('portal_code', { bastion: bastion.id, code: trimmedCode });
       } catch (error) {
         if (error instanceof ToolError && error.code === 'PORTAL_CODE_FAILED')
           setCode((current) => (current === code ? '' : current));
@@ -94,17 +98,25 @@ export function PortalDialog({
             <input
               value={code}
               onChange={(event) => setCode(event.target.value)}
-              inputMode="numeric"
+              aria-invalid={showCodeError}
+              aria-describedby={showCodeError ? 'portal-code-error' : undefined}
+              autoCapitalize="none"
+              spellCheck={false}
               autoComplete="one-time-code"
               placeholder="请输入手机收到的验证码"
               required
             />
           </label>
+          {showCodeError && (
+            <p className="portal-message" id="portal-code-error" role="status">
+              请输入 3 至 32 位验证码，只能包含英文字母、数字和短横线。首尾空格会自动去除。
+            </p>
+          )}
           <div className="modal-actions">
             <button type="button" disabled={busy} onClick={() => void logout(false)}>
               重新登录
             </button>
-            <button className="primary" disabled={busy || !code.trim()}>
+            <button className="primary" disabled={busy || !validCode}>
               提交验证码
             </button>
           </div>

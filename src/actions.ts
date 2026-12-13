@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { accountNamePattern, identifierPattern, connectionPattern } from './shared.js';
+import {
+  accountNamePattern,
+  identifierPattern,
+  connectionPattern,
+  portalCodePattern,
+} from './shared.js';
 
 const identifier = z.string().regex(identifierPattern);
 const asset = z.string().regex(connectionPattern).describe('连接键，如 web 或 web~logs');
@@ -109,7 +114,7 @@ export const actions = {
     password: z.string().max(4096).optional(),
     remember: z.boolean().optional(),
   }),
-  portal_code: z.object({ bastion: identifier, code: z.string().regex(/^[A-Za-z0-9-]{3,32}$/) }),
+  portal_code: z.object({ bastion: identifier, code: z.string().regex(portalCodePattern) }),
   portal_logout: z.object({ bastion: identifier }),
   sftp: z.object({
     asset: z.union([identifier, z.ipv4()]),

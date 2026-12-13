@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-for (const scenario of ['rejected', 'edited while pending', 'service unavailable']) {
+for (const scenario of [
+  'rejected',
+  'edited while pending',
+  'service unavailable',
+  'validate and trim',
+]) {
   test(`portal code: ${scenario}`, async ({ page }) => {
     const state = {
       config: {
@@ -26,8 +31,10 @@ for (const scenario of ['rejected', 'edited while pending', 'service unavailable
     const pending = Promise.withResolvers<void>();
     const error = { code: 'PORTAL_CODE_FAILED', message: '请重新输入验证码' };
     let submissions = 0;
+    let receivedCode: unknown;
     await page.route('**/api/rpc', async (route) => {
       if (route.request().postDataJSON().action !== 'portal_code') return route.abort();
+      receivedCode = route.request().postDataJSON().args.code;
       submissions++;
       await pending.promise;
       if (scenario === 'service unavailable') return route.abort();
@@ -37,7 +44,19 @@ for (const scenario of ['rejected', 'edited while pending', 'service unavailable
     await page.getByRole('button', { name: '门户待验证码' }).click();
     const input = page.getByLabel('短信验证码');
     const submit = page.getByRole('button', { name: '提交验证码' });
-    await input.fill('mock-old');
+    if (scenario === 'validate and trim') {
+      for (const invalid of ['  ', 'xy', 'mock code', 'mock!', 'x'.repeat(33)]) {
+        await input.fill(invalid);
+        await expect(input).toHaveAccessibleDescription(/3 至 32 位验证码/);
+        await expect(submit).toBeDisabled();
+        await input.press('Enter');
+      }
+      expect(submissions).toBe(0);
+      await input.fill('  mOck-7  ');
+      await expect(input).toHaveAttribute('aria-invalid', 'false');
+    } else {
+      await input.fill('mock-old');
+    }
     await submit.click();
     await expect(submit).toBeDisabled();
     if (scenario === 'edited while pending') await input.fill('mock-new');
@@ -45,7 +64,8 @@ for (const scenario of ['rejected', 'edited while pending', 'service unavailable
     await expect(page.getByRole('alert')).toContainText(
       scenario === 'service unavailable' ? '无法连接本机后台' : error.message,
     );
-    if (scenario === 'rejected') {
+    if (scenario === 'validate and trim') expect(receivedCode).toBe('mOck-7');
+    if (scenario === 'rejected' || scenario === 'validate and trim') {
       await expect(input).toHaveValue('');
       await expect(submit).toBeDisabled();
     } else {

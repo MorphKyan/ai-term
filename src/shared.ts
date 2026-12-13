@@ -5,6 +5,7 @@ export function assetOf(key: string) {
   return key.split('~', 1)[0];
 }
 
+export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
 export interface Bastion {
