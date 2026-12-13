@@ -73,6 +73,9 @@ export function fileLabel(name: string) {
     .replaceAll('␣', '\\u2423')
     .replaceAll(' ', '␣');
 }
+function pathLabel(path: string) {
+  return path.split('/').map(fileLabel).join('/');
+}
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function fileKind(type: string) {
   return type === 'file' || type === 'directory' || type === 'link' ? type : 'other';
@@ -616,7 +619,7 @@ export function FilePanel({
                 </option>
                 {recentDirs.map((item) => (
                   <option key={item} value={item}>
-                    {item.split('/').map(fileLabel).join('/')}
+                    {pathLabel(item)}
                   </option>
                 ))}
               </select>
@@ -879,12 +882,12 @@ export function FilePanel({
         {online && statusUnavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
         {edits.map((e) => (
           <div key={e.remotePath}>
-            <b>{e.remotePath}</b> · {e.status}{' '}
+            <b>{pathLabel(e.remotePath)}</b> · {e.status}{' '}
             <button
               disabled={!!busy}
               onClick={() => {
                 const warning = stopEditWarning(
-                  e.remotePath,
+                  pathLabel(e.remotePath),
                   e.status,
                   checkedAt,
                   performance.now(),
@@ -895,7 +898,7 @@ export function FilePanel({
             >
               停止同步
             </button>
-            <div>{e.file}</div>
+            <div>{pathLabel(e.file)}</div>
           </div>
         ))}
         点击「编辑」在本机打开，保存会同步到远端。释放前请等待同步完成。

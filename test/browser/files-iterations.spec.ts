@@ -1152,3 +1152,30 @@ for (const action of ['edit', 'stop'] as const) {
     },
   );
 }
+
+test('editor labels and stop warning expose direction changes but send the original path', async ({
+  page,
+  request,
+}) => {
+  const remotePath = '/sub/report\u202etxt';
+  const label = '/sub/"report\\u202etxt"';
+  const stops: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action === 'status')
+      return route.fulfill({
+        json: [{ remotePath, file: '/local/edit-report\u202etxt', status: '待同步' }],
+      });
+    if (action === 'stop') stops.push(path);
+  });
+  const footer = panel.locator('footer');
+  await expect(footer.locator('b')).toHaveText(label);
+  await expect(footer).toContainText('/local/"edit-report\\u202etxt"');
+  let warning = '';
+  page.once('dialog', (dialog) => {
+    warning = dialog.message();
+    return dialog.accept();
+  });
+  await footer.getByRole('button', { name: '停止同步' }).click();
+  expect(warning).toContain(label);
+  await expect.poll(() => stops).toEqual([remotePath]);
+});
