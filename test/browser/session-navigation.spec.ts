@@ -1,6 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 
-async function mockSessions(page: Page, keys: string[], accounts: Record<string, string> = {}) {
+async function mockSessions(
+  page: Page,
+  keys: string[],
+  accounts: Record<string, string> = {},
+  secondBastion = false,
+) {
   const ip = '192.0.2.1';
   const state = {
     config: {
@@ -23,6 +28,11 @@ async function mockSessions(page: Page, keys: string[], accounts: Record<string,
     portal: { fixture: { status: 'logged_in', url: 'https://example.invalid' } },
     portalCredentials: {},
   };
+
+  if (secondBastion) {
+    state.config.bastions.push({ id: 'backup', name: 'Fixture', host: '192.0.2.2' });
+    state.config.assets.push({ name: 'replica', ip, bastion: 'backup' });
+  }
   await page.routeWebSocket(/.*/, () => {});
   await page.route('**/api/events', (route) =>
     route.fulfill({
@@ -114,4 +124,19 @@ test('account search previews and opens the exact live account, not a prefix', a
   await expect(row).not.toContainText('reader2');
   await row.click();
   await expect(page.locator('h1')).toHaveText('demo~logs');
+});
+
+test('equal IPs and duplicate bastion names still identify the route before and after selection', async ({
+  page,
+}) => {
+  await mockSessions(page, ['demo'], {}, true);
+  await page.goto('/?asset=demo');
+  const heading = page.locator('.session-heading');
+  await expect(heading).toContainText('Fixture（fixture）');
+  await page.getByLabel('搜索资产').fill('backup');
+  const row = page.locator('.asset-body');
+  await expect(row).toContainText('Fixture（backup）');
+  await row.click();
+  await expect(heading).toContainText('Fixture（backup）');
+  await expect(heading).not.toContainText('Fixture（fixture）');
 });

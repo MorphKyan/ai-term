@@ -308,6 +308,7 @@ h2 {
   color: #526e7c;
   margin-top: 8px;
 }
+.asset-route,
 .asset-body .asset-target,
 .asset-body .asset-lease {
   overflow-wrap: anywhere;

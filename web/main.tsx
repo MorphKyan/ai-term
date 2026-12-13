@@ -430,6 +430,15 @@ function App() {
         )}
       </main>
     );
+  const routes =
+    state.config.bastions.length > 1
+      ? new Map(
+          state.config.bastions.map(({ id, name }) => [
+            id,
+            name && name !== id ? `${name}（${id}）` : id,
+          ]),
+        )
+      : undefined;
   const groups = groupSessions(state.sessions);
   const connections = groups.get(assetOf(asset)) ?? [];
   const { usedSlots, runningCount } = connectionStats(connections);
@@ -712,6 +721,11 @@ function App() {
                         ? '当前账号：' + s.connectedUsername
                         : (a.username ?? '门户自动选择')}
                     </span>
+                    {routes && (
+                      <small className="asset-route">
+                        堡垒机：{routes.get(a.bastion) ?? a.bastion}
+                      </small>
+                    )}
                     {s.asset !== a.name && <small className="asset-target">打开 {s.asset}</small>}
                     {s.lease && (
                       <small className="asset-lease">
@@ -770,6 +784,11 @@ function App() {
                 {configAsset?.ip} <span> / </span>
                 {current?.connectedUsername ?? configAsset?.username ?? '等待确定账号'}
               </p>
+              {routes && configAsset && (
+                <p className="asset-route">
+                  堡垒机：{routes.get(configAsset.bastion) ?? configAsset.bastion}
+                </p>
+              )}
             </div>
             <span className={`badge ${current?.status}`}>
               {labels[current?.status ?? 'disconnected']}
