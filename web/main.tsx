@@ -1253,6 +1253,7 @@ function App() {
                 </p>
                 <select
                   aria-label="已有连接"
+                  disabled={busy}
                   value={modal.index}
                   onChange={(e) => setModal({ ...modal, index: Number(e.target.value) })}
                 >
@@ -1271,7 +1272,7 @@ function App() {
                       perform(async () => {
                         const b = modal.choices[modal.index];
                         await call('import', { asset, socket: b.socket, name: b.name });
-                        setModal(undefined);
+                        setModal((open) => (open === modal ? undefined : open));
                       })
                     }
                   >

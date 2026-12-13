@@ -479,29 +479,41 @@ test('import choices and focus belong only to the open dialog', async ({ page, r
   await page.keyboard.press('Escape');
   await open.click();
   await expect(choices).toHaveValue('0');
-  expect(actions).toEqual(['discover', 'discover']);
+  await page.getByRole('button', { name: '导入连接', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  expect(actions).toEqual(['discover', 'discover', 'import']);
 });
 
-test('late discovery cannot replace a configuration dialog opened while waiting', async ({
-  page,
-  request,
-}) => {
-  await fixture(page, request);
-  let finish!: () => void;
-  const held = new Promise<void>((resolve) => (finish = resolve));
-  await page.route('**/api/rpc', async (route) => {
-    await held;
-    await route.fulfill({ json: { ok: true, result: [] } });
+for (const pending of ['discover', 'import']) {
+  test(`late ${pending} cannot replace or close a newer configuration dialog`, async ({
+    page,
+    request,
+  }) => {
+    await fixture(page, request);
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    await page.route('**/api/rpc', async (route) => {
+      const { action } = route.request().postDataJSON();
+      if (action === pending) await held;
+      const result =
+        action === 'discover' ? [{ name: 'first', socket: 'fixture', pane: 'abc' }] : {};
+      await route.fulfill({ json: { ok: true, result } });
+    });
+    await page.goto('/');
+    const seconds = page.getByLabel('占用时长（秒）');
+    try {
+      await page.getByRole('button', { name: '导入已有连接' }).click();
+      if (pending === 'import') {
+        await page.getByRole('button', { name: '导入连接', exact: true }).click();
+        await expect(page.getByRole('combobox', { name: '已有连接' })).toBeDisabled();
+        await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
+      }
+      await page.getByRole('button', { name: '系统配置' }).click();
+      await expect(seconds).toBeDisabled();
+    } finally {
+      finish();
+    }
+    await expect(seconds).toBeEnabled();
+    await expect(page.getByRole('combobox', { name: '已有连接' })).toHaveCount(0);
   });
-  await page.goto('/');
-  await page.getByRole('button', { name: '导入已有连接' }).click();
-  const seconds = page.getByLabel('占用时长（秒）');
-  try {
-    await page.getByRole('button', { name: '系统配置' }).click();
-    await expect(seconds).toBeDisabled();
-  } finally {
-    finish();
-  }
-  await expect(seconds).toBeEnabled();
-  await expect(page.getByRole('combobox', { name: '已有连接' })).toHaveCount(0);
-});
+}
