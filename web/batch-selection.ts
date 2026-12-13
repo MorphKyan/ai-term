@@ -12,11 +12,14 @@ export function retainEnabled(selected: string[], assets: readonly Asset[]) {
 // Batch login follows the displayed order, not the order in which boxes were checked.
 export function batchSelection(enabledNames: readonly string[], selected: readonly string[]) {
   const checked = new Set(selected);
-  const eligible = new Set(enabledNames);
+  if (!checked.size) return { checked, visibleSelection: [], hiddenSelection: [] };
+  // Index the matching checks, not every unselected asset in the inventory.
+  const visibleSelection = enabledNames.filter((name) => checked.has(name));
+  const visible = new Set(visibleSelection);
   return {
     checked,
-    visibleSelection: enabledNames.filter((name) => checked.has(name)),
-    hiddenSelection: selected.filter((name) => !eligible.has(name)),
+    visibleSelection,
+    hiddenSelection: selected.filter((name) => !visible.has(name)),
   };
 }
 
