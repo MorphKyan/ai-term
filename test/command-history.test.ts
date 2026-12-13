@@ -20,6 +20,14 @@ test('history distinguishes identical commands by requested directory alongside 
   assert.deepEqual(filterHistory(rows, 'web', 'nonzero'), [failure]);
   assert.deepEqual(filterHistory(rows, 'PWD', 'all'), rows);
   assert.deepEqual(filterHistory(rows, 'FIRST', 'all'), [base]);
+
+  const session = { ...success, executionMode: 'session' as const };
+  const subshell = { ...failure, executionMode: 'subshell' as const };
+  const mixed = [session, subshell, base];
+  assert.deepEqual(filterHistory(mixed, '', 'all', 'unspecified'), [base]);
+  assert.deepEqual(filterHistory(mixed, 'web', 'nonzero', 'session'), []);
+  assert.deepEqual(filterHistory(mixed, 'web', 'nonzero', 'subshell'), [subshell]);
+  assert.deepEqual(filterHistory(mixed, 'first', 'all', 'session'), []);
 });
 
 test('late reads cannot erase a running operation’s confirmed output loss', () => {

@@ -203,7 +203,10 @@ test('identical history entries expose their operation IDs before opening a resu
   await expect(page.locator('.result')).toHaveCount(0);
 });
 
-test('history status and text filters work together', async ({ page, request }) => {
+test('history execution environment, status and text filters work together', async ({
+  page,
+  request,
+}) => {
   const state = await workspace(page, request);
   state.operations = operations(3);
   state.operations[1].executionMode = 'session';
@@ -216,11 +219,21 @@ test('history status and text filters work together', async ({ page, request }) 
   await expect(rows.nth(0)).not.toContainText('Shell');
   await expect(rows.nth(1)).toContainText('当前 Shell');
   await expect(rows.nth(2)).toContainText('独立子 Shell');
+  const mode = page.getByLabel('执行环境');
+  await mode.selectOption('unspecified');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).not.toContainText('Shell');
+  await page.getByRole('button', { name: '清除操作筛选' }).click();
+  await expect(mode).toHaveValue('all');
+  await expect(rows).toHaveCount(3);
   await page.getByLabel('操作状态').selectOption('unknown');
   await expect(page.locator('.history > button')).toHaveCount(1);
   await page.getByLabel('筛选最近操作').fill('command 2');
   await expect(page.getByText('没有匹配的操作。')).toBeVisible();
+  await mode.selectOption('session');
   await page.getByLabel('操作状态').selectOption('nonzero');
+  await expect(rows).toHaveCount(0);
+  await mode.selectOption('subshell');
   await expect(page.locator('.history > button')).toContainText('fixture command 2');
 });
 

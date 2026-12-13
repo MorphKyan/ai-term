@@ -49,12 +49,14 @@ export function CommandPanel({
   const historySearch = useRef<HTMLInputElement>(null);
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
+  const [historyMode, setHistoryMode] = useState('all');
   const [historyLimit, setHistoryLimit] = useState(historyPageSize);
   const firstNewRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (historyLimit > historyPageSize) firstNewRow.current?.focus();
   }, [historyLimit]);
-  const history = filterHistory(operations, historyQuery, historyStatus);
+  const filtering = historyQuery || historyStatus !== 'all' || historyMode !== 'all';
+  const history = filterHistory(operations, historyQuery, historyStatus, historyMode);
   const [result, setResult] = useState<OperationResult>();
   const [copiedId, setCopiedId] = useState<string>();
   const [wrapOutput, setWrapOutput] = useState(false);
@@ -384,7 +386,22 @@ export function CommandPanel({
             <option value="unknown">结果未知</option>
           </select>
         )}
-        {operations.length > 0 && (historyQuery || historyStatus !== 'all') && (
+        {operations.length > 0 && (
+          <select
+            aria-label="执行环境"
+            value={historyMode}
+            onChange={(e) => {
+              setHistoryLimit(historyPageSize);
+              setHistoryMode(e.target.value);
+            }}
+          >
+            <option value="all">全部执行环境</option>
+            <option value="session">当前 Shell</option>
+            <option value="subshell">独立子 Shell</option>
+            <option value="unspecified">未记录执行环境</option>
+          </select>
+        )}
+        {operations.length > 0 && filtering && (
           <p>
             匹配 {history.length} / {operations.length} 条{' '}
             <button
@@ -392,6 +409,7 @@ export function CommandPanel({
               onClick={() => {
                 setHistoryQuery('');
                 setHistoryStatus('all');
+                setHistoryMode('all');
                 setHistoryLimit(historyPageSize);
                 historySearch.current?.focus();
               }}

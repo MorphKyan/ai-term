@@ -10,10 +10,12 @@ export function filterHistory(
   operations: Operation[],
   historyQuery: string,
   historyStatus: string,
+  historyMode = 'all',
 ) {
   const historyTerm = historyQuery.trim().toLowerCase();
   return operations.filter(
     (operation) =>
+      (historyMode === 'all' || (operation.executionMode ?? 'unspecified') === historyMode) &&
       (historyStatus === 'all' ||
         operation.status === historyStatus ||
         (historyStatus === 'nonzero' &&
