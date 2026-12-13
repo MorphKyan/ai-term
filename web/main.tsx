@@ -757,6 +757,14 @@ function App() {
               <div role="status">
                 另有 {hiddenSelection.length} 个已选资产被筛选隐藏，不会加入本批。
               </div>
+              <details>
+                <summary>查看隐藏的已选资产</summary>
+                <ul aria-label="隐藏的已选资产">
+                  {hiddenSelection.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              </details>
               {visibleSelection.length > 0 && (
                 <button
                   type="button"
