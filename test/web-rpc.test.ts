@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readImportChoices, readResult } from '../web/snapshot.js';
-import { call, leaseAction } from '../web/rpc.js';
+import { call, leaseAction, takeover } from '../web/rpc.js';
 
 test('web RPC does not report ambiguous or pending operations as confirmed', async (t) => {
   const error = { code: 'BUSY', message: '连接已被占用' };
@@ -121,4 +121,17 @@ test('discovery presents each importable session once, not one choice per pane',
     [{ ...first, socket: 'invalid socket' }],
   ])
     assert.throws(() => readImportChoices(invalid), /无法读取已有连接列表/);
+});
+
+test('web takeover accepts only a complete envelope with a nonblank token', async (t) => {
+  const result = { lease: { token: 'fixture' } };
+  const replies = [
+    Response.json({ ok: true, result, progress: {} }),
+    Response.json({ ok: true, result: { lease: { token: '  ' } } }),
+    Response.json({ ok: true, result: { lease: null } }),
+    Response.json({ ok: true, result }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  for (let i = 0; i < 3; i++) await assert.rejects(takeover('demo'), { code: 'INVALID_RESPONSE' });
+  assert.equal(await takeover('demo'), 'fixture');
 });

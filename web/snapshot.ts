@@ -172,6 +172,9 @@ const portalState = z.object({
   message: optionalText,
   status: z.enum(['logged_out', 'awaiting_code', 'logged_in', 'expired']),
 });
+export function isPortalState(value: unknown): value is PortalState {
+  return portalState.safeParse(value).success;
+}
 const snapshot = z.object({
   config,
   configRevision: text.check(z.regex(/^[0-9a-f]{64}$/)),

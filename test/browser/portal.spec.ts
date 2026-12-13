@@ -175,3 +175,18 @@ for (const status of ['logged_out', 'awaiting_code'] as const) {
     await expect(page.getByText('门户已登录。', { exact: true })).toHaveCount(0);
   });
 }
+
+test('an incomplete login reply does not confirm login or dismiss the form', async ({ page }) => {
+  await mockPortal(page, 'logged_out', true);
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({ json: { ok: true, result: { status: 'logged_in' } } }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: '门户未登录' }).click();
+  const username = page.getByLabel('门户用户名');
+  await username.fill('fixture');
+  await page.getByRole('button', { name: '登录门户' }).click();
+  await expect(page.getByRole('alert')).toContainText('无法确认门户状态');
+  await expect(username).toHaveValue('fixture');
+  await expect(page.getByRole('button', { name: '登录门户' })).toBeEnabled();
+});

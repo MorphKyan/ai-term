@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ToolError, portalCodePattern, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
+import { isPortalState } from './snapshot';
 
 // A configuration refresh may reuse a bastion ID for a different login destination.
 export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
@@ -21,14 +22,16 @@ export async function portalReply(
   bastion: Bastion,
   portal: PortalState | undefined,
   expectedUsername: string | undefined,
-  request: Promise<PortalState>,
+  request: Promise<unknown>,
 ) {
   const initial = portalDraftKey(bastion, portal);
   const expected = portalDraftKey(bastion, portal && { ...portal, username: expectedUsername });
   const current = () => active.current === initial || active.current === expected;
   try {
     const result = await request;
-    if (current()) return result;
+    if (!current()) return;
+    if (!isPortalState(result)) throw new Error('无法确认门户状态，请刷新后核对。');
+    return result;
   } catch (error) {
     if (current()) throw error;
   }
@@ -64,7 +67,7 @@ export function PortalDialog({
 
   const canLogin = !busy && !!username.trim() && (saved || !!password.trim());
 
-  function reply(account: string | undefined, request: Promise<PortalState>) {
+  function reply(account: string | undefined, request: Promise<unknown>) {
     return portalReply(activePortal, bastion, portal, account, request);
   }
 
