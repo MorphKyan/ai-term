@@ -103,6 +103,16 @@ export function CommandPanel({
   if (historySort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
   if (historySort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
+  const resultStatus = useRef<HTMLElement>(null);
+  const historyOrigin = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const origin = historyOrigin.current;
+    historyOrigin.current = null;
+    // Disabling the row while reading can move focus to the document body.
+    if (origin && (document.activeElement === origin || document.activeElement === document.body)) {
+      resultStatus.current?.focus();
+    }
+  }, [result]);
   const duration = result ? elapsed(result) : '';
   const endTime =
     duration && result?.finishedAt !== undefined
@@ -148,13 +158,14 @@ export function CommandPanel({
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
-  function openOperation(operation: Operation) {
+  function openOperation(operation: Operation, origin?: HTMLButtonElement) {
     return perform(async () => {
       const next = readResult(
         await call('operation_read', { operationId: operation.id }),
         asset,
         operation.id,
       );
+      historyOrigin.current = origin ?? null;
       setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
       setPollIssue(undefined);
       if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
@@ -285,7 +296,7 @@ export function CommandPanel({
         {result && (
           <div key={result.id} className="result">
             <div>
-              <strong>
+              <strong ref={resultStatus} tabIndex={-1}>
                 {labels[result.status]}
                 {executionLabel(result) && ' · ' + executionLabel(result)}
                 {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
@@ -519,7 +530,7 @@ export function CommandPanel({
             ref={index === historyLimit - historyPageSize ? firstNewRow : undefined}
             aria-pressed={result?.id === o.id}
             disabled={busy}
-            onClick={() => openOperation(o)}
+            onClick={(event) => openOperation(o, event.currentTarget)}
           >
             <span>
               {o.asset}

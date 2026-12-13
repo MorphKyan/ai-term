@@ -508,6 +508,7 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(row).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('.result pre')).toHaveText('read 3');
+  await expect(page.locator('.result strong')).toBeFocused();
   await page.getByLabel('筛选最近操作').fill('no matches');
   await collapse.press('Enter');
   await expect(page.getByLabel('命令', { exact: true })).toBeFocused();
@@ -516,6 +517,28 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(page.locator('.result')).toHaveCount(0);
   await expect(page.getByLabel('命令', { exact: true })).toHaveValue('unsubmitted draft');
   await expect(page.locator('.history > button')).toHaveCount(1);
+});
+
+test('a delayed history read respects focus moved to another control', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  await page.route('**/api/rpc', async (route) => {
+    await page.getByLabel('筛选最近操作').focus();
+    await route.fulfill({
+      json: {
+        ok: true,
+        result: { ...state.operations[0], output: 'read', cursor: 4, truncated: false },
+      },
+    });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').press('Enter');
+  await expect(page.locator('.result pre')).toHaveText('read');
+  await expect(page.getByLabel('筛选最近操作')).toBeFocused();
 });
 
 test('a failed poll preserves the last known status and offers a read-only recovery', async ({
