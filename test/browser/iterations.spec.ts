@@ -1189,3 +1189,41 @@ test('result details identify long historical commands without changing the draf
   }
   expect(actions).toEqual(['operation_read', 'operation_read']);
 });
+
+test('recover a lost reply by exact request ID, not the newest identical command', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const rows = operations(2).map((row) => ({ ...row, command: 'fixture' }));
+  state.operations = [rows[0]];
+  const actions: string[] = [];
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    actions.push(action);
+    if (action === 'subshell_exec') {
+      state.operations = [rows[0], { ...rows[1], requestId: args.requestId }];
+      return route.abort();
+    }
+    expect(args.operationId).toBe(rows[1].id);
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: { ...state.operations[1], output: 'found', cursor: 5, truncated: false },
+      },
+    });
+  });
+  await page.goto('/?asset=demo');
+  await page.getByLabel('命令', { exact: true }).fill('fixture');
+  await page.getByText('高级选项', { exact: true }).click();
+  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
+  await page.getByRole('button', { name: '执行并获取结果' }).click();
+  await expect(page.getByRole('alert')).toContainText('不要直接重跑');
+  await page.getByRole('button', { name: '重新连接' }).click();
+  const recover = page.getByRole('button', { name: '读取未确认操作 fixture-op-1' });
+  await recover.click();
+  await expect(page.locator('.result pre')).toHaveText('found');
+  await expect(recover).toBeHidden();
+  expect(actions).toEqual(['subshell_exec', 'operation_read']);
+});

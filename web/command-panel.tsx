@@ -95,8 +95,23 @@ export function CommandPanel({
       clearInterval(timer);
     };
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
+  const [unconfirmed, setUnconfirmed] = useState<string>();
+  const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
+  function openOperation(operation: Operation) {
+    return perform(async () => {
+      const next = readResult(
+        await call('operation_read', { operationId: operation.id }),
+        asset,
+        operation.id,
+      );
+      setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
+      setPollIssue(undefined);
+      if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
+    });
+  }
   async function run() {
     await perform(async () => {
+      const requestId = crypto.randomUUID();
       const uncertain = '无法确认操作结果，请先查看操作历史，不要直接重跑。';
       let response: unknown;
       try {
@@ -105,7 +120,7 @@ export function CommandPanel({
           command,
           cwd: cwd || undefined,
           leaseToken: token,
-          requestId: crypto.randomUUID(),
+          requestId,
           waitMs: 30000,
         });
       } catch (error) {
@@ -113,6 +128,7 @@ export function CommandPanel({
           error instanceof ToolError &&
           (error.code === 'SERVICE_UNREACHABLE' || error.code === 'INVALID_RESPONSE')
         ) {
+          setUnconfirmed(requestId);
           notice(error.message + uncertain);
           return;
         }
@@ -126,6 +142,7 @@ export function CommandPanel({
       try {
         setResult(readResult(response, asset));
       } catch {
+        setUnconfirmed(requestId);
         notice(uncertain);
       }
     });
@@ -184,6 +201,17 @@ export function CommandPanel({
           </label>
         </details>
         {!subshell && !token && <p>请先接管终端取得占用，再执行命令。</p>}
+        {unconfirmed && (
+          <p role="status">
+            {recovered ? (
+              <button type="button" disabled={busy} onClick={() => openOperation(recovered)}>
+                读取未确认操作 {recovered.id}
+              </button>
+            ) : (
+              '最近一次未确认的请求暂未出现在操作历史中，请勿直接重跑。'
+            )}
+          </p>
+        )}
         {result && (
           <div className="result">
             <div>
@@ -381,19 +409,7 @@ export function CommandPanel({
             ref={index === historyLimit - historyPageSize ? firstNewRow : undefined}
             aria-pressed={result?.id === o.id}
             disabled={busy}
-            onClick={() =>
-              perform(async () => {
-                const next = readResult(
-                  await call('operation_read', { operationId: o.id }),
-                  asset,
-                  o.id,
-                );
-                setResult((current) =>
-                  current?.id === next.id ? mergeSnapshot(current, next) : next,
-                );
-                setPollIssue(undefined);
-              })
-            }
+            onClick={() => openOperation(o)}
           >
             <span>
               {o.asset}
