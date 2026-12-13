@@ -59,6 +59,7 @@ export function CommandPanel({
     rememberDraft(drafts, draftKey, next);
     setDraft(next);
   }
+  const commandInput = useRef<HTMLTextAreaElement>(null);
   const historySearch = useRef<HTMLInputElement>(null);
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
@@ -164,6 +165,7 @@ export function CommandPanel({
           </span>
         </div>
         <textarea
+          ref={commandInput}
           aria-label="命令"
           value={command}
           onChange={(e) => updateDraft({ command: e.target.value })}
@@ -188,7 +190,10 @@ export function CommandPanel({
         <button
           type="button"
           disabled={busy || (!command && !cwd && !subshell)}
-          onClick={() => updateDraft(blankDraft)}
+          onClick={() => {
+            updateDraft(blankDraft);
+            commandInput.current?.focus();
+          }}
         >
           清空当前草稿
         </button>
