@@ -411,7 +411,6 @@ export function FilePanel({
     message: string;
     refreshWarning?: string;
   }>();
-  const stopAfterCurrent = useRef(false);
   const [uploadDraft, setUploadDraft] = useState<ReturnType<typeof prepareUpload>>();
   const [statusRevision, setStatusRevision] = useState(0);
   const [busy, setBusy] = useState('');
@@ -421,7 +420,7 @@ export function FilePanel({
   const pendingRefresh = useRef<() => Promise<void>>(undefined);
   const listing = useRef<AbortController>(undefined);
   const activeTransfer = useRef<AbortController>(undefined);
-  const [stopAction, setStopAction] = useState<'download' | 'batch'>();
+  const [stopAction, setStopAction] = useState<{ label: string; stop: () => void }>();
   useEffect(() => () => activeTransfer.current?.abort(), [online]);
   const request = useCallback(
     async (action: FileAction, remotePath: string, signal?: AbortSignal, file?: File) => {
@@ -566,12 +565,12 @@ export function FilePanel({
   }, [request, online, collapsed, statusRevision]);
   // perform serializes user actions. Only one transfer can own cancellation at a time.
   const transfer = useCallback(
-    (message: string, task: (signal: AbortSignal) => Promise<void>) => {
+    (message: string, task: (controller: AbortController) => Promise<void>) => {
       return perform(message, async () => {
         const controller = new AbortController();
         activeTransfer.current = controller;
         try {
-          await task(controller.signal);
+          await task(controller);
         } finally {
           activeTransfer.current = undefined;
           setStopAction(undefined);
@@ -582,8 +581,9 @@ export function FilePanel({
   );
   const download = useCallback(
     (entry: Entry) => {
-      return transfer('正在下载：' + fileLabel(entry.name), async (signal) => {
-        setStopAction('download');
+      return transfer('正在下载：' + fileLabel(entry.name), async (controller) => {
+        const { signal } = controller;
+        setStopAction({ label: '取消下载', stop: () => controller.abort() });
         try {
           await request('download', entry.path, signal);
         } catch (error) {
@@ -596,13 +596,22 @@ export function FilePanel({
   function confirmUpload() {
     if (!uploadDraft || uploadDraft.warning) return;
     const { files, destination } = uploadDraft;
-    setUploadDraft(undefined);
-    return transfer('正在上传…', async (signal) => {
+    return transfer('正在上传…', async ({ signal }) => {
+      setUploadDraft(undefined);
       setUploadResult(undefined);
       // Even an unacknowledged upload may have changed this directory.
       if (destination === listedDir.current) setListingConfirmed(false);
       const reportUpload = (message: string) => setUploadResult({ destination, message });
-      stopAfterCurrent.current = false;
+      let stopAfterCurrent = false;
+      if (files.length > 1)
+        setStopAction({
+          label: '当前文件结束后停止上传',
+          stop() {
+            stopAfterCurrent = true;
+            setStopAction(undefined);
+            setBusy('正在等待当前文件的上传结果，不再上传剩余文件。');
+          },
+        });
       let completed = 0;
       for (const { file, label, path } of files) {
         try {
@@ -610,10 +619,10 @@ export function FilePanel({
           setBusy(
             `正在上传第 ${completed + 1}/${files.length} 个文件：${label}（${size(file.size)}）`,
           );
-          setStopAction(completed + 1 < files.length ? 'batch' : undefined);
+          if (completed + 1 === files.length) setStopAction(undefined);
           await request('upload', path, signal, file);
           completed++;
-          if (stopAfterCurrent.current) break;
+          if (stopAfterCurrent) break;
         } catch (error) {
           reportUpload(
             `已确认上传 ${completed}/${files.length} 个。${label} 未确认，其余文件没有继续上传；请核对上传目标。`,
@@ -816,21 +825,9 @@ export function FilePanel({
             )
           )}
           {busy && <small role="status">{busy}</small>}
-          {stopAction === 'download' && (
-            <button type="button" onClick={() => activeTransfer.current?.abort()}>
-              取消下载
-            </button>
-          )}
-          {stopAction === 'batch' && (
-            <button
-              type="button"
-              onClick={() => {
-                stopAfterCurrent.current = true;
-                setStopAction(undefined);
-                setBusy('正在等待当前文件的上传结果，不再上传剩余文件。');
-              }}
-            >
-              当前文件结束后停止上传
+          {stopAction && (
+            <button type="button" onClick={stopAction.stop}>
+              {stopAction.label}
             </button>
           )}
           {copied?.message && <small role="status">{copied.message}</small>}
