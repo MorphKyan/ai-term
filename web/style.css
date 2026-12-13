@@ -551,9 +551,9 @@ h1 {
   cursor: pointer;
 }
 .history > button {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 15px;
   width: 100%;
   border: 0;
   border-bottom: 1px solid #e9eff2;
@@ -562,8 +562,16 @@ h1 {
   text-align: left;
   margin-top: 8px;
 }
+.history-id {
+  grid-column: 1 / -1;
+  color: #546b7b;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.history-id span {
+  font-family: monospace;
+}
 .history code {
-  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

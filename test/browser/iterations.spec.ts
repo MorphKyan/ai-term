@@ -185,6 +185,24 @@ function operations(count: number) {
   }));
 }
 
+test('identical history entries expose their operation IDs before opening a result', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const [, first, second] = operations(3);
+  state.operations = [first, { ...first, id: second.id }];
+  await page.goto('/');
+  await page.getByText('最近操作 (2)', { exact: true }).click();
+  const rows = page.locator('.history > button');
+  await expect(rows.getByText(first.id, { exact: true })).toBeVisible();
+  await expect(rows.getByText(second.id, { exact: true })).toBeVisible();
+  await page.getByLabel('筛选最近操作').fill(second.id);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(second.id);
+  await expect(page.locator('.result')).toHaveCount(0);
+});
+
 test('history status and text filters work together', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.operations = operations(3);

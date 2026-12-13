@@ -434,6 +434,9 @@ export function CommandPanel({
               {o.exitCode !== null ? ` (${o.exitCode})` : ''}
               {elapsed(o) && ' · ' + elapsed(o)}
             </span>
+            <small className="history-id">
+              操作编号：<span>{o.id}</span>
+            </small>
           </button>
         ))}
         {history.length > historyLimit && (
