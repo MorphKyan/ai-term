@@ -387,7 +387,7 @@ function App() {
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
   const assets = state?.config.assets;
   const assetName = assetOf(asset);
-  const configAsset = assets?.find((a) => a.name === assetName);
+  const configAsset = useMemo(() => assets?.find((a) => a.name === assetName), [assets, assetName]);
   useEffect(() => {
     const fallback = assets?.[0]?.name ?? '';
     if (assets && !configAsset && asset !== fallback) setAsset(fallback);
@@ -436,11 +436,23 @@ function App() {
   } = groups.get(assetName) ?? emptySessionGroup();
   const current = connections.find((s) => s.asset === asset);
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
-  const allEnabled = Boolean(assets?.length && assets.every((a) => a.enabled !== false));
-  const partiallyEnabled = !allEnabled && assets?.some((a) => a.enabled !== false);
-  const portalBastion = state?.config.bastions.find(
-    (b) => b.id === (configAsset?.bastion ?? state?.config.bastions[0]?.id),
+  const availability = useMemo(() => {
+    if (assets?.length && assets.every((a) => a.enabled !== false)) return 'all';
+    return assets?.some((a) => a.enabled !== false) ? 'partial' : 'none';
+  }, [assets]);
+  const bastions = state?.config.bastions;
+  const portalId = configAsset?.bastion ?? bastions?.[0]?.id;
+  const portalBastion = useMemo(
+    () => bastions?.find((b) => b.id === portalId),
+    [bastions, portalId],
   );
+  const showRoutes = Boolean(bastionFilter) || (bastions?.length ?? 0) > 1;
+  const routes = useMemo(() => {
+    if (!bastions || !showRoutes) return;
+    return new Map(
+      bastions.map(({ id, name }) => [id, name && name !== id ? `${name}（${id}）` : id]),
+    );
+  }, [bastions, showRoutes]);
   const draftKey = JSON.stringify([
     asset,
     configAsset?.ip,
@@ -539,15 +551,6 @@ function App() {
         {retry}
       </main>
     );
-  const routes =
-    state.config.bastions.length > 1 || bastionFilter
-      ? new Map(
-          state.config.bastions.map(({ id, name }) => [
-            id,
-            name && name !== id ? `${name}（${id}）` : id,
-          ]),
-        )
-      : undefined;
   const limit = state.config.maxSshConnections;
   const occupiedByOther = Boolean(current?.lease && !token);
   const canTakeOver =
@@ -610,8 +613,8 @@ function App() {
             </button>
           )}
           <ConnectionSwitch
-            enabled={allEnabled}
-            partial={partiallyEnabled}
+            enabled={availability === 'all'}
+            partial={availability === 'partial'}
             disabled={busy || !state.config.assets.length}
             setEnabled={setEnabled}
           />
