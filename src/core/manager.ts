@@ -775,7 +775,7 @@ export class Manager extends EventEmitter {
     if (!s.binding || !visible) return s.message ?? '等待连接';
     const binding = s.binding;
     const screen = await this.terminal.capture(binding);
-    if (this.sessions.get(name) !== s || s.binding !== binding)
+    if (this.sessions.get(name) !== s || s.binding !== binding || !terminalVisible(s.status))
       throw new ToolError('NOT_CONNECTED', '连接已变更。');
     return this.safe(s, screen);
   }
@@ -1541,8 +1541,13 @@ export class Manager extends EventEmitter {
         return this.key(args.asset, args.leaseToken, args.key);
       case 'watch': {
         const s = this.session(args.asset);
+        const { binding, status } = s;
         const screen = await this.snapshot(args.asset);
-        if (this.sessions.get(args.asset) !== s)
+        if (
+          this.sessions.get(args.asset) !== s ||
+          s.binding !== binding ||
+          terminalVisible(s.status) !== terminalVisible(status)
+        )
           throw new ToolError('NOT_CONNECTED', '连接已变更。');
         return { session: this.view(s), output: cleanOutput(screen).trimEnd().slice(-32768) };
       }

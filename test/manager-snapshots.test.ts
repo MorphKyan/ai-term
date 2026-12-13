@@ -25,41 +25,86 @@ function fixture(t: TestContext, saved: Operation[] = []) {
   return { store, manager };
 }
 
+async function terminalFixture(t: TestContext) {
+  const { manager, store } = fixture(t);
+  store.saveConfig({
+    ...store.config(),
+    assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+  });
+  const asset = 'demo~logs';
+  manager.sessions.set(asset, {
+    asset,
+    status: 'ready',
+    output: '',
+    cursor: 0,
+    extraSecrets: [],
+    binding: { asset, socket: 'mock', name: 'mock', pane: '%0' },
+    redactor: new Redactor(() => []),
+  });
+  const first = Promise.withResolvers<string>();
+  const capture = t.mock.method(manager.terminal, 'capture', async () => 'fresh screen');
+  capture.mock.mockImplementationOnce(() => first.promise);
+  const list = t.mock.method(manager, 'list');
+  const app = Fastify();
+  await app.register(websocket);
+  registerWebTerminal(app, manager);
+  await app.ready();
+  const frames: string[] = [];
+  const socket = await app.injectWS('/terminal/' + asset);
+  t.after(async () => {
+    socket.terminate();
+    await app.close();
+  });
+  socket.on('message', (data) => frames.push(JSON.parse(String(data)).text));
+  const session = manager.sessions.get(asset)!;
+  return { manager, asset, session, first, capture, list, frames, socket };
+}
+
+test(
+  'streamed output wins over a delayed reset and gets one catch-up after the burst',
+  { timeout: 5000 },
+  async (t) => {
+    const { manager, asset, first, capture, frames, socket } = await terminalFixture(t);
+    manager.emit('output', asset, 'fresh tail');
+    first.resolve('stale screen');
+    await setImmediate();
+    assert.deepEqual(frames, ['fresh tail']);
+    const caughtUp = Promise.withResolvers<void>();
+    socket.on('message', (data) => {
+      if (JSON.parse(String(data)).type === 'snapshot') caughtUp.resolve();
+    });
+    for (let i = 0; i < 128; i++) manager.emit('output', asset, String(i));
+    await caughtUp.promise;
+    assert.deepEqual(frames, [
+      'fresh tail',
+      ...Array.from({ length: 128 }, (_, i) => String(i)),
+      'fresh screen',
+    ]);
+    assert.equal(capture.mock.callCount(), 2);
+  },
+);
+
+test(
+  'watch never combines a now hidden target with previously visible output',
+  { timeout: 5000 },
+  async (t) => {
+    const { manager, asset, session, capture, first } = await terminalFixture(t);
+    const deferred = Promise.withResolvers<string>();
+    capture.mock.mockImplementationOnce(() => deferred.promise);
+    const watch = manager.call('watch', { asset });
+    session.status = 'target_closed';
+    first.resolve('superseded');
+    deferred.resolve('private old screen');
+    await assert.rejects(watch, { code: 'NOT_CONNECTED' });
+  },
+);
+
 test(
   'terminal observes one connection and discards superseded captures',
   { timeout: 5000 },
   async (t) => {
-    const { manager, store } = fixture(t);
-    store.saveConfig({
-      ...store.config(),
-      assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
-      bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
-    });
-    const asset = 'demo~logs';
-    manager.sessions.set(asset, {
-      asset,
-      status: 'ready',
-      output: '',
-      cursor: 0,
-      extraSecrets: [],
-      binding: { asset, socket: 'mock', name: 'mock', pane: '%0' },
-      redactor: new Redactor(() => []),
-    });
-    const first = Promise.withResolvers<string>();
-    const capture = t.mock.method(manager.terminal, 'capture', () => first.promise);
-    const list = t.mock.method(manager, 'list');
-    const app = Fastify();
-    await app.register(websocket);
-    registerWebTerminal(app, manager);
-    await app.ready();
-    const frames: string[] = [];
-    const socket = await app.injectWS('/terminal/' + asset);
-    t.after(async () => {
-      socket.terminate();
-      await app.close();
-    });
-    socket.on('message', (data) => frames.push(JSON.parse(String(data)).text));
-    const session = manager.sessions.get(asset)!;
+    const { manager, asset, session, first, capture, list, frames } = await terminalFixture(t);
     manager.emit('change', { asset, status: 'ready' });
     session.status = 'disconnected';
     manager.emit('change', { asset, status: session.status });

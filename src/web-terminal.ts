@@ -13,22 +13,37 @@ export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
     let awaitingPong = false;
     let wasVisible = false;
     let snapshotVersion = 0;
+    let outputVersion = 0;
+    let catchUp: NodeJS.Timeout | undefined;
     const send = (value: unknown) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(value));
     };
+    const cancelCatchUp = () => {
+      clearTimeout(catchUp);
+      catchUp = undefined;
+    };
     const sendSnapshot = async () => {
+      cancelCatchUp();
       const version = ++snapshotVersion;
+      const before = outputVersion;
       const text = await manager.snapshot(asset, (visible) => {
         wasVisible = visible;
       });
-      if (version === snapshotVersion) send({ type: 'snapshot', text });
+      if (version !== snapshotVersion) return;
+      if (before === outputVersion) return send({ type: 'snapshot', text });
+      // A reset would erase newer live output. Let the burst finish, then capture once.
+      // When backpressured the ACK handler already owns recovery.
+      if (!missed) catchUp = setTimeout(() => void sendSnapshot().catch(() => {}), 150);
     };
     const output = (name: string, text: string) => {
       if (name !== asset) return;
       if (socket.bufferedAmount > 1024 * 1024 || pending > 512 * 1024) {
+        cancelCatchUp();
         missed = true;
         return;
       }
+      outputVersion++;
+      catchUp?.refresh();
       pending += Buffer.byteLength(text);
       send({ type: 'output', text });
     };
@@ -105,6 +120,8 @@ export function registerWebTerminal(app: FastifyInstance, manager: Manager) {
       }
     });
     socket.on('close', () => {
+      snapshotVersion++;
+      cancelCatchUp();
       clearInterval(heartbeat);
       manager.off('output', output);
       manager.off('change', stateChanged);
