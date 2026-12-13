@@ -642,16 +642,22 @@ h1 {
   padding: 4px 8px;
   font-size: 11px;
 }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
+.modal-backdrop::backdrop {
   background: #132b3c66;
   backdrop-filter: blur(3px);
+}
+.modal-backdrop[open] {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  color: inherit;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 10;
 }
 .modal {
   width: 460px;

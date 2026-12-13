@@ -445,6 +445,12 @@ test('portal status opens the login form without exposing a saved password', asy
   await expect(modal.getByLabel('门户密码')).toHaveValue('');
   await expect(modal.getByRole('button', { name: '登录门户' })).toBeVisible();
   await expect(modal).toBeFocused();
+  // The workspace must stay inert even if an asynchronous action tries to restore focus.
+  await page
+    .locator('header button')
+    .first()
+    .evaluate((button: HTMLElement) => button.focus());
+  await expect(modal).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(modal.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
   await page.keyboard.press('Shift+Tab');

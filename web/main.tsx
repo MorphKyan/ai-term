@@ -93,6 +93,13 @@ function BatchReport({ batch }: { batch: Batch }) {
 }
 const BatchHistory = memo(BatchReport, dequal);
 
+// Native modality isolates the workspace and restores the opener on unmount.
+function showDialog(dialog: HTMLDialogElement | null) {
+  if (!dialog) return;
+  dialog.showModal();
+  return () => dialog.close();
+}
+
 function skipAssetShortcut(event: KeyboardEvent) {
   return event.altKey || event.ctrlKey || event.metaKey || isImeKey(event);
 }
@@ -289,15 +296,6 @@ function App() {
   const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
   const assetList = useRef<HTMLDivElement>(null);
-  const dialog = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!modal) return;
-    const launcher = document.activeElement;
-    dialog.current?.focus();
-    return () => {
-      if (launcher instanceof HTMLElement && launcher.isConnected) launcher.focus();
-    };
-  }, [modal?.kind]);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
@@ -1079,18 +1077,17 @@ function App() {
         </main>
       </div>
       {modal && (
-        <div
+        <dialog
+          ref={showDialog}
+          aria-label="配置与连接"
           className="modal-backdrop"
+          onCancel={(event) => event.preventDefault()}
           onClick={(event) => {
             if (event.target === event.currentTarget && !busy) requestClose();
           }}
         >
           <div
-            ref={dialog}
             tabIndex={-1}
-            role="dialog"
-            aria-modal="true"
-            aria-label="配置与连接"
             onKeyDown={(event) => {
               if (event.key === 'Tab') {
                 const stops = Array.from(
@@ -1204,7 +1201,7 @@ function App() {
               </>
             )}
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );
