@@ -289,13 +289,25 @@ async function main() {
     action = 'read';
     args = { asset, leaseToken, cursor };
   } else if (command === 'wait' || command === 'result') {
-    action = command === 'wait' ? 'operation_wait' : 'operation_read';
-    args = {
-      operationId: p[1],
-      leaseToken,
-      waitMs,
-      cursor,
-    };
+    const operationId = p[1];
+    if (p.length !== 2 || !actions.operation_read.shape.operationId.safeParse(operationId).success)
+      throw new ToolError('INVALID_REQUEST', `${command} 需要且仅接受一个有效的 OPERATION ID。`);
+    if (command === 'wait') {
+      if (cursor !== undefined)
+        throw new ToolError('INVALID_REQUEST', '分页读取请使用 result OPERATION --cursor N。');
+      if (!actions.operation_wait.shape.leaseToken.safeParse(leaseToken).success)
+        throw new ToolError('INVALID_REQUEST', '--lease 格式无效，请使用完整的 lease.token。');
+      action = 'operation_wait';
+      args = { operationId, waitMs, leaseToken };
+    } else {
+      if (waitMs !== undefined || leaseToken !== undefined)
+        throw new ToolError(
+          'INVALID_REQUEST',
+          '等待或续期请使用 wait OPERATION [--wait-ms N] [--lease TOKEN]。',
+        );
+      action = 'operation_read';
+      args = { operationId, cursor };
+    }
   } else if (command === 'import') {
     action = 'import';
     args = { asset, socket: v.socket, name: v.name };

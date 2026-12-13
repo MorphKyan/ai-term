@@ -175,3 +175,40 @@ test('CLI renew and release require one valid lease before reaching the daemon',
     });
   }
 });
+
+test('CLI result and wait reject ambiguous operation IDs and ignored options locally', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-operation-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const operationId = '00000000-0000-4000-8000-000000000001';
+  const other = '00000000-0000-4000-8000-000000000002';
+  for (const args of [
+    ['result', operationId, other],
+    ['wait', operationId, other],
+    ['wait'],
+    ['result', 'invalid-id'],
+    ['wait', operationId, '--cursor', '1'],
+    ['wait', operationId, '--lease', 'invalid-id'],
+    ['result', operationId, '--wait-ms', '0'],
+    ['result', operationId, '--lease', other],
+  ]) {
+    await assert.rejects(run(root, ...args), (e: Error & { stderr: string }) => {
+      assert.equal(JSON.parse(e.stderr).error.code, 'INVALID_REQUEST');
+      assert.doesNotMatch(e.stderr, /00000000|invalid-id/);
+      return true;
+    });
+    assert.deepEqual(readdirSync(root), []);
+  }
+  assert.deepEqual(JSON.parse((await run(root, 'result', operationId, '--cursor', '42')).stdout), {
+    action: 'operation_read',
+    owner: 'CLI',
+    args: { operationId, cursor: 42 },
+  });
+  assert.deepEqual(
+    JSON.parse((await run(root, 'wait', operationId, '--wait-ms', '0', '--lease', other)).stdout),
+    {
+      action: 'operation_wait',
+      owner: 'CLI',
+      args: { operationId, waitMs: 0, leaseToken: other },
+    },
+  );
+});
