@@ -12,7 +12,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge exec ASSET 'COMMAND' --lease TOKEN [--cwd DIR] [--request-id ID] [--wait-ms 30000]
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
   bastion-bridge subshell-batch ASSET --commands-file FILE [--lease TOKEN] [--request-id ID]
-  bastion-bridge list
+  bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
   bastion-bridge acquire ASSET_NAME_OR_IPV4_OR_NAME~LABEL
   bastion-bridge watch ASSET[~LABEL]
   bastion-bridge connect | reconnect | takeover | release | renew | close | confirm ASSET [--lease TOKEN]
@@ -25,6 +25,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV]]
   bastion-bridge call ACTION [--args-file FILE]
 
+list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占用者或用途；--occupied 表示存在租约。
 --wait-ms 为 0 至 60000 的十进制整数（0 立即返回）；--cursor 为非负十进制安全整数。
 输出均为 JSON。密码/验证码只能由私有文件读取，不提供命令行明文参数。
 默认流程：acquire → exec（当前 Bash 环境持续保留）→ release（保留 SSH 和环境）。
@@ -49,11 +50,20 @@ function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined)
   return result;
 }
 
+function listFlag(name: 'enabled' | 'occupied', value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (value === 'true' || value === 'false') return value === 'true';
+  throw new ToolError('INVALID_REQUEST', `--${name} 只接受 true 或 false。`);
+}
+
 async function main() {
   const { positionals: p, values: v } = parseArgs({
     allowPositionals: true,
     options: {
       help: { type: 'boolean' },
+      query: { type: 'string' },
+      enabled: { type: 'string' },
+      occupied: { type: 'string' },
       cwd: { type: 'string' },
       lease: { type: 'string' },
       'request-id': { type: 'string' },
@@ -74,6 +84,8 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
+  if (command !== 'list' && [v.query, v.enabled, v.occupied].some((value) => value !== undefined))
+    throw new ToolError('INVALID_REQUEST', '--query、--enabled 和 --occupied 仅用于 list。');
   const waitMs = numericOption('wait-ms', v['wait-ms']);
   const cursor = numericOption('cursor', v.cursor);
   if (command === 'serve') {
@@ -92,8 +104,17 @@ async function main() {
   let action: string;
   let args: any = {};
   if (command === 'start' || command === 'status') action = 'state';
-  else if (command === 'list') action = 'list';
-  else if (command === 'exec' || command === 'subshell-exec') {
+  else if (command === 'list') {
+    if (p.length > 1) throw new ToolError('INVALID_REQUEST', '请使用 list --query TEXT 搜索资产。');
+    const parsed = actions.list.safeParse({
+      query: v.query,
+      enabled: listFlag('enabled', v.enabled),
+      occupied: listFlag('occupied', v.occupied),
+    });
+    if (!parsed.success) throw new ToolError('INVALID_REQUEST', '--query 不能超过 200 个字符。');
+    action = 'list';
+    args = parsed.data;
+  } else if (command === 'exec' || command === 'subshell-exec') {
     const execution = command === 'exec' ? 'exec' : 'subshell_exec';
     if (command === 'exec' && !leaseToken)
       throw new ToolError('LEASE_REQUIRED', '请先 acquire 并传入 --lease TOKEN。');
