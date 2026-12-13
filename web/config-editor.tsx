@@ -8,6 +8,20 @@ import {
   type Config,
 } from '../src/shared';
 
+const bastionFields = [
+  ['id', '标识', true],
+  ['name', '显示名称', true],
+  ['host', '主机地址', true],
+  ['fingerprint', 'SSH 指纹（可选）', false],
+  ['portalUrl', '门户地址（可选，默认 https://主机/shterm）', false],
+] as const;
+const assetFields = [
+  ['name', '服务器名称', true],
+  ['ip', 'IP 地址', true],
+  ['username', '服务器用户名（可选）', false],
+  ['promptPattern', 'Shell 提示符正则（可选）', false],
+] as const;
+
 function leaseDuration(seconds: number) {
   if (!Number.isInteger(seconds) || seconds < 10 || seconds > 86400) return;
   const hours = Math.floor(seconds / 3600);
@@ -195,38 +209,25 @@ export function ConfigEditor({
               <fieldset key={index}>
                 <legend>堡垒机 {index + 1}</legend>
                 <div className="config-grid">
-                  {(['id', 'name', 'host', 'fingerprint', 'portalUrl'] as const).map((field) => (
+                  {bastionFields.map(([field, label, required]) => (
                     <label key={field}>
-                      {
-                        {
-                          id: '标识',
-                          name: '显示名称',
-                          host: '主机地址',
-                          fingerprint: 'SSH 指纹（可选）',
-                          portalUrl: '门户地址（可选，默认 https://主机/shterm）',
-                        }[field]
-                      }
+                      {label}
                       <input
                         autoFocus={field === 'id' && linked === null && index === links.length - 1}
                         readOnly={field === 'id' && Boolean(linked)}
                         aria-invalid={field === 'id' && idError ? true : undefined}
                         aria-describedby={field === 'id' ? hint : undefined}
-                        required={field !== 'fingerprint' && field !== 'portalUrl'}
+                        required={required}
                         placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
                         value={bastion[field] ?? ''}
-                        onChange={(event) =>
-                          setConfig({
-                            ...config,
-                            bastions: config.bastions.map((b, i) =>
-                              i === index
-                                ? {
-                                    ...b,
-                                    [field]: event.target.value || undefined,
-                                  }
-                                : b,
-                            ),
-                          })
-                        }
+                        onChange={(event) => {
+                          const bastions = config.bastions.slice();
+                          bastions[index] = {
+                            ...bastion,
+                            [field]: event.target.value || undefined,
+                          };
+                          setConfig({ ...config, bastions });
+                        }}
                       />
                     </label>
                   ))}
@@ -294,19 +295,12 @@ export function ConfigEditor({
           <fieldset>
             <legend>服务器 {assetIndex + 1}</legend>
             <div className="config-grid">
-              {(['name', 'ip', 'username', 'promptPattern'] as const).map((field) => (
+              {assetFields.map(([field, label, required]) => (
                 <label key={field}>
-                  {
-                    {
-                      name: '服务器名称',
-                      ip: 'IP 地址',
-                      username: '服务器用户名（可选）',
-                      promptPattern: 'Shell 提示符正则（可选）',
-                    }[field]
-                  }
+                  {label}
                   <input
                     ref={field === 'name' ? assetName : undefined}
-                    required={field === 'name' || field === 'ip'}
+                    required={required}
                     aria-invalid={fieldHints[field] ? true : undefined}
                     aria-describedby={fieldHints[field]}
                     value={asset[field] ?? ''}
