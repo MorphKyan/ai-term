@@ -386,6 +386,22 @@ export function FilePanel({
       clearTimeout(timer);
     };
   }, [request, online, collapsed, statusRevision]);
+  function changeEdit(action: 'edit' | 'stop', remotePath: string) {
+    return perform(action === 'edit' ? '正在打开…' : '停止中…', async () => {
+      try {
+        const result: unknown = await request(action, remotePath);
+        if (action === 'edit') {
+          if (!record(result) || typeof result.file !== 'string' || !result.file)
+            throw new Error('无法确认编辑器是否已打开，请核对编辑同步状态。');
+        } else if (!record(result) || result.ok !== true) {
+          throw new Error('无法确认同步是否已停止，请核对编辑同步状态。');
+        }
+      } finally {
+        // The server may have applied the change even if its reply was lost.
+        setStatusRevision((n) => n + 1);
+      }
+    });
+  }
   const term = filter.trim().toLowerCase();
   const visible = entries
     .filter(
@@ -797,12 +813,7 @@ export function FilePanel({
                       disabled={!!busy}
                       aria-label={'编辑 ' + fileLabel(e.name)}
                       title="打开本机编辑器，保存会同步到远端"
-                      onClick={() =>
-                        perform('正在打开…', async () => {
-                          await request('edit', e.path);
-                          setStatusRevision((n) => n + 1);
-                        })
-                      }
+                      onClick={() => changeEdit('edit', e.path)}
                     >
                       编辑
                     </button>
@@ -879,10 +890,7 @@ export function FilePanel({
                   performance.now(),
                 );
                 if (warning && !window.confirm(warning)) return;
-                void perform('停止中…', async () => {
-                  await request('stop', e.remotePath);
-                  setStatusRevision((n) => n + 1);
-                });
+                void changeEdit('stop', e.remotePath);
               }}
             >
               停止同步

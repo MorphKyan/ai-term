@@ -1125,3 +1125,30 @@ test('clearing combined file filters restores the listing locally and keeps sort
   await expect(reset).toHaveCount(0);
   expect(reads).toBe(initialReads);
 });
+
+for (const action of ['edit', 'stop'] as const) {
+  test(
+    'SFTP reconciles an unconfirmed ' + action + ' without replaying it',
+    async ({ page, request }) => {
+      const writes: string[] = [];
+      const panel = await files(page, request, (route, kind, path) => {
+        if (kind === 'status') {
+          const active = action === 'edit' ? writes.length > 0 : writes.length === 0;
+          return route.fulfill({
+            json: active ? [{ remotePath: '/alpha.txt', file: 'fixture', status: '监听中' }] : [],
+          });
+        }
+        if (kind === action) {
+          writes.push(path);
+          return route.fulfill({ json: action === 'edit' ? { file: '' } : { ok: false } });
+        }
+      });
+      const stop = panel.getByRole('button', { name: '停止同步' });
+      if (action === 'edit') await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
+      else await stop.click();
+      await expect(panel.getByRole('alert')).toContainText('无法确认');
+      await expect(stop).toHaveCount(action === 'edit' ? 1 : 0);
+      expect(writes).toEqual(['/alpha.txt']);
+    },
+  );
+}
