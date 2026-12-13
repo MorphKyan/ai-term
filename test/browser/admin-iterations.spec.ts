@@ -274,3 +274,20 @@ for (const field of ['sessions', 'operations', 'batches', 'assets', 'portal'] as
     },
   );
 }
+
+test('continuing after Escape returns keyboard input to the edited field', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const ip = page.getByLabel('IP 地址');
+  await ip.fill('192.0.2.9');
+  await ip.press('Escape');
+  await expect(page.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(ip).toBeFocused();
+  await page.keyboard.type('8');
+  await expect(ip).toHaveValue('192.0.2.98');
+});

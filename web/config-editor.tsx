@@ -25,6 +25,8 @@ export function ConfigEditor({
     initial.bastions.map((b) => b.id),
   );
   const form = useRef<HTMLFormElement>(null);
+  const lastField = useRef<HTMLInputElement | HTMLSelectElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const continueEditing = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (confirmClose) continueEditing.current?.focus();
@@ -55,6 +57,10 @@ export function ConfigEditor({
   return (
     <form
       ref={form}
+      onFocus={({ target }) => {
+        if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
+          lastField.current = target;
+      }}
       onSubmit={async (event) => {
         event.preventDefault();
         setError('');
@@ -302,7 +308,17 @@ export function ConfigEditor({
           <button type="button" disabled={busy} onClick={close}>
             不保存
           </button>
-          <button ref={continueEditing} type="button" onClick={() => setConfirmClose(false)}>
+          <button
+            ref={continueEditing}
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setConfirmClose(false);
+              // The edited field may have been removed from the draft.
+              const field = lastField.current;
+              (field?.isConnected ? field : cancel.current)?.focus();
+            }}
+          >
             继续编辑
           </button>
         </div>
@@ -321,7 +337,7 @@ export function ConfigEditor({
         >
           还原表单
         </button>
-        <button type="button" disabled={busy} onClick={dismiss}>
+        <button ref={cancel} type="button" disabled={busy} onClick={dismiss}>
           取消
         </button>
         <button className="primary" disabled={busy}>
