@@ -706,3 +706,29 @@ test('refresh after failed SFTP navigation keeps the editable destination', asyn
   await path.press('Escape');
   await expect(path).toHaveValue('/');
 });
+
+test('SFTP rejects partial binary responses but allows complete zero-byte files', async ({
+  page,
+  request,
+}) => {
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'download') return;
+    const contentType = 'application/octet-stream';
+    return path === '/alpha.txt'
+      ? route.fulfill({
+          status: 206,
+          headers: { 'Content-Range': 'bytes 0-0/10' },
+          contentType,
+          body: 'a',
+        })
+      : route.fulfill({ status: 200, contentType, body: '' });
+  });
+  await panel.getByRole('button', { name: '下载 alpha.txt' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('未收到有效文件，请检查连接后重试。');
+  const downloaded = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '下载 omega.txt' }).click();
+  expect(await (await downloaded).failure()).toBeNull();
+  expect(downloads).toEqual(['omega.txt']);
+});

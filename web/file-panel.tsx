@@ -151,8 +151,10 @@ export function FilePanel({
       }
       if (action === 'download') {
         if (
+          res.status !== 200 ||
+          res.headers.has('content-range') ||
           res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
-          'application/octet-stream'
+            'application/octet-stream'
         ) {
           throw new Error('未收到有效文件，请检查连接后重试。');
         }
