@@ -705,6 +705,33 @@ test('copy a child directory path without navigating or consuming a draft', asyn
   expect(actions).toEqual(['list']);
 });
 
+test('retry reads the failed SFTP destination without consuming newer typing', async ({
+  page,
+  request,
+}) => {
+  const paths: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    paths.push(path);
+    if (paths.length === 2)
+      return route.fulfill({ status: 503, json: { error: { message: '暂时不可用' } } });
+  });
+  const path = panel.getByLabel('远程目录');
+  await path.fill('./nested');
+  await path.press('Enter');
+  const retry = panel.getByRole('button', { name: '重试读取目录：/nested' });
+  await expect(retry).toBeVisible();
+  await expect(panel.getByRole('button', { name: '编辑 alpha.txt' })).toBeVisible();
+  await path.fill('/draft');
+  await retry.click();
+  await expect(panel.getByText('空目录')).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await expect(path).toHaveValue('/draft');
+  await path.press('Escape');
+  await expect(path).toHaveValue('/nested');
+  expect(paths).toEqual(['/', '/nested', '/nested']);
+});
+
 test('refresh after failed SFTP navigation keeps the editable destination', async ({
   page,
   request,

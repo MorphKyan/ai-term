@@ -112,6 +112,7 @@ export function FilePanel({
   }, [rowLimit]);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
+  const [failedList, setFailedList] = useState<{ target: string; draft?: symbol }>();
   const [copyMessage, setCopyMessage] = useState('');
   const copyRevision = useRef(0);
   async function copyPath(value: string, success: string, failure: string) {
@@ -201,6 +202,7 @@ export function FilePanel({
     actionPending.current = true;
     setBusy(message);
     setError('');
+    setFailedList(undefined);
     try {
       let next: (() => Promise<void>) | undefined = task;
       while (next) {
@@ -240,7 +242,10 @@ export function FilePanel({
       } catch (error) {
         // Keep failed destinations editable. A cancelled visit instead resumes the
         // last confirmed directory on reconnect, unless the user typed a newer draft.
-        if (!signal.aborted) throw error;
+        if (!signal.aborted) {
+          setFailedList({ target: normalized, draft: submittedDraft });
+          throw error;
+        }
       }
       if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
       if (signal.aborted || !items) return;
@@ -696,6 +701,15 @@ export function FilePanel({
         </>
       )}
       {error && <small role="alert">{error}</small>}
+      {online && !busy && error && failedList && (
+        <button
+          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          title={failedList.target}
+          onClick={() => perform('正在读取目录…', () => list(failedList.target, failedList.draft))}
+        >
+          重试读取目录：{failedList.target}
+        </button>
+      )}
       <footer>
         {online && statusUnavailable && <p role="status">暂时无法确认编辑同步状态。</p>}
         {edits.map((e) => (
