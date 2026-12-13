@@ -4,7 +4,12 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Asset, Config, Binding, Operation } from '../shared.js';
-import { ToolError, accountNamePattern, identifierPattern } from '../shared.js';
+import {
+  ToolError,
+  accountNamePattern,
+  identifierPattern,
+  indexAssetIdentities,
+} from '../shared.js';
 
 export function findAsset(assets: Asset[], nameOrIp: string): Asset {
   const named = assets.find((asset) => asset.name === nameOrIp);
@@ -59,13 +64,12 @@ export const configSchema = z
     port: z.number().int().min(1024).max(65535),
   })
   .superRefine((c, ctx) => {
-    if (
-      new Set(c.assets.map((a) => a.name)).size !== c.assets.length ||
-      new Set(c.bastions.map((b) => b.id)).size !== c.bastions.length
-    )
+    const bastionIds = new Set(c.bastions.map((b) => b.id));
+    const { names, connections } = indexAssetIdentities(c.assets);
+    if (names.size !== c.assets.length || bastionIds.size !== c.bastions.length)
       ctx.addIssue({ code: 'custom', message: 'Names must be unique.' });
     for (const a of c.assets) {
-      if (!c.bastions.some((b) => b.id === a.bastion))
+      if (!bastionIds.has(a.bastion))
         ctx.addIssue({ code: 'custom', message: `Unknown bastion for ${a.name}.` });
       if (a.promptPattern)
         try {
@@ -82,8 +86,7 @@ export const configSchema = z
         } catch {
           ctx.addIssue({ code: 'custom', message: `Invalid portal URL for ${b.id}.` });
         }
-    const keys = c.assets.map((a) => `${a.bastion}:${a.ip}:${a.username ?? ''}`);
-    if (new Set(keys).size !== keys.length)
+    if (connections.size !== c.assets.length)
       ctx.addIssue({
         code: 'custom',
         message: 'Duplicate asset connection identities are not allowed.',

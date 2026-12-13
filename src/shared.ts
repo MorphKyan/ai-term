@@ -30,6 +30,23 @@ export interface Asset {
   promptPattern?: string;
   enabled?: boolean;
 }
+
+export function assetIdentity({ bastion, ip, username }: Asset) {
+  return `${bastion}:${ip}:${username ?? ''}`;
+}
+
+export function indexAssetIdentities(assets: Asset[], exceptIndex?: number) {
+  const names = new Set<string>();
+  const connections = new Map<string, Asset>();
+  assets.forEach((asset, index) => {
+    if (index === exceptIndex) return;
+    names.add(asset.name);
+    const key = assetIdentity(asset);
+    if (!connections.has(key)) connections.set(key, asset);
+  });
+  return { names, connections };
+}
+
 export interface Config {
   bastions: Bastion[];
   assets: Asset[];

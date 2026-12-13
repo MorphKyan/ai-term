@@ -1,6 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
 import { assetIp } from './snapshot';
-import { identifierPattern, type Asset, type Config } from '../src/shared';
+import {
+  assetIdentity,
+  identifierPattern,
+  indexAssetIdentities,
+  type Asset,
+  type Config,
+} from '../src/shared';
 
 function leaseDuration(seconds: number) {
   if (!Number.isInteger(seconds) || seconds < 10 || seconds > 86400) return;
@@ -52,6 +58,9 @@ export function ConfigEditor({
   const { assets, ...settings } = initial;
   const originalAsset = assetIndex === undefined ? undefined : assets[assetIndex];
   const [draft, setDraft] = useState(originalAsset);
+  const [others] = useState(() =>
+    assetIndex === undefined ? undefined : indexAssetIdentities(assets, assetIndex),
+  );
   const [config, setConfig] = useState(settings);
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
@@ -105,21 +114,12 @@ export function ConfigEditor({
     if (!asset?.name) return;
     if (!identifierPattern.test(asset.name))
       return '服务器名称限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
-    if (assets.some((other, i) => i !== assetIndex && other.name === asset.name))
-      return '已有同名资产，请改用不同的名称。';
+    if (others?.names.has(asset.name)) return '已有同名资产，请改用不同的名称。';
   }
   const invalidName = nameError();
   // Match the store's z.ipv4() rule; leave empty addresses to native required validation.
   const invalidIp = Boolean(asset?.ip && !assetIp.safeParse(asset.ip).success);
-  const duplicateConnection =
-    asset &&
-    assets.find(
-      (other, index) =>
-        index !== assetIndex &&
-        other.bastion === asset.bastion &&
-        other.ip === asset.ip &&
-        (other.username ?? '') === (asset.username ?? ''),
-    );
+  const duplicateConnection = asset && !invalidIp && others?.connections.get(assetIdentity(asset));
   const connectionHint = duplicateConnection ? 'duplicate-connection' : undefined;
   const fieldHints: Partial<Record<keyof Asset, string>> = {
     name: invalidName ? 'invalid-asset-name' : undefined,

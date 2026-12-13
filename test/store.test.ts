@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Store } from '../src/core/store.js';
+import { Store, configSchema } from '../src/core/store.js';
 
 test('new stores start empty and preserve existing private configuration', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-store-'));
@@ -21,5 +21,34 @@ test('new stores start empty and preserve existing private configuration', (t) =
   assert.deepEqual(
     fs.readFileSync(path.join(store.configDir, 'credentials.json')),
     credentialsBefore,
+  );
+});
+
+test('configuration identity matches the editor and reports all conflicts in order', () => {
+  const bastion = { id: 'constructor', name: 'Test', host: 'example.test' };
+  const asset = { name: 'demo', bastion: bastion.id, ip: '192.0.2.1' };
+  const config = {
+    bastions: [bastion, { ...bastion, id: 'backup' }],
+    assets: [
+      asset,
+      { ...asset, name: 'second', username: 'other' },
+      { ...asset, name: 'third', bastion: 'backup' },
+    ],
+    port: 8765,
+    leaseSeconds: 300,
+  };
+  assert.ok(configSchema.safeParse(config).success);
+  const result = configSchema.safeParse({
+    ...config,
+    assets: [asset, { ...asset, name: 'copy' }, { ...asset, bastion: 'missing' }],
+  });
+  assert.ok(!result.success);
+  assert.deepEqual(
+    result.error.issues.map((issue) => issue.message),
+    [
+      'Names must be unique.',
+      'Unknown bastion for demo.',
+      'Duplicate asset connection identities are not allowed.',
+    ],
   );
 });
