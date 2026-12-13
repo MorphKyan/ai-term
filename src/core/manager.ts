@@ -1036,42 +1036,49 @@ export class Manager extends EventEmitter {
     id: string,
     cursor: number,
     maxBytes: number,
-    secrets?: string[],
+    context: { scratch?: Buffer; secrets?: string[] } = {},
   ): OperationResult {
     const o = this.operation(id);
     const file = this.store.outputPath(id);
-    let buf = Buffer.alloc(0);
+    let output = '';
     let total = 0;
+    let bytes = 0;
     if (fs.existsSync(file)) {
       const fd = fs.openSync(file, 'r');
       try {
         total = fs.fstatSync(fd).size;
         cursor = Math.max(0, Math.min(total, cursor));
-        buf = Buffer.alloc(Math.min(Math.max(1, Math.min(maxBytes, 1024 * 1024)), total - cursor));
-        fs.readSync(fd, buf, 0, buf.length, cursor);
-        if (cursor + buf.length < total) {
-          let end = buf.length;
-          while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
-          if (end > 0 && buf[end - 1] >= 0xc0) end--;
-          if (end > 0) buf = buf.subarray(0, end);
+        const length = Math.min(Math.max(1, Math.min(maxBytes, 1024 * 1024)), total - cursor);
+        if (length) {
+          if (!context.scratch || context.scratch.length < length)
+            context.scratch = Buffer.alloc(length);
+          const buf = context.scratch;
+          bytes = fs.readSync(fd, buf, 0, length, cursor);
+          if (cursor + bytes < total) {
+            let end = bytes;
+            while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
+            if (end > 0 && buf[end - 1] >= 0xc0) end--;
+            if (end > 0) bytes = end;
+          }
+          output = buf.toString('utf8', 0, bytes);
         }
       } finally {
         fs.closeSync(fd);
       }
     }
-    // A batch is one synchronous read. Never retain this snapshot across requests.
-    secrets ??= Object.values(this.store.credentials()).map((c) => c.password);
+    // A batch is one synchronous read. Neither buffer nor secrets survive this request.
+    context.secrets ??= Object.values(this.store.credentials()).map((c) => c.password);
     const result: OperationResult = {
       ...publicOperation(o),
-      output: cleanOutput(redact(buf.toString('utf8'), secrets)),
-      cursor: cursor + buf.length,
+      output: cleanOutput(redact(output, context.secrets)),
+      cursor: cursor + bytes,
       totalBytes: total,
-      truncated: cursor + buf.length < total,
+      truncated: cursor + bytes < total,
     };
     if (o.kind === 'batch') {
       const steps = o.steps ?? [];
       const perStep = Math.max(16, Math.floor(65536 / Math.max(1, steps.length)));
-      result.results = steps.map((step) => this.readResult(step, 0, perStep, secrets));
+      result.results = steps.map((step) => this.readResult(step, 0, perStep, context));
     }
     return result;
   }

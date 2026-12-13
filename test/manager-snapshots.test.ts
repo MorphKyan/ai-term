@@ -508,6 +508,32 @@ test('a batch read shares one redaction snapshot but later reads use the latest 
   assert.equal(reads, 2);
 });
 
+test('batch history honors actual read lengths without exposing the previous step', (t) => {
+  const batch = { ...operation(1), kind: 'batch' as const, steps: ['2', '3', '4'] };
+  const { store, manager } = fixture(t, [batch, operation(2), operation(3), operation(4)]);
+  fs.writeFileSync(store.outputPath('2'), 'previous-step');
+  fs.writeFileSync(store.outputPath('3'), 'current');
+  fs.writeFileSync(store.outputPath('4'), '');
+  store.credentials = () => ({});
+  const read = fs.readSync;
+  t.mock.method(
+    fs,
+    'readSync',
+    (fd: number, buf: Buffer, offset: number, length: number, position: number) =>
+      read(fd, buf, offset, length === 7 ? 3 : length, position),
+  );
+  const result = manager.result(batch.id);
+  assert.deepEqual(
+    result.results?.map((r) => [r.output, r.cursor, r.totalBytes, r.truncated]),
+    [
+      ['previous-step', 13, 13, false],
+      ['cur', 3, 7, true],
+      ['', 0, 0, false],
+    ],
+  );
+  assert.equal(manager.result('3', 3).output, 'rent');
+});
+
 test('read-only waits observe the requested completion or timeout without lease timers', async (t) => {
   const { manager, store } = fixture(t, [operation(1)]);
   const op = manager.operations.get('1')!;
