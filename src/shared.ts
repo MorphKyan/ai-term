@@ -6,6 +6,7 @@ export function assetOf(key: string) {
   return separator === -1 ? key : key.slice(0, separator);
 }
 
+export const configRevisionPattern = /^[0-9a-f]{64}$/;
 export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
@@ -229,6 +230,17 @@ export interface Batch {
   status: (typeof batchStatuses)[number];
   results: { asset: string; outcome: string }[];
 }
+
+export interface WorkspaceSnapshot {
+  config: Config;
+  configRevision: string;
+  sessions: SessionView[];
+  batches: Batch[];
+  operations: Operation[];
+  portal: Record<string, PortalState>;
+  portalCredentials: Record<string, boolean>;
+}
+
 export function batchActive(batch: Batch) {
   return batch.status === 'running' || batch.status === 'paused';
 }

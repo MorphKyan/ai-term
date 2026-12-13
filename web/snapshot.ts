@@ -2,6 +2,7 @@ import { dequal } from 'dequal/lite';
 import * as z from 'zod/mini';
 import {
   batchStatuses,
+  configRevisionPattern,
   connectionPattern,
   executionModes,
   identifierPattern,
@@ -10,24 +11,12 @@ import {
   portalStatuses,
   sessionStatuses,
   settingLimits,
-  type Batch,
   type Binding,
+  type WorkspaceSnapshot,
   type Config,
-  type Operation,
   type OperationResult,
   type PortalState,
-  type SessionView,
 } from '../src/shared';
-
-type Snapshot = {
-  config: Config;
-  configRevision: string;
-  sessions: SessionView[];
-  batches: Batch[];
-  operations: Operation[];
-  portal: Record<string, PortalState>;
-  portalCredentials: Record<string, boolean>;
-};
 
 export const assetIp = z.ipv4();
 const text = z.string();
@@ -181,15 +170,14 @@ export function isPortalState(value: unknown): value is PortalState {
 }
 const snapshot = z.object({
   config,
-  configRevision: text.check(z.regex(/^[0-9a-f]{64}$/)),
+  configRevision: text.check(z.regex(configRevisionPattern)),
   sessions: z.array(session),
   operations: z.array(operation),
   batches: z.array(batch),
   portal: z.record(name, portalState),
   portalCredentials: z.record(name, z.boolean()),
-}) satisfies z.ZodMiniType<Snapshot>;
-export type { Snapshot };
-export function parseSnapshot(value: unknown): Snapshot | undefined {
+}) satisfies z.ZodMiniType<WorkspaceSnapshot>;
+export function parseSnapshot(value: unknown): WorkspaceSnapshot | undefined {
   const parsed = snapshot.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
@@ -206,7 +194,10 @@ function reconcileConfig(current: Config, next: Config) {
 
 // Keep validated metadata stable across unrelated events. A revision alone says
 // nothing about sessions, and even the config must match before we reuse it.
-export function reconcileWorkspace(current: Snapshot | undefined, next: Snapshot) {
+export function reconcileWorkspace(
+  current: WorkspaceSnapshot | undefined,
+  next: WorkspaceSnapshot,
+) {
   if (!current) return next;
   return {
     ...next,

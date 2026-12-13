@@ -5,6 +5,7 @@ import {
   commandCwdLimit,
   identifierPattern,
   connectionPattern,
+  configRevisionPattern,
   portalCodePattern,
 } from './shared.js';
 
@@ -61,7 +62,7 @@ export const actions = {
   state: z.object({}),
   config_save: z.object({
     config: z.unknown(),
-    expectedRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    expectedRevision: z.string().regex(configRevisionPattern),
   }),
   list: z.object({
     query: z

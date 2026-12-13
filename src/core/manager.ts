@@ -14,6 +14,7 @@ import type {
   OperationResult,
   Batch,
   ExecutionMode,
+  WorkspaceSnapshot,
 } from '../shared.js';
 import {
   ToolError,
@@ -1455,7 +1456,7 @@ export class Manager extends EventEmitter {
       this.change();
     }
   }
-  state() {
+  state(): WorkspaceSnapshot & { webUrl: string } {
     const config = this.store.config();
     const credentials = this.store.credentials();
     return {

@@ -8,6 +8,7 @@ import { registerWebTerminal } from '../src/web-terminal.js';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { parseSnapshot } from '../web/snapshot.js';
 import type { Operation } from '../src/shared.js';
 import { Manager } from '../src/core/manager.js';
 import { Redactor } from '../src/core/redactor.js';
@@ -24,6 +25,17 @@ function fixture(t: TestContext, saved: Operation[] = []) {
   });
   return { store, manager };
 }
+
+test('daemon snapshots parse in the browser without retaining server-only fields', (t) => {
+  const { manager } = fixture(t, [operation(1)]);
+  const { webUrl, ...workspace } = manager.state();
+  assert.deepEqual(
+    parseSnapshot(JSON.parse(JSON.stringify({ ...workspace, webUrl }))),
+    JSON.parse(JSON.stringify(workspace)),
+  );
+  for (const configRevision of ['', 'a'.repeat(63), 'Z'.repeat(64)])
+    assert.equal(parseSnapshot({ ...workspace, configRevision }), undefined);
+});
 
 async function terminalFixture(t: TestContext) {
   const { manager, store } = fixture(t);

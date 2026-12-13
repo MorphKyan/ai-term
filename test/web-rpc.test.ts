@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  readImportChoices,
-  readResult,
-  reconcileWorkspace,
-  type Snapshot,
-} from '../web/snapshot.js';
+import { readImportChoices, readResult, reconcileWorkspace } from '../web/snapshot.js';
+import type { WorkspaceSnapshot } from '../src/shared.js';
 import { call, leaseAction, takeover } from '../web/rpc.js';
 
 test('web RPC does not report ambiguous or pending operations as confirmed', async (t) => {
@@ -189,7 +185,7 @@ test('web takeover accepts only a complete envelope with a nonblank token', asyn
 });
 
 test('fresh metadata reuses only unchanged workspace sections, never just a matching revision', () => {
-  const state: Snapshot = {
+  const state: WorkspaceSnapshot = {
     config: { bastions: [], assets: [], leaseSeconds: 300, maxSshConnections: 1, port: 8766 },
     configRevision: '0'.repeat(64),
     sessions: [
