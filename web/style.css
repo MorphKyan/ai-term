@@ -540,7 +540,20 @@ h1 {
 .last-script summary {
   cursor: pointer;
 }
+.output-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.output-search input {
+  flex: 1 1 230px;
+  min-width: 0;
+}
 .result pre {
+  position: relative;
   white-space: pre;
 }
 .last-script pre,

@@ -1612,3 +1612,37 @@ test('jump between loaded output edges without fetching a truncated page', async
   expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
   expect(reads).toBe(1);
 });
+
+test('find literal text only in loaded output and navigate without reading more', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(1);
+  const output = 'first [.*]\n' + 'log entry\n'.repeat(200) + 'last [.*]';
+  const result = { ...state.operations[0], output, cursor: output.length, truncated: true };
+  let reads = 0;
+  await page.route('**/api/rpc', (route) => {
+    reads++;
+    return route.fulfill({ json: { ok: true, result } });
+  });
+  await page.goto('/');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  const log = page.getByRole('region', { name: '操作输出' });
+  const search = page.getByRole('searchbox', { name: '查找已加载输出' });
+  await search.fill('[.*]');
+  await expect(log.locator('mark')).toHaveText('[.*]');
+  await expect(page.getByRole('button', { name: '上一个匹配' })).toBeDisabled();
+  await search.press('Enter');
+  await expect(page.getByRole('button', { name: '下一个匹配' })).toBeDisabled();
+  expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await search.press('Shift+Enter');
+  expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+  await search.fill('absent');
+  await expect(page.getByText('已加载输出中未找到匹配。')).toBeVisible();
+  await search.fill('');
+  await expect(log.locator('mark')).toHaveCount(0);
+  expect(await log.textContent()).toBe(output);
+  expect(reads).toBe(1);
+});

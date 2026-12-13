@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   commandLimit,
   commandCwdLimit,
@@ -12,6 +12,7 @@ import {
   elapsedMs,
   executionLabel,
   filterHistory,
+  findOutput,
   historyExitCodes,
   type HistoryField,
   historyTime,
@@ -47,6 +48,19 @@ function CopyResult({ text, label, feedback }: { text: string; label: string; fe
 
 function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
   const region = useRef<HTMLPreElement>(null);
+  const highlight = useRef<HTMLElement>(null);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
+  const match = useMemo(() => findOutput(output, query, selected), [output, query, selected]);
+  useLayoutEffect(() => {
+    const el = region.current;
+    const mark = highlight.current;
+    if (!el || !mark) return;
+    // Scroll only the log, keeping the search field and page in place.
+    el.scrollTop = mark.offsetTop - el.clientHeight / 2;
+    el.scrollLeft = mark.offsetLeft - el.clientWidth / 2;
+  }, [match?.at, query, wrap]);
+
   const [scrollable, setScrollable] = useState(false);
   useLayoutEffect(() => {
     const el = region.current!;
@@ -72,6 +86,46 @@ function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
           </button>
         </>
       )}
+      {output && (
+        <section className="output-search">
+          <input
+            type="search"
+            aria-label="查找已加载输出"
+            placeholder="查找已加载输出（区分大小写）"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing || !match) return;
+              event.preventDefault();
+              const target = event.shiftKey ? match.previous : match.next;
+              if (target >= 0) setSelected(target);
+            }}
+          />
+          {match ? (
+            <>
+              <button
+                type="button"
+                disabled={match.previous < 0}
+                onClick={() => setSelected(match.previous)}
+              >
+                上一个匹配
+              </button>
+              <button
+                type="button"
+                disabled={match.next < 0}
+                onClick={() => setSelected(match.next)}
+              >
+                下一个匹配
+              </button>
+            </>
+          ) : (
+            query && <span role="status">已加载输出中未找到匹配。</span>
+          )}
+        </section>
+      )}
       <pre
         ref={region}
         role="region"
@@ -79,7 +133,15 @@ function LoadedOutput({ output, wrap }: { output: string; wrap: boolean }) {
         tabIndex={0}
         className={wrap ? 'wrap-output' : undefined}
       >
-        {output || '（暂无输出）'}
+        {match ? (
+          <>
+            {output.slice(0, match.at)}
+            <mark ref={highlight}>{query}</mark>
+            {output.slice(match.at + query.length)}
+          </>
+        ) : (
+          output || '（暂无输出）'
+        )}
       </pre>
     </>
   );

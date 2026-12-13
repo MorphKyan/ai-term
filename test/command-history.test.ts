@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { Operation } from '../src/shared.js';
 import {
   commandPreview,
+  findOutput,
   historyExitCodes,
   filterHistory,
   historyTime,
@@ -181,4 +182,17 @@ test('history search reveals a hidden match without expanding the entire command
   const snippet = commandPreview(unicode, 'target');
   assert.ok(snippet.includes('TARGET'));
   assert.equal(Buffer.from(snippet).toString(), snippet);
+});
+
+test('loaded output search is literal, bounded, and follows appended text', () => {
+  const log = '😀[.*] end [.';
+  assert.deepEqual(findOutput(log, '[.*]'), { at: 2, previous: -1, next: -1 });
+  const more = log + '*]';
+  assert.deepEqual(findOutput(more, '[.*]', 2), { at: 2, previous: -1, next: 11 });
+  assert.deepEqual(findOutput(more, '[.*]', 11), { at: 11, previous: 2, next: -1 });
+  assert.deepEqual(findOutput(log, '[.*]', 11), findOutput(log, '[.*]'));
+  assert.deepEqual(findOutput('aaaa', 'aa', 1), { at: 1, previous: 0, next: 2 });
+  assert.equal(findOutput(log, ''), undefined);
+  assert.equal(findOutput(log, 'END'), undefined);
+  assert.equal(findOutput(log, ' end ')?.at, 6);
 });

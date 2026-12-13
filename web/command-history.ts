@@ -126,3 +126,15 @@ export function mergeSnapshot(previous: OperationResult, next: OperationResult):
     truncated: prefix.truncated || totalBytes > prefix.cursor,
   };
 }
+
+// Keep just the neighboring offsets, even for millions of repeated log characters.
+export function findOutput(output: string, query: string, selected = 0) {
+  if (!query) return;
+  const at = output.startsWith(query, selected) ? selected : output.indexOf(query);
+  if (at < 0) return;
+  return {
+    at,
+    previous: at === 0 ? -1 : output.lastIndexOf(query, at - 1),
+    next: output.indexOf(query, at + 1),
+  };
+}
