@@ -1,27 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolError, type Operation, type OperationResult } from '../src/shared';
-import { executionLabel, filterHistory } from './command-history';
+import { executionLabel, filterHistory, mergeSnapshot } from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
 import { pendingConnection, readResult } from './snapshot';
 
-function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
-  // Status, loaded prefix and file size can advance independently when reads race a poll.
-  const status = previous.status !== 'running' && next.status === 'running' ? previous : next;
-  const prefix =
-    next.cursor > previous.cursor || (next.cursor === previous.cursor && status === next)
-      ? next
-      : previous;
-  const totalBytes = Math.max(previous.totalBytes ?? 0, next.totalBytes ?? 0, prefix.cursor);
-  return {
-    ...status,
-    output: prefix.output,
-    cursor: prefix.cursor,
-    totalBytes,
-    truncated: prefix.truncated || totalBytes > prefix.cursor,
-  };
-}
 function elapsed(operation: Operation) {
   const ms = (operation.finishedAt ?? NaN) - operation.createdAt;
   if (!Number.isFinite(ms) || ms < 0) return '';

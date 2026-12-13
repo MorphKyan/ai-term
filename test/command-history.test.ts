@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '../src/shared.js';
-import { filterHistory } from '../web/command-history.js';
+import { filterHistory, mergeSnapshot } from '../web/command-history.js';
 
 test('history distinguishes identical commands by requested directory alongside exit status', () => {
   const base: Operation = {
@@ -20,4 +20,30 @@ test('history distinguishes identical commands by requested directory alongside 
   assert.deepEqual(filterHistory(rows, 'web', 'nonzero'), [failure]);
   assert.deepEqual(filterHistory(rows, 'PWD', 'all'), rows);
   assert.deepEqual(filterHistory(rows, 'FIRST', 'all'), [base]);
+});
+
+test('late reads cannot erase a running operation’s confirmed output loss', () => {
+  const early = {
+    id: 'op',
+    asset: 'example',
+    command: 'demo',
+    status: 'running' as const,
+    exitCode: null,
+    createdAt: 1,
+    outputDropped: false,
+    output: 'prefix',
+    cursor: 6,
+    totalBytes: 12,
+    truncated: true,
+  };
+  const limit = 64 * 1024 * 1024;
+  const poll = { ...early, outputDropped: true, totalBytes: limit };
+  const delayedPage = { ...early, output: 'prefixsuffix', cursor: 12, truncated: false };
+  const merged = mergeSnapshot(poll, delayedPage);
+  assert.equal(merged.outputDropped, true);
+  assert.equal(merged.output, 'prefixsuffix');
+  assert.equal(merged.totalBytes, limit);
+  assert.equal(merged.truncated, true);
+  assert.deepEqual(mergeSnapshot(delayedPage, poll), merged);
+  assert.equal(mergeSnapshot(early, delayedPage).outputDropped, false);
 });
