@@ -334,34 +334,37 @@ function App() {
       (fromSearch || (!paging && key !== 'Home' && key !== 'End'))
     )
       return;
-    // Follow the rendered filter/sort order without activating a different session.
-    const rows = assetList.current?.querySelectorAll<HTMLButtonElement>('.asset-body');
-    if (!rows?.length) return;
-    const last = rows.length - 1;
-    const current = fromSearch
-      ? -1
-      : Array.from(rows).findIndex((row) => row === event.currentTarget);
-    if (!fromSearch && current < 0) return;
-    let next = 0;
-    if (paging) {
-      // Cards vary in height and the narrow layout scrolls horizontally.
-      const list = assetList.current!;
-      const horizontal = getComputedStyle(list).display === 'flex';
-      const span = horizontal ? list.clientWidth : window.innerHeight;
-      const position = (i: number) => rows[i].getBoundingClientRect()[horizontal ? 'left' : 'top'];
-      const origin = position(current);
-      const step = key === 'PageDown' ? 1 : -1;
-      next = current;
-      while (next + step >= 0 && next + step <= last) {
-        if (next !== current && Math.abs(position(next + step) - origin) >= span) break;
-        next += step;
+    // Follow the rendered order. Arrow keys need only the adjacent card, not the whole list.
+    const list = assetList.current;
+    if (!list) return;
+    const previous = key === 'ArrowUp' || key === 'PageUp';
+    const adjacent = (card: Element) =>
+      previous ? card.previousElementSibling : card.nextElementSibling;
+    const body = (card: Element) => card.querySelector<HTMLButtonElement>('.asset-body');
+    let card: Element | null;
+    if (fromSearch || key === 'Home' || key === 'End') {
+      card = key === 'End' || previous ? list.lastElementChild : list.firstElementChild;
+    } else {
+      const current = event.currentTarget.closest('.asset');
+      if (!current) return;
+      card = adjacent(current) ?? current;
+      if (paging && card !== current) {
+        // Cards vary in height and the narrow layout scrolls horizontally.
+        const horizontal = getComputedStyle(list).display === 'flex';
+        const span = horizontal ? list.clientWidth : window.innerHeight;
+        const axis = horizontal ? 'left' : 'top';
+        const origin = event.currentTarget.getBoundingClientRect()[axis];
+        for (let next = adjacent(card); next; next = adjacent(next)) {
+          const target = body(next);
+          if (!target || Math.abs(target.getBoundingClientRect()[axis] - origin) >= span) break;
+          card = next;
+        }
       }
     }
-    if (key === 'End') next = last;
-    if (key === 'ArrowUp') next = fromSearch ? last : Math.max(0, current - 1);
-    if (key === 'ArrowDown') next = Math.min(last, current + 1);
+    const target = card && body(card);
+    if (!target) return;
     event.preventDefault();
-    rows[next].focus();
+    target.focus();
   }
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   function controlBatch(action: 'retry' | 'skip' | 'cancel') {
