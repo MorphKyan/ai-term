@@ -83,7 +83,7 @@ export function FilePanel({
   const listedDir = useRef('/');
   const [previousDir, setPreviousDir] = useState<string>();
   const [path, setPath] = useState('/');
-  const hasPathDraft = useRef(false);
+  const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState('');
   const [sortOrder, setSortOrder] = useState('name');
@@ -191,7 +191,7 @@ export function FilePanel({
     }
   }, []);
   const list = useCallback(
-    async (target: string) => {
+    async (target: string, submittedDraft?: symbol) => {
       const normalized =
         '/' +
         target
@@ -224,17 +224,14 @@ export function FilePanel({
       setDir(normalized);
       copyRevision.current++;
       setCopyMessage('');
-      if (!hasPathDraft.current) setPath(normalized);
+      // Only a successful visit consumes the submitted draft, never newer typing.
+      if (pathDraft.current === submittedDraft) pathDraft.current = undefined;
+      if (!pathDraft.current) setPath(normalized);
     },
     [request],
   );
   const visit = useCallback(
-    (target: string) =>
-      perform('正在读取目录…', () => {
-        // Only explicit navigation consumes a draft. Later typing belongs to the next visit.
-        hasPathDraft.current = false;
-        return list(target);
-      }),
+    (target: string) => perform('正在读取目录…', () => list(target, pathDraft.current)),
     [perform, list],
   );
   useEffect(() => {
@@ -323,12 +320,12 @@ export function FilePanel({
               title="Enter 打开目录，Esc 恢复当前路径"
               onKeyDown={(event) => {
                 if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-                hasPathDraft.current = false;
+                pathDraft.current = undefined;
                 setPath(dir);
               }}
               value={path}
               onChange={(e) => {
-                hasPathDraft.current = true;
+                pathDraft.current = Symbol();
                 setPath(e.target.value);
               }}
             />

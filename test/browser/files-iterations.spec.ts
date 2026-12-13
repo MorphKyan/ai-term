@@ -681,3 +681,27 @@ test('copy a child directory path without navigating or consuming a draft', asyn
   await expect(panel.getByRole('button', { name: 'nested', exact: true })).toBeEnabled();
   expect(actions).toEqual(['list']);
 });
+
+test('refresh after failed SFTP navigation keeps the editable destination', async ({
+  page,
+  request,
+}) => {
+  const paths: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    paths.push(path);
+    if (path === '/missing')
+      return route.fulfill({ status: 404, json: { error: { message: '目录不存在' } } });
+    if (paths.length === 3) return route.fulfill({ json: [entries[0]] });
+  });
+  const path = panel.getByLabel('远程目录');
+  await path.fill('./missing');
+  await path.press('Enter');
+  await expect(panel.getByRole('alert')).toHaveText('目录不存在');
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByText('共 1 项', { exact: false })).toBeVisible();
+  expect(paths).toEqual(['/', '/missing', '/']);
+  await expect(path).toHaveValue('./missing');
+  await path.press('Escape');
+  await expect(path).toHaveValue('/');
+});
