@@ -140,12 +140,14 @@ type Modal =
 
 function useWorkspaceState() {
   const [state, setState] = useState<Snapshot>();
-  async function refresh(expectedRevision: string) {
+  const streamVersion = useRef(0);
+  async function refresh() {
+    const before = streamVersion.current;
     const response = await fetch('/api/state');
     const next = response.ok ? parseSnapshot(await response.json()) : undefined;
     if (!next) throw new Error('invalid snapshot');
-    // A newer revision may have streamed in while this post-save read was pending.
-    setState((current) => (current?.configRevision === expectedRevision ? next : current));
+    // Config hashes can repeat and do not cover sessions or operation history.
+    if (streamVersion.current === before) setState(next);
   }
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -157,6 +159,7 @@ function useWorkspaceState() {
         const next = parseSnapshot(JSON.parse(event.data));
         if (!next) throw new Error('invalid snapshot');
         clearTimeout(initialTimeout);
+        streamVersion.current++;
         setState(next);
         setStateStream('online');
       } catch {
@@ -460,7 +463,7 @@ function App() {
   async function saveAndRefresh(config: Config, expectedRevision: string) {
     await call('config_save', { config, expectedRevision });
     try {
-      await refresh(expectedRevision);
+      await refresh();
       return true;
     } catch {
       setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
