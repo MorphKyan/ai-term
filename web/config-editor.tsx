@@ -51,6 +51,13 @@ export function ConfigEditor({
     asset?.name &&
     config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
   );
+  const conflicts =
+    assetIndex === undefined
+      ? config.bastions.map(({ id }, index) =>
+          id ? config.bastions.findIndex((other, i) => i !== index && other.id === id) : -1,
+        )
+      : [];
+  const cannotSave = busy || stale || conflicts.some((index) => index >= 0);
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -74,7 +81,7 @@ export function ConfigEditor({
       }}
       onSubmit={async (event) => {
         event.preventDefault();
-        if (stale) return;
+        if (cannotSave) return;
         setError('');
         try {
           await save(config);
@@ -101,7 +108,9 @@ export function ConfigEditor({
             const linked = savedId
               ? config.assets.filter((asset) => asset.bastion === savedId)
               : [];
-            const hint = linked.length ? `linked-bastion-${index}` : undefined;
+            const duplicate =
+              !linked.length && conflicts[index] >= 0 ? `duplicate-bastion-${index}` : undefined;
+            const hint = linked.length ? `linked-bastion-${index}` : duplicate;
             return (
               <fieldset key={index}>
                 <legend>堡垒机 {index + 1}</legend>
@@ -119,6 +128,7 @@ export function ConfigEditor({
                       }
                       <input
                         readOnly={field === 'id' && linked.length > 0}
+                        aria-invalid={field === 'id' && duplicate ? true : undefined}
                         aria-describedby={field === 'id' ? hint : undefined}
                         required={field !== 'fingerprint' && field !== 'portalUrl'}
                         placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
@@ -140,6 +150,11 @@ export function ConfigEditor({
                     </label>
                   ))}
                 </div>
+                {duplicate && (
+                  <p id={duplicate} role="alert">
+                    与堡垒机 {conflicts[index] + 1} 的标识重复，请使用不同的标识。
+                  </p>
+                )}
                 {linked.length > 0 && (
                   <p id={hint}>
                     标识只读，改名请修改显示名称。如需修改标识或删除堡垒机，请先调整关联资产：
@@ -322,7 +337,7 @@ export function ConfigEditor({
           <p>{stale ? '当前草稿无法保存，确定放弃修改？' : '配置已修改，是否保存？'}</p>
           <button
             type="button"
-            disabled={busy || stale}
+            disabled={cannotSave}
             onClick={() => {
               setConfirmClose(false);
               form.current?.requestSubmit();
@@ -365,7 +380,7 @@ export function ConfigEditor({
         <button ref={cancel} type="button" disabled={busy} onClick={dismiss}>
           取消
         </button>
-        <button className="primary" disabled={busy || stale}>
+        <button className="primary" disabled={cannotSave}>
           保存配置
         </button>
       </div>

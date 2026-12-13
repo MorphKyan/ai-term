@@ -61,8 +61,21 @@ test('linked IDs stay read-only without locking a new ID with the same prefix', 
 
   await page.getByRole('button', { name: '添加堡垒机' }).click();
   const draft = page.getByRole('group', { name: '堡垒机 2', exact: true });
-  await draft.getByLabel('标识').fill(id);
-  await draft.getByLabel('标识').fill(id + '-backup');
+  const newId = draft.getByLabel('标识');
+  const save = page.getByRole('button', { name: '保存配置' });
+  await newId.fill(id);
+  await expect(newId).toBeEditable();
+  await expect(newId).toHaveAttribute('aria-invalid', 'true');
+  await expect(newId).toHaveAccessibleDescription(/与堡垒机 1 的标识重复/);
+  await expect(identifier).toHaveAccessibleDescription(/标识只读.*显示名称.*demo、staging/);
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存并关闭' })).toBeDisabled();
+  await page.getByRole('button', { name: '继续编辑' }).click();
+  await newId.fill(id + '-backup');
+  await expect(newId).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(newId).toHaveAccessibleDescription('');
+  await expect(save).toBeEnabled();
   await expect(draft.getByRole('button', { name: '删除堡垒机 2' })).toBeEnabled();
 });
 
