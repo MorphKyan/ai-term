@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
+import { z } from 'zod';
 import type { Asset, Config } from '../src/shared';
+
+const assetIp = z.ipv4();
 
 export function ConfigEditor({
   initial,
@@ -51,13 +54,19 @@ export function ConfigEditor({
     asset?.name &&
     config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
   );
+  // Match the store's z.ipv4() rule; leave empty addresses to native required validation.
+  const invalidIp = Boolean(asset?.ip && !assetIp.safeParse(asset.ip).success);
+  const fieldHints: Partial<Record<keyof Asset, string>> = {
+    name: duplicateName ? 'duplicate-asset' : undefined,
+    ip: invalidIp ? 'invalid-asset-ip' : undefined,
+  };
   const conflicts =
     assetIndex === undefined
       ? config.bastions.map(({ id }, index) =>
           id ? config.bastions.findIndex((other, i) => i !== index && other.id === id) : -1,
         )
       : [];
-  const cannotSave = busy || stale || conflicts.some((index) => index >= 0);
+  const cannotSave = busy || stale || invalidIp || conflicts.some((index) => index >= 0);
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -228,16 +237,19 @@ export function ConfigEditor({
                   }
                   <input
                     required={field === 'name' || field === 'ip'}
-                    aria-invalid={field === 'name' && duplicateName ? true : undefined}
-                    aria-describedby={
-                      field === 'name' && duplicateName ? 'duplicate-asset' : undefined
-                    }
+                    aria-invalid={fieldHints[field] ? true : undefined}
+                    aria-describedby={fieldHints[field]}
                     value={asset[field] ?? ''}
                     onChange={(event) => updateAsset({ [field]: event.target.value || undefined })}
                   />
                 </label>
               ))}
               {duplicateName && <p id="duplicate-asset">已有同名资产，请改用不同的名称。</p>}
+              {invalidIp && (
+                <p id="invalid-asset-ip" role="alert">
+                  请输入有效的 IPv4 地址，例如 192.0.2.10。每段为 0 至 255，不加前导零。
+                </p>
+              )}
               <label>
                 所属堡垒机
                 <select

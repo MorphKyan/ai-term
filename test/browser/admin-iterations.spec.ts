@@ -336,3 +336,31 @@ test('restoring the implicit enabled default does not leave a dirty asset draft'
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('invalid IPv4 drafts block both saves until corrected, without blocking removal', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const ip = page.getByLabel('IP 地址');
+  const save = page.getByRole('button', { name: '保存配置' });
+  for (const address of ['192.0.2', '192.0.2.256', '192.0.2.01']) {
+    await ip.fill(address);
+    await expect(ip).toHaveAttribute('aria-invalid', 'true');
+    await expect(ip).toHaveAccessibleDescription(/IPv4.*255/);
+    await expect(save).toBeDisabled();
+  }
+  await ip.press('Escape');
+  await expect(page.getByRole('button', { name: '保存并关闭' })).toBeDisabled();
+  await page.getByRole('button', { name: '继续编辑' }).click();
+  await page.getByRole('button', { name: '删除服务器 2' }).click();
+  await expect(save).toBeEnabled();
+  await page.getByRole('button', { name: '撤销删除' }).click();
+  await expect(save).toBeDisabled();
+  await ip.fill('192.0.2.255');
+  await expect(ip).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(ip).toHaveAccessibleDescription('');
+  await expect(save).toBeEnabled();
+});
