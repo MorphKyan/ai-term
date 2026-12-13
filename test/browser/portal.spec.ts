@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function mockPortal(page: Page, status: 'logged_out' | 'awaiting_code', saved = false) {
-  const state = {
+function portalSnapshot(status: 'logged_out' | 'awaiting_code', saved = false) {
+  return {
     config: {
       bastions: [{ id: 'demo', name: 'Demo', host: 'portal.example.test' }],
       assets: [{ name: 'local', ip: '192.0.2.1', bastion: 'demo', enabled: false }],
@@ -16,6 +16,10 @@ async function mockPortal(page: Page, status: 'logged_out' | 'awaiting_code', sa
     portal: { demo: { status, url: 'https://portal.example.test' } },
     portalCredentials: { demo: saved },
   };
+}
+
+async function mockPortal(page: Page, status: 'logged_out' | 'awaiting_code', saved = false) {
+  const state = portalSnapshot(status, saved);
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
@@ -98,5 +102,53 @@ for (const scenario of [
       await expect(submit).toBeEnabled();
     }
     expect(submissions).toBe(1);
+  });
+}
+
+for (const status of ['logged_out', 'awaiting_code'] as const) {
+  test(`portal form isolates drafts when the same bastion changes target (${status})`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.EventSource = class {
+        onmessage?: (event: Event) => void;
+        receive = (event: Event) => this.onmessage?.(event);
+        constructor() {
+          window.addEventListener('snapshot', this.receive);
+          document.documentElement.dataset.streamReady = 'yes';
+        }
+        close() {
+          window.removeEventListener('snapshot', this.receive);
+        }
+      } as unknown as typeof EventSource;
+    });
+    const state = portalSnapshot(status);
+    const publish = () =>
+      page.evaluate((snapshot) => {
+        window.dispatchEvent(new MessageEvent('snapshot', { data: JSON.stringify(snapshot) }));
+      }, state);
+    await page.goto('/');
+    await page.waitForFunction(() => document.documentElement.dataset.streamReady === 'yes');
+    await publish();
+    const login = status === 'logged_out';
+    await page.getByRole('button', { name: login ? '门户未登录' : '门户待验证码' }).click();
+    if (login) await page.getByLabel('门户用户名').fill('tester');
+    const input = page.getByLabel(login ? '门户密码' : '短信验证码');
+    const submit = page.getByRole('button', { name: login ? '登录门户' : '提交验证码' });
+    const draft = login ? 'synthetic' : '000000';
+    await input.fill(draft);
+    state.config.bastions[0].name = 'Renamed';
+    state.configRevision = 'b'.repeat(64);
+    await publish();
+    await expect(page.getByRole('dialog')).toContainText('Renamed');
+    await expect(input).toHaveValue(draft);
+    await expect(submit).toBeEnabled();
+    state.config.bastions[0].host = 'other.example.test';
+    state.portal.demo.url = 'https://other.example.test';
+    state.configRevision = 'c'.repeat(64);
+    await publish();
+    await expect(page.getByRole('dialog')).toContainText('other.example.test');
+    await expect(input).toHaveValue('');
+    await expect(submit).toBeDisabled();
   });
 }

@@ -2,6 +2,18 @@ import { useRef, useState } from 'react';
 import { ToolError, portalCodePattern, type Bastion, type PortalState } from '../src/shared';
 import { call } from './rpc';
 
+// A configuration refresh may reuse a bastion ID for a different login destination.
+export function portalDraftKey(bastion: Bastion, portal?: PortalState) {
+  return JSON.stringify([
+    bastion.id,
+    bastion.host,
+    bastion.portalUrl,
+    bastion.username,
+    portal?.url,
+    portal?.username ?? bastion.username,
+  ]);
+}
+
 export function PortalDialog({
   bastion,
   portal,

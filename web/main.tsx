@@ -9,7 +9,7 @@ import { ConfigEditor } from './config-editor';
 import { ToolError, assetOf, connectionStats, groupSessions } from '../src/shared';
 import { call, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
-import { PortalDialog } from './portal-dialog';
+import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
 import { labels } from './status-labels';
 import type { Config, SessionView, Binding, PortalState } from '../src/shared';
@@ -1109,7 +1109,7 @@ function App() {
             </div>
             {modal === 'portal' && portalBastion && (
               <PortalDialog
-                key={portalBastion.id}
+                key={portalDraftKey(portalBastion, portal)}
                 bastion={portalBastion}
                 portal={portal}
                 saved={Boolean(state.portalCredentials[portalBastion.id])}
