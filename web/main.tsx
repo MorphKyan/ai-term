@@ -2,6 +2,7 @@ import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
+import { AssetCard } from './asset-card';
 import {
   memo,
   useCallback,
@@ -146,14 +147,14 @@ type Modal =
 function useWorkspaceState() {
   const [state, setState] = useState<Snapshot>();
   const streamVersion = useRef(0);
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const before = streamVersion.current;
     const response = await fetch('/api/state');
     const next = response.ok ? parseSnapshot(await response.json()) : undefined;
     if (!next) throw new Error('invalid snapshot');
     // Config hashes can repeat and do not cover sessions or operation history.
     if (streamVersion.current === before) setState(next);
-  }
+  }, []);
   const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   useEffect(() => {
@@ -199,18 +200,18 @@ function App() {
     asset: new URLSearchParams(location.search).get('asset') ?? '',
   }));
   const { asset } = selection;
-  function setAsset(next: string) {
+  const setAsset = useCallback((next: string) => {
     setSelection({ asset: next });
-  }
+  }, []);
   function followIfStillSelected(next: string) {
     // Identity distinguishes leaving and returning to the same connection during a request.
     setSelection((current) => (current === selection ? { asset: next } : current));
   }
   const [filters, setFilters] = useState(initialFilters);
   const { query, bastionFilter, assetAvailability } = filters;
-  function updateFilters(change: Partial<typeof initialFilters>) {
+  const updateFilters = useCallback((change: Partial<typeof initialFilters>) => {
     setFilters((current) => ({ ...current, ...change }));
-  }
+  }, []);
   function clearAssetFilters() {
     setFilters(initialFilters);
   }
@@ -232,17 +233,25 @@ function App() {
     window.addEventListener('storage', syncFavorites);
     return () => window.removeEventListener('storage', syncFavorites);
   }, []);
-  function toggleFavorite(name: string) {
-    // A storage event from another tab may still be queued when we click.
-    const saved = localOnly.current ? favorites : readFavorites(favorites);
-    const next = favoriteNames.has(name)
-      ? saved.filter((entry) => entry !== name)
-      : [...new Set([...saved, name])];
-    setFavorites(next);
-    if (!localOnly.current && !writePreference(favoritesKey, JSON.stringify(next)))
-      localOnly.current = true;
-  }
+  const toggleFavorite = useCallback(
+    (name: string) => {
+      // A storage event from another tab may still be queued when we click.
+      const saved = localOnly.current ? favorites : readFavorites(favorites);
+      const next = favoriteNames.has(name)
+        ? saved.filter((entry) => entry !== name)
+        : [...new Set([...saved, name])];
+      setFavorites(next);
+      if (!localOnly.current && !writePreference(favoritesKey, JSON.stringify(next)))
+        localOnly.current = true;
+    },
+    [favorites, favoriteNames],
+  );
   const [selected, setSelected] = useState<string[]>([]);
+  const checkAsset = useCallback((name: string, checked: boolean) => {
+    setSelected((current) =>
+      checked ? [...current, name] : current.filter((item) => item !== name),
+    );
+  }, []);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [terminalOnline, setTerminalOnline] = useState(false);
@@ -303,69 +312,72 @@ function App() {
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
   }, [modal?.kind]);
-  function navigateAssets(event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) {
-    if (
-      event.defaultPrevented ||
-      isImeKey(event.nativeEvent) ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
-    )
-      return;
-    const fromSearch = event.currentTarget === searchInput.current;
-    if (event.key === 'Escape') {
-      if (fromSearch && !query) return;
-      event.preventDefault();
-      if (fromSearch) updateFilters({ query: '' });
-      else searchInput.current?.focus();
-      return;
-    }
-    let key = event.key;
-    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+  const navigateAssets = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+      if (
+        event.defaultPrevented ||
+        isImeKey(event.nativeEvent) ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return;
+      const fromSearch = event.currentTarget === searchInput.current;
+      if (event.key === 'Escape') {
+        if (fromSearch && !query) return;
+        event.preventDefault();
+        if (fromSearch) updateFilters({ query: '' });
+        else searchInput.current?.focus();
+        return;
+      }
+      let key = event.key;
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const list = assetList.current;
+        if (fromSearch || !list || getComputedStyle(list).display !== 'flex') return;
+        key = key === 'ArrowLeft' ? 'ArrowUp' : 'ArrowDown';
+      }
+      const paging = key === 'PageDown' || key === 'PageUp';
+      if (
+        key !== 'ArrowDown' &&
+        key !== 'ArrowUp' &&
+        (fromSearch || (!paging && key !== 'Home' && key !== 'End'))
+      )
+        return;
+      // Follow the rendered order. Arrow keys need only the adjacent card, not the whole list.
       const list = assetList.current;
-      if (fromSearch || !list || getComputedStyle(list).display !== 'flex') return;
-      key = key === 'ArrowLeft' ? 'ArrowUp' : 'ArrowDown';
-    }
-    const paging = key === 'PageDown' || key === 'PageUp';
-    if (
-      key !== 'ArrowDown' &&
-      key !== 'ArrowUp' &&
-      (fromSearch || (!paging && key !== 'Home' && key !== 'End'))
-    )
-      return;
-    // Follow the rendered order. Arrow keys need only the adjacent card, not the whole list.
-    const list = assetList.current;
-    if (!list) return;
-    const previous = key === 'ArrowUp' || key === 'PageUp';
-    const adjacent = (card: Element) =>
-      previous ? card.previousElementSibling : card.nextElementSibling;
-    const body = (card: Element) => card.querySelector<HTMLButtonElement>('.asset-body');
-    let card: Element | null;
-    if (fromSearch || key === 'Home' || key === 'End') {
-      card = key === 'End' || previous ? list.lastElementChild : list.firstElementChild;
-    } else {
-      const current = event.currentTarget.closest('.asset');
-      if (!current) return;
-      card = adjacent(current) ?? current;
-      if (paging && card !== current) {
-        // Cards vary in height and the narrow layout scrolls horizontally.
-        const horizontal = getComputedStyle(list).display === 'flex';
-        const span = horizontal ? list.clientWidth : window.innerHeight;
-        const axis = horizontal ? 'left' : 'top';
-        const origin = event.currentTarget.getBoundingClientRect()[axis];
-        for (let next = adjacent(card); next; next = adjacent(next)) {
-          const target = body(next);
-          if (!target || Math.abs(target.getBoundingClientRect()[axis] - origin) >= span) break;
-          card = next;
+      if (!list) return;
+      const previous = key === 'ArrowUp' || key === 'PageUp';
+      const adjacent = (card: Element) =>
+        previous ? card.previousElementSibling : card.nextElementSibling;
+      const body = (card: Element) => card.querySelector<HTMLButtonElement>('.asset-body');
+      let card: Element | null;
+      if (fromSearch || key === 'Home' || key === 'End') {
+        card = key === 'End' || previous ? list.lastElementChild : list.firstElementChild;
+      } else {
+        const current = event.currentTarget.closest('.asset');
+        if (!current) return;
+        card = adjacent(current) ?? current;
+        if (paging && card !== current) {
+          // Cards vary in height and the narrow layout scrolls horizontally.
+          const horizontal = getComputedStyle(list).display === 'flex';
+          const span = horizontal ? list.clientWidth : window.innerHeight;
+          const axis = horizontal ? 'left' : 'top';
+          const origin = event.currentTarget.getBoundingClientRect()[axis];
+          for (let next = adjacent(card); next; next = adjacent(next)) {
+            const target = body(next);
+            if (!target || Math.abs(target.getBoundingClientRect()[axis] - origin) >= span) break;
+            card = next;
+          }
         }
       }
-    }
-    const target = card && body(card);
-    if (!target) return;
-    event.preventDefault();
-    target.focus();
-  }
+      const target = card && body(card);
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    },
+    [query, updateFilters],
+  );
   const activeBatch = state?.batches.find((b) => b.status === 'running' || b.status === 'paused');
   function controlBatch(action: 'retry' | 'skip' | 'cancel') {
     if (!activeBatch) return;
@@ -458,34 +470,43 @@ function App() {
     },
     [],
   );
-  function openConfig(index?: number | 'new') {
-    if (!state) return;
-    const initial = { ...state.config };
-    if (index === 'new') {
-      index = initial.assets.length;
-      const blank = { name: '', ip: '', bastion: initial.bastions[0]?.id ?? '', enabled: false };
-      initial.assets = [...initial.assets, blank];
-    }
-    setModal({ kind: 'config', initial, revision: state.configRevision, index, closeRequest: 0 });
-  }
-  async function saveAndRefresh(config: Config, expectedRevision: string) {
-    await call('config_save', { config, expectedRevision });
-    try {
-      await refresh();
-      return true;
-    } catch {
-      setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
-      return false;
-    }
-  }
-  function setEnabled(enabled: boolean, name?: string) {
-    if (!state) return;
-    const { config, configRevision } = state;
-    const assets = config.assets.map((a) =>
-      name === undefined || a.name === name ? { ...a, enabled } : a,
-    );
-    return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
-  }
+  const openConfig = useCallback(
+    (index?: number | 'new') => {
+      if (!state) return;
+      const initial = { ...state.config };
+      if (index === 'new') {
+        index = initial.assets.length;
+        const blank = { name: '', ip: '', bastion: initial.bastions[0]?.id ?? '', enabled: false };
+        initial.assets = [...initial.assets, blank];
+      }
+      setModal({ kind: 'config', initial, revision: state.configRevision, index, closeRequest: 0 });
+    },
+    [state],
+  );
+  const saveAndRefresh = useCallback(
+    async (config: Config, expectedRevision: string) => {
+      await call('config_save', { config, expectedRevision });
+      try {
+        await refresh();
+        return true;
+      } catch {
+        setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
+        return false;
+      }
+    },
+    [refresh],
+  );
+  const setEnabled = useCallback(
+    (enabled: boolean, name?: string) => {
+      if (!state) return;
+      const { config, configRevision } = state;
+      const assets = config.assets.map((a) =>
+        name === undefined || a.name === name ? { ...a, enabled } : a,
+      );
+      return perform(() => saveAndRefresh({ ...config, assets }, configRevision));
+    },
+    [state, perform, saveAndRefresh],
+  );
   function sessionAction(action: string, extra = {}) {
     return perform(() => call(action, { asset, ...extra }));
   }
@@ -768,86 +789,24 @@ function App() {
             <p className="asset-empty">没有匹配的资产。</p>
           )}
           <div className="assets" ref={assetList}>
-            {visibleAssets.map(({ a, index, s, stats }) => {
-              return (
-                <div className={`asset ${assetName === a.name ? 'active' : ''}`} key={a.name}>
-                  <input
-                    type="checkbox"
-                    aria-label={`选择 ${a.name}`}
-                    checked={a.enabled !== false && checked.has(a.name)}
-                    disabled={a.enabled === false}
-                    onChange={(e) =>
-                      setSelected(
-                        e.target.checked
-                          ? [...selected, a.name]
-                          : selected.filter((n) => n !== a.name),
-                      )
-                    }
-                  />
-                  <button
-                    className="asset-body"
-                    onKeyDown={navigateAssets}
-                    aria-current={assetName === a.name ? 'true' : undefined}
-                    onClick={() => {
-                      setAsset(s.asset);
-                    }}
-                  >
-                    <strong>{a.name}</strong>
-                    <span>
-                      {a.ip} · {accountLabel(s, a.username)}
-                    </span>
-                    {routes && (
-                      <small className="asset-route">
-                        堡垒机：{routes.get(a.bastion) ?? a.bastion}
-                      </small>
-                    )}
-                    {s.asset !== a.name && <small className="asset-target">打开 {s.asset}</small>}
-                    {s.lease && (
-                      <small className="asset-lease">
-                        {s.lease.purpose ? `${s.lease.purpose} · ` : ''}
-                        {s.lease.owner}
-                      </small>
-                    )}
-                    <small>
-                      <i className={`status-dot ${s.status}`} />
-                      {a.enabled === false ? '已停用' : labels[s.status]}
-                      {' · SSH ' +
-                        stats.connectionCount +
-                        '/' +
-                        limit +
-                        ' · ' +
-                        stats.runningCount +
-                        ' 执行中'}
-                    </small>
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={a.enabled !== false}
-                    aria-label={`连接开关 ${a.name}`}
-                    className={`switch asset-switch ${a.enabled !== false ? 'on' : ''}`}
-                    disabled={busy}
-                    title={a.enabled === false ? '启用此资产的连接' : '停用此资产的连接'}
-                    onClick={() => void setEnabled(a.enabled === false, a.name)}
-                  >
-                    <span className="switch-track">
-                      <span className="switch-knob" />
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`收藏 ${a.name}`}
-                    aria-pressed={favoriteNames.has(a.name)}
-                    onClick={() => toggleFavorite(a.name)}
-                  >
-                    {favoriteNames.has(a.name) ? '★' : '☆'}
-                  </button>
-                  <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
-                    配置
-                  </button>
-                </div>
-              );
-            })}
+            {visibleAssets.map((row) => (
+              <AssetCard
+                key={row.a.name}
+                row={row}
+                route={routes && (routes.get(row.a.bastion) ?? row.a.bastion)}
+                active={assetName === row.a.name}
+                limit={limit}
+                checked={checked.has(row.a.name)}
+                favorite={favoriteNames.has(row.a.name)}
+                busy={busy}
+                onCheck={checkAsset}
+                setAsset={setAsset}
+                navigateAssets={navigateAssets}
+                setEnabled={setEnabled}
+                toggleFavorite={toggleFavorite}
+                openConfig={openConfig}
+              />
+            ))}
           </div>
         </aside>
         <main>
