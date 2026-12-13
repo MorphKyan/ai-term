@@ -1,5 +1,5 @@
 import { matchingSession } from './asset-filter';
-import { batchReport, batchSelection, outcomeCategory } from './batch-selection';
+import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
   useEffect,
@@ -349,16 +349,16 @@ function App() {
       events.close();
     };
   }, [connectionAttempt]);
+  const assets = state?.config.assets;
+  const assetName = assetOf(asset);
+  const configAsset = assets?.find((a) => a.name === assetName);
   useEffect(() => {
-    if (state && !state.config.assets.some((a) => a.name === assetOf(asset)))
-      setAsset(state.config.assets[0]?.name ?? '');
-    if (state)
-      setSelected((names) =>
-        names.filter((name) =>
-          state.config.assets.some((a) => a.name === name && a.enabled !== false),
-        ),
-      );
-  }, [state, asset]);
+    const fallback = assets?.[0]?.name ?? '';
+    if (assets && !configAsset && asset !== fallback) setAsset(fallback);
+  }, [assets, asset, configAsset]);
+  useEffect(() => {
+    if (assets) setSelected((names) => retainEnabled(names, assets));
+  }, [assets]);
   useEffect(() => {
     if (!activeBatch) return;
     const key = `${activeBatch.id}:${activeBatch.index}`;
@@ -389,7 +389,7 @@ function App() {
     };
   }, [tokens, leaseSeconds]);
   useEffect(() => {
-    if (!state || (asset && !state.config.assets.some((a) => a.name === assetOf(asset)))) return;
+    if (!state || (asset && !configAsset)) return;
     const url = new URL(location.href);
     if (asset) url.searchParams.set('asset', asset);
     else url.searchParams.delete('asset');
@@ -399,14 +399,13 @@ function App() {
     } catch {
       // Browsers may throttle history writes. Keep the workspace and retry on the next snapshot.
     }
-  }, [asset, state]);
+  }, [asset, state, configAsset]);
   const groups = useMemo(() => groupSessions(state?.sessions ?? []), [state?.sessions]);
   const {
     rows: connections,
     stats: { usedSlots, runningCount },
-  } = groups.get(assetOf(asset)) ?? emptySessionGroup();
+  } = groups.get(assetName) ?? emptySessionGroup();
   const current = connections.find((s) => s.asset === asset);
-  const configAsset = state?.config.assets.find((a) => a.name === assetOf(asset));
   const assetEnabled = Boolean(configAsset && configAsset.enabled !== false);
   const allEnabled =
     Boolean(state?.config.assets.length) &&
@@ -476,9 +475,9 @@ function App() {
       return false;
     }
   }
-  function setEnabled(enabled: boolean, names?: string[]) {
+  function setEnabled(enabled: boolean, name?: string) {
     const config = structuredClone(state!.config);
-    for (const a of config.assets) if (!names || names.includes(a.name)) a.enabled = enabled;
+    for (const a of config.assets) if (name === undefined || name === a.name) a.enabled = enabled;
     return perform(async () => {
       await saveAndRefresh(config, state!.configRevision);
     });
@@ -788,7 +787,7 @@ function App() {
           <div className="assets" ref={assetList}>
             {visibleAssets.map(({ a, index, s, stats }) => {
               return (
-                <div className={`asset ${assetOf(asset) === a.name ? 'active' : ''}`} key={a.name}>
+                <div className={`asset ${assetName === a.name ? 'active' : ''}`} key={a.name}>
                   <input
                     type="checkbox"
                     aria-label={`选择 ${a.name}`}
@@ -805,7 +804,7 @@ function App() {
                   <button
                     className="asset-body"
                     onKeyDown={navigateAssets}
-                    aria-current={assetOf(asset) === a.name ? 'true' : undefined}
+                    aria-current={assetName === a.name ? 'true' : undefined}
                     onClick={() => {
                       setAsset(s.asset);
                     }}
@@ -846,7 +845,7 @@ function App() {
                     className={`switch asset-switch ${a.enabled !== false ? 'on' : ''}`}
                     disabled={busy}
                     title={a.enabled === false ? '启用此资产的连接' : '停用此资产的连接'}
-                    onClick={() => void setEnabled(a.enabled === false, [a.name])}
+                    onClick={() => void setEnabled(a.enabled === false, a.name)}
                   >
                     <span className="switch-track">
                       <span className="switch-knob" />
@@ -1115,7 +1114,7 @@ function App() {
                     return;
                   void perform(async () => {
                     await call('close', { asset });
-                    followIfStillSelected(assetOf(asset));
+                    followIfStillSelected(assetName);
                   });
                 }}
               >

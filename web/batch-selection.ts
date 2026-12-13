@@ -1,4 +1,13 @@
-import type { Batch } from '../src/shared.js';
+import type { Asset, Batch } from '../src/shared.js';
+
+// Reconcile against the full snapshot, never the filtered view.
+export function retainEnabled(selected: string[], assets: readonly Asset[]) {
+  if (!selected.length) return selected;
+  const enabled = new Set<string>();
+  for (const asset of assets) if (asset.enabled !== false) enabled.add(asset.name);
+  const eligible = (name: string) => enabled.has(name);
+  return selected.every(eligible) ? selected : selected.filter(eligible);
+}
 
 // Batch login follows the displayed order, not the order in which boxes were checked.
 export function batchSelection(enabledNames: readonly string[], selected: readonly string[]) {

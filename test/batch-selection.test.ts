@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { batchReport, batchSelection, outcomeCategory } from '../web/batch-selection.js';
+import {
+  batchReport,
+  batchSelection,
+  outcomeCategory,
+  retainEnabled,
+} from '../web/batch-selection.js';
 
 test('keeping visible checks removes hidden selections even after clearing filters', () => {
   const selected = ['z', 'hidden', 'a'];
@@ -45,4 +50,19 @@ test('unrecorded and unfamiliar results never count as a success or skip', () =>
     result,
     { asset: 'c', outcome: '无结果记录' },
   ]);
+});
+
+test('snapshots drop disabled and removed checks only, preserving order and unchanged state', () => {
+  const base = { ip: '192.0.2.1', bastion: 'fixture' };
+  const assets = [
+    { ...base, name: 'constructor' },
+    { ...base, name: 'disabled', enabled: false },
+    { ...base, name: 'hidden', enabled: true },
+  ];
+  const selected = ['hidden', 'disabled', 'removed', 'constructor'];
+  const kept = retainEnabled(selected, assets);
+  assert.deepEqual(kept, ['hidden', 'constructor']);
+  assert.deepEqual(selected, ['hidden', 'disabled', 'removed', 'constructor']);
+  assert.equal(retainEnabled(kept, assets), kept);
+  assert.deepEqual(retainEnabled(kept, []), []);
 });

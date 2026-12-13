@@ -71,6 +71,29 @@ test('disabled assets can be isolated and are never batch-selectable', async ({
   await expect(page.getByText('此资产已停用。', { exact: false })).toBeVisible();
 });
 
+test('disabling one checked asset drops only that selection, including after re-enabling', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  await page.route('**/api/rpc', (route) => {
+    state.config = route.request().postDataJSON().args.config;
+    return route.fulfill({ json: { ok: true, result: {} } });
+  });
+  await page.route('**/api/state', (route) => route.fulfill({ json: state }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '全选', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: '连接开关 demo' });
+  await toggle.click();
+  await expect(page.getByRole('button', { name: '取消全部勾选 (1)' })).toBeVisible();
+  await expect(page.getByLabel('选择 demo')).toBeDisabled();
+  await toggle.click();
+  await expect(page.getByLabel('选择 demo')).toBeEnabled();
+  await expect(page.getByLabel('选择 demo')).not.toBeChecked();
+  await expect(page.getByLabel('选择 fixture-2')).toBeChecked();
+  await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
+});
+
 test('an open terminal stream only suggests takeover on eligible SSH sessions', async ({
   page,
   request,
