@@ -1,5 +1,6 @@
 import { FilePanel } from './file-panel';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { ConfigEditor } from './config-editor';
@@ -423,6 +424,13 @@ function App() {
   const filtering = Boolean(
     query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
   );
+  function clearAssetFilters() {
+    setQuery('');
+    setOccupiedOnly(false);
+    setAssetAvailability('all');
+    setFavoriteOnly(false);
+    setRunningOnly(false);
+  }
   const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
@@ -568,11 +576,11 @@ function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setQuery('');
-                  setOccupiedOnly(false);
-                  setAssetAvailability('all');
-                  setFavoriteOnly(false);
-                  setRunningOnly(false);
+                  // Mount the hidden row before focusing it, without activating its default session.
+                  flushSync(clearAssetFilters);
+                  assetList.current
+                    ?.querySelector<HTMLButtonElement>('.asset-body[aria-current="true"]')
+                    ?.focus();
                 }}
               >
                 显示当前资产
@@ -596,11 +604,8 @@ function App() {
               没有匹配的资产。
               <button
                 onClick={() => {
-                  setQuery('');
-                  setOccupiedOnly(false);
-                  setAssetAvailability('all');
-                  setFavoriteOnly(false);
-                  setRunningOnly(false);
+                  clearAssetFilters();
+                  searchInput.current?.focus();
                 }}
               >
                 清除筛选

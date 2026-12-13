@@ -71,11 +71,24 @@ test('reveal current clears filters without changing the selected connection', a
   page,
   request,
 }) => {
-  await workspace(page, request);
+  const state = await workspace(page, request);
+  const demo = state.config.assets[0];
+  state.config.assets.unshift(
+    ...Array.from({ length: 40 }, (_, index) => ({ ...demo, name: 'server-' + index })),
+  );
+  await page.routeWebSocket(/.*/, () => {});
   await page.goto('/?asset=demo~scratch');
   await page.getByLabel('搜索资产').fill('fixture');
   await page.getByRole('button', { name: '显示当前资产' }).click();
   await expect(page.getByLabel('搜索资产')).toHaveValue('');
+  const current = page.locator('.asset-body[aria-current="true"]');
+  await expect(current).toBeFocused();
+  await expect(current).toBeInViewport();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.asset-body').filter({ hasText: 'fixture-10' })).toBeFocused();
+  await page.getByLabel('搜索资产').fill('no-match');
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await expect(page.getByLabel('搜索资产')).toBeFocused();
   await expect(page.locator('h1')).toHaveText('demo~scratch');
 });
 
