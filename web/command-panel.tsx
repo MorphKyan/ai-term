@@ -645,46 +645,13 @@ const OperationHistory = memo(function OperationHistory({
           disabled={busy}
           onClick={(event) => openOperation(o, event.currentTarget)}
         >
-          <span>
-            {o.asset}
-            {executionLabel(o) && (
-              <small>
-                <br />
-                {executionLabel(o)}
-              </small>
-            )}
-          </span>
-          <code>
-            <span className="history-command">
-              {commandPreview(
-                o.command,
-                view.field === 'all' || view.field === 'command' ? view.query : '',
-              )}
-            </span>
-            {o.cwd && (
-              <small title={o.cwd}>
-                <br />
-                工作目录：{o.cwd}
-              </small>
-            )}
-          </code>
-          <span>
-            {labels[o.status]}
-            {o.exitCode !== null ? ` (${o.exitCode})` : ''}
-            {elapsed(o) && ' · ' + elapsed(o)}
-            {o.outputDropped && ' · 部分输出未保存'}
-          </span>
-          <small className="history-id">
-            {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
-            {o.requestId &&
-              (view.field === 'requestId' ||
-                (view.field === 'all' && view.query === o.requestId)) && (
-                <>
-                  {' '}
-                  · 请求编号：<span>{o.requestId}</span>
-                </>
-              )}
-          </small>
+          <HistoryEntry
+            operation={o}
+            query={view.field === 'all' || view.field === 'command' ? view.query : ''}
+            showRequest={
+              view.field === 'requestId' || (view.field === 'all' && view.query === o.requestId)
+            }
+          />
         </button>
       ))}
       {history.length > view.limit && (
@@ -699,5 +666,55 @@ const OperationHistory = memo(function OperationHistory({
         </p>
       )}
     </details>
+  );
+});
+
+const HistoryEntry = memo(function HistoryEntry({
+  operation: o,
+  query,
+  showRequest,
+}: {
+  operation: Operation;
+  query: string;
+  showRequest: boolean;
+}) {
+  const mode = executionLabel(o);
+  const duration = elapsed(o);
+  return (
+    <>
+      <span>
+        {o.asset}
+        {mode && (
+          <small>
+            <br />
+            {mode}
+          </small>
+        )}
+      </span>
+      <code>
+        <span className="history-command">{commandPreview(o.command, query)}</span>
+        {o.cwd && (
+          <small title={o.cwd}>
+            <br />
+            工作目录：{o.cwd}
+          </small>
+        )}
+      </code>
+      <span>
+        {labels[o.status]}
+        {o.exitCode !== null ? ` (${o.exitCode})` : ''}
+        {duration && ' · ' + duration}
+        {o.outputDropped && ' · 部分输出未保存'}
+      </span>
+      <small className="history-id">
+        {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
+        {o.requestId && showRequest && (
+          <>
+            {' '}
+            · 请求编号：<span>{o.requestId}</span>
+          </>
+        )}
+      </small>
+    </>
   );
 });
