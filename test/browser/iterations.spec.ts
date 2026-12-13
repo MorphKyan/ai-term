@@ -188,9 +188,16 @@ function operations(count: number) {
 test('history status and text filters work together', async ({ page, request }) => {
   const state = await workspace(page, request);
   state.operations = operations(3);
+  state.operations[1].executionMode = 'session';
+  state.operations[2].executionMode = 'subshell';
+  state.operations[1].command = state.operations[2].command;
   state.operations[2].exitCode = 2;
   await page.goto('/');
   await page.getByText('最近操作 (3)', { exact: true }).click();
+  const rows = page.locator('.history > button');
+  await expect(rows.nth(0)).not.toContainText('Shell');
+  await expect(rows.nth(1)).toContainText('当前 Shell');
+  await expect(rows.nth(2)).toContainText('独立子 Shell');
   await page.getByLabel('操作状态').selectOption('unknown');
   await expect(page.locator('.history > button')).toHaveCount(1);
   await page.getByLabel('筛选最近操作').fill('command 2');

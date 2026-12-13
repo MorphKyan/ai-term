@@ -1,5 +1,11 @@
 import type { Operation } from '../src/shared';
 
+export function executionLabel(operation: Operation) {
+  if (operation.executionMode === 'session') return '当前 Shell';
+  if (operation.executionMode === 'subshell') return '独立子 Shell';
+  return '';
+}
+
 export function filterHistory(
   operations: Operation[],
   historyQuery: string,

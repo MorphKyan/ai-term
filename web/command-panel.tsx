@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ToolError, type Operation, type OperationResult } from '../src/shared';
-import { filterHistory } from './command-history';
+import { executionLabel, filterHistory } from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -205,8 +205,7 @@ export function CommandPanel({
             <div>
               <strong>
                 {labels[result.status]}
-                {result.executionMode === 'session' && ' · 当前 Shell'}
-                {result.executionMode === 'subshell' && ' · 独立子 Shell'}
+                {executionLabel(result) && ' · ' + executionLabel(result)}
                 {result.exitCode !== null ? ` · 退出码 ${result.exitCode}` : ''}
               </strong>
               <small>{result.id}</small>
@@ -412,7 +411,15 @@ export function CommandPanel({
               })
             }
           >
-            <span>{o.asset}</span>
+            <span>
+              {o.asset}
+              {executionLabel(o) && (
+                <small>
+                  <br />
+                  {executionLabel(o)}
+                </small>
+              )}
+            </span>
             <code>
               {o.command.slice(0, 100)}
               {o.cwd && (
