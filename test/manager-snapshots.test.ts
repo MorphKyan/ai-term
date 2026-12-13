@@ -97,3 +97,22 @@ test('a batch read shares one redaction snapshot but later reads use the latest 
   }
   assert.equal(reads, 2);
 });
+
+test('read-only waits observe the requested completion or timeout without lease timers', async (t) => {
+  const { manager, store } = fixture(t, [operation(1)]);
+  const op = manager.operations.get('1')!;
+  op.status = 'running';
+  const config = t.mock.method(store, 'config');
+  const waiting = manager.wait('1', 1000);
+  manager.emit('operation', '2');
+  assert.equal(manager.listenerCount('operation'), 1);
+  op.status = 'completed';
+  manager.emit('operation', '1');
+  assert.equal((await waiting).status, 'completed');
+  assert.equal(manager.listenerCount('operation'), 0);
+  op.status = 'running';
+  assert.equal((await manager.wait('1', 5)).status, 'running');
+  assert.equal(manager.listenerCount('operation'), 0);
+  await assert.rejects(manager.wait('2', 5), { code: 'UNKNOWN_OPERATION' });
+  assert.equal(config.mock.callCount(), 0);
+});

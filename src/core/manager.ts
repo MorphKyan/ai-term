@@ -959,6 +959,11 @@ export class Manager extends EventEmitter {
     if ('pending' in created) return created.pending;
     return this.wait(created.id!, args.waitMs ?? 30000, created.token, touchLease);
   }
+  private operation(id: string) {
+    const operation = this.operations.get(id);
+    if (!operation) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
+    return operation;
+  }
   result(id: string, cursor = 0, maxBytes = 65536): OperationResult {
     return this.readResult(id, cursor, maxBytes);
   }
@@ -968,8 +973,7 @@ export class Manager extends EventEmitter {
     maxBytes: number,
     secrets?: string[],
   ): OperationResult {
-    const o = this.operations.get(id);
-    if (!o) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
+    const o = this.operation(id);
     const file = this.store.outputPath(id);
     let buf = Buffer.alloc(0);
     let total = 0;
@@ -1013,53 +1017,45 @@ export class Manager extends EventEmitter {
     token?: string,
     touchLease = true,
   ): Promise<OperationResult> {
-    if (!this.operations.has(id)) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
+    const operation = this.operation(id);
+    const s = this.sessions.get(operation.asset);
+    const active = () => s?.activeJob?.operation.id === id || this.commandBatches.has(id);
     waitMs = Math.max(0, Math.min(60000, waitMs));
-    const s = this.sessions.get(this.operations.get(id)!.asset);
     if (
       token &&
       s &&
       (s.activeJob?.operation.id === id || this.commandBatches.get(id)?.token === token)
     )
       this.checkLease(s, token, undefined, touchLease);
-    if (this.operations.get(id)!.status === 'running' && waitMs)
+    if (operation.status === 'running' && waitMs)
       await new Promise<void>((resolve) => {
-        const cleanup = () => {
+        let heartbeat: NodeJS.Timeout | undefined;
+        if (touchLease && token && s) {
+          const period = Math.max(
+            1000,
+            Math.min(10000, (this.store.config().leaseSeconds * 1000) / 3),
+          );
+          heartbeat = setInterval(() => {
+            if (!active()) return;
+            try {
+              this.checkLease(s, token);
+            } catch {
+              clearInterval(heartbeat);
+            }
+          }, period);
+        }
+        const done = (finished: string) => {
+          if (finished !== id) return;
           clearTimeout(timer);
           clearInterval(heartbeat);
           this.off('operation', done);
           resolve();
         };
-        const done = (finished: string) => {
-          if (finished === id) cleanup();
-        };
-        const heartbeat = setInterval(
-          () => {
-            if (
-              touchLease &&
-              token &&
-              s &&
-              (s.activeJob?.operation.id === id || this.commandBatches.has(id))
-            ) {
-              try {
-                this.checkLease(s, token);
-              } catch {
-                clearInterval(heartbeat);
-              }
-            }
-          },
-          Math.max(1000, Math.min(10000, (this.store.config().leaseSeconds * 1000) / 3)),
-        );
-        const timer = setTimeout(cleanup, waitMs);
+        const timer = setTimeout(done, waitMs, id);
         this.on('operation', done);
       });
     const result = this.result(id);
-    if (
-      (s?.activeJob?.operation.id === id || this.commandBatches.has(id)) &&
-      token &&
-      s?.lease?.token === token
-    )
-      result.leaseToken = token;
+    if (active() && token && s?.lease?.token === token) result.leaseToken = token;
     return result;
   }
   async executeSubshellBatch(
