@@ -8,6 +8,7 @@ import {
   type OperationResult,
 } from '../src/shared';
 import {
+  commandPreview,
   elapsedMs,
   executionLabel,
   filterHistory,
@@ -528,7 +529,7 @@ export function CommandPanel({
               )}
             </span>
             <code>
-              {o.command.slice(0, 100)}
+              <span className="history-command">{commandPreview(o.command)}</span>
               {o.cwd && (
                 <small title={o.cwd}>
                   <br />

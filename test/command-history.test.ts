@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '../src/shared.js';
 import {
+  commandPreview,
   historyExitCodes,
   filterHistory,
   historyTime,
@@ -148,4 +149,13 @@ test('slowest first ranks measured durations, not end times, without reordering 
     ['slow', 'a', 'b', 'zero', 'first', 'invalid', 'running'],
   );
   assert.equal(rows[0], row);
+});
+
+test('history previews distinguish long commands without splitting surrogate pairs', () => {
+  const short = 'a'.repeat(100);
+  assert.equal(commandPreview(short), short);
+  assert.equal(commandPreview(short + 'A'), 'a'.repeat(60) + ' … ' + 'a'.repeat(39) + 'A');
+  const head = '前'.repeat(59);
+  const tail = '后'.repeat(39);
+  assert.equal(commandPreview(head + '😀中😀' + tail), head + ' … ' + tail);
 });

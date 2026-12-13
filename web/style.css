@@ -585,6 +585,10 @@ h1 {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.history-command {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @container (max-width: 480px) {
   .history > button {
     grid-template-columns: minmax(0, 1fr);

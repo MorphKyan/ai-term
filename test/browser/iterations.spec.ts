@@ -1315,7 +1315,9 @@ test('result details identify long historical commands without changing the draf
   await draft.fill('not executed');
   await page.getByText('最近操作 (2)', { exact: true }).click();
   for (const i of [1, 0]) {
-    await page.locator('.history > button').nth(i).click();
+    const row = page.locator('.history > button').nth(i);
+    await expect(row.locator('.history-command')).toContainText('echo ' + i);
+    await row.click();
     await expect(page.locator('.result small')).toHaveText(state.operations[i].id);
     const details = page.locator('.result details');
     await expect(details.locator('code')).toBeHidden();

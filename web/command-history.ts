@@ -1,5 +1,13 @@
 import type { Operation, OperationResult } from '../src/shared';
 
+// Keep distinguishing suffixes visible without splitting UTF-16 surrogate pairs.
+export function commandPreview(command: string) {
+  if (command.length <= 100) return command;
+  const head = command.slice(0, 60).replace(/[\uD800-\uDBFF]$/, '');
+  const tail = command.slice(-40).replace(/^[\uDC00-\uDFFF]/, '');
+  return head + ' … ' + tail;
+}
+
 export function executionLabel(operation: Operation) {
   if (operation.executionMode === 'session') return '当前 Shell';
   if (operation.executionMode === 'subshell') return '独立子 Shell';
