@@ -9,7 +9,7 @@ import { ToolError } from '../src/shared.js';
 const progress = { phase: 'download', transferredBytes: 3, totalBytes: null };
 const update = JSON.stringify({ progress }) + '\n';
 
-function fixture(t: TestContext, statusCode = 200) {
+function fixture(t: TestContext, statusCode = 200, abortOnProgress?: AbortController) {
   const response = Object.assign(new EventEmitter(), { statusCode, setEncoding() {} });
   const request = Object.assign(new EventEmitter(), {
     setTimeout(_ms: number, expire: () => void) {
@@ -23,9 +23,19 @@ function fixture(t: TestContext, statusCode = 200) {
     return request;
   });
   const seen: unknown[] = [];
-  const result = streamRpc('sftp', {}, 'CLI', { progress: (p) => seen.push(p) }, {
-    socketPath: 'mock',
-  } as Store);
+  const result = streamRpc(
+    'sftp',
+    {},
+    'CLI',
+    {
+      signal: abortOnProgress?.signal,
+      progress: (p) => {
+        seen.push(p);
+        abortOnProgress?.abort();
+      },
+    },
+    { socketPath: 'mock' } as Store,
+  );
   return { response, request, seen, result };
 }
 
@@ -133,6 +143,28 @@ for (const event of ['aborted', 'close']) {
     response.emit(event);
     response.emit('data', ',"result":1}\n');
     await assert.rejects(result, { code: 'STREAM_CONNECTION_LOST' });
+    assert.deepEqual(seen, [progress]);
+  });
+}
+
+for (const buffered of [true, false]) {
+  test(`progress cancellation stops ${buffered ? 'buffered' : 'split'} replies`, async (t) => {
+    const controller = new AbortController();
+    const { response, request, result, seen } = fixture(t, 200, controller);
+    const remaining = update + '{"ok":true,"result":0}\n';
+    response.emit('data', buffered ? update + remaining : update);
+    if (!buffered) {
+      const abort = new Error('The operation was aborted', { cause: controller.signal.reason });
+      request.emit('error', Object.assign(abort, { name: 'AbortError', code: 'ABORT_ERR' }));
+      response.emit('data', remaining);
+    }
+    response.emit('end');
+    response.emit('close');
+    await assert.rejects(result, {
+      name: 'AbortError',
+      code: 'ABORT_ERR',
+      cause: controller.signal.reason,
+    });
     assert.deepEqual(seen, [progress]);
   });
 }

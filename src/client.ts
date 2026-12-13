@@ -141,6 +141,14 @@ export function streamRpc(
     }
     function disconnected() {
       if (settled) return;
+      // A fully buffered response can close without HTTP emitting the request's AbortError.
+      if (options.signal?.aborted)
+        return fail(
+          Object.assign(new Error('The operation was aborted', { cause: options.signal.reason }), {
+            name: 'AbortError',
+            code: 'ABORT_ERR',
+          }),
+        );
       fail(new ToolError('STREAM_CONNECTION_LOST', '操作回执连接中断。'));
     }
     const req = http.request(
@@ -159,7 +167,8 @@ export function streamRpc(
           try {
             // Only the new chunk can contain a delimiter we have not seen yet.
             let offset = 0;
-            while (!settled && offset < chunk.length) {
+            // A progress handler may cancel while more frames are already buffered.
+            while (!settled && !options.signal?.aborted && offset < chunk.length) {
               const newline = chunk.indexOf('\n', offset);
               if (newline === -1) {
                 pending += chunk.slice(offset);
