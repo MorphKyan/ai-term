@@ -17,6 +17,7 @@ import {
   type OperationResult,
 } from '../src/shared';
 import {
+  clearFilters,
   commandPreview,
   elapsedMs,
   executionLabel,
@@ -166,13 +167,6 @@ function elapsed(operation: Operation) {
 
 export type { CommandDraft } from './command-drafts';
 const historyPageSize = 20;
-const clearFilters = {
-  query: '',
-  field: 'all' as HistoryField,
-  status: 'all',
-  mode: 'all',
-  day: '',
-};
 const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
 export function CommandPanel({
@@ -512,30 +506,25 @@ const OperationHistory = memo(function OperationHistory({
 }) {
   const [open, setOpen] = useState(false);
   const historySearch = useRef<HTMLInputElement>(null);
-  const [view, setView] = useState({ ...clearFilters, sort: 'recent', limit: historyPageSize });
-  function updateView(change: Partial<typeof clearFilters & { sort: string }>) {
-    setView((current) => ({ ...current, ...change, limit: historyPageSize }));
+  const [view, setView] = useState({ ...clearFilters, sort: 'recent' });
+  const [limit, setLimit] = useState(historyPageSize);
+  function updateView(change: Partial<typeof view>) {
+    setView((current) => ({ ...current, ...change }));
+    setLimit(historyPageSize);
   }
   const firstNewRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (view.limit > historyPageSize) firstNewRow.current?.focus();
-  }, [view.limit]);
+    if (limit > historyPageSize) firstNewRow.current?.focus();
+  }, [limit]);
   const filtering =
     view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
   const history = useMemo(() => {
     if (!open) return [];
-    const rows = filterHistory(
-      operations,
-      view.query,
-      view.status,
-      view.mode,
-      view.day,
-      view.field,
-    );
+    const rows = filterHistory(operations, view);
     if (view.sort === 'oldest') rows.sort((a, b) => a.createdAt - b.createdAt);
     if (view.sort === 'duration') rows.sort(longestFirst);
     return rows;
-  }, [open, operations, view.query, view.status, view.mode, view.day, view.field, view.sort]);
+  }, [open, operations, view]);
   const exitCodes = useMemo(
     () => (open ? historyExitCodes(operations, view.status) : []),
     [open, operations, view.status],
@@ -638,10 +627,10 @@ const OperationHistory = memo(function OperationHistory({
       {open && !history.length && (
         <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
       )}
-      {history.slice(0, view.limit).map((o, index) => (
+      {history.slice(0, limit).map((o, index) => (
         <button
           key={o.id}
-          ref={index === view.limit - historyPageSize ? firstNewRow : undefined}
+          ref={index === limit - historyPageSize ? firstNewRow : undefined}
           aria-pressed={activeId === o.id}
           disabled={busy}
           onClick={(event) => openOperation(o, event.currentTarget)}
@@ -655,15 +644,12 @@ const OperationHistory = memo(function OperationHistory({
           />
         </button>
       ))}
-      {history.length > view.limit && (
+      {history.length > limit && (
         <p>
-          <button
-            type="button"
-            onClick={() => setView((v) => ({ ...v, limit: v.limit + historyPageSize }))}
-          >
+          <button type="button" onClick={() => setLimit((n) => n + historyPageSize)}>
             显示更多操作
           </button>{' '}
-          · 已显示 {view.limit} / {history.length}
+          · 已显示 {limit} / {history.length}
         </p>
       )}
     </details>

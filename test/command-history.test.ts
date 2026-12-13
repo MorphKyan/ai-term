@@ -24,14 +24,14 @@ test('history distinguishes identical commands by requested directory alongside 
   const success = { ...base, id: 'second', cwd: '/srv/Web' };
   const failure = { ...success, id: 'third', exitCode: 1 };
   const rows = [failure, success, base];
-  assert.deepEqual(filterHistory(rows, ' /SRV/web ', 'all'), [failure, success]);
-  assert.deepEqual(filterHistory(rows, 'web', 'nonzero'), [failure]);
-  assert.deepEqual(filterHistory(rows, 'PWD', 'all'), rows);
-  assert.deepEqual(filterHistory(rows, 'FIRST', 'all'), [base]);
+  assert.deepEqual(filterHistory(rows, { query: ' /SRV/web ' }), [failure, success]);
+  assert.deepEqual(filterHistory(rows, { query: 'web', status: 'nonzero' }), [failure]);
+  assert.deepEqual(filterHistory(rows, { query: 'PWD' }), rows);
+  assert.deepEqual(filterHistory(rows, { query: 'FIRST' }), [base]);
 
   const overlap = [success, { ...base, command: 'ls /srv/Web' }, { ...failure, id: 'web' }];
   const scoped = (field: 'command' | 'cwd' | 'id', term = ' WEB ', status = 'all') =>
-    filterHistory(overlap, term, status, 'all', '', field);
+    filterHistory(overlap, { query: term, status, field });
   assert.deepEqual(scoped('command'), [overlap[1]]);
   assert.deepEqual(scoped('cwd'), [success, overlap[2]]);
   assert.deepEqual(scoped('cwd', 'web', 'nonzero'), [overlap[2]]);
@@ -41,15 +41,19 @@ test('history distinguishes identical commands by requested directory alongside 
   const session = { ...success, executionMode: 'session' as const };
   const subshell = { ...failure, executionMode: 'subshell' as const };
   const mixed = [session, subshell, base];
-  assert.deepEqual(filterHistory(mixed, '', 'all', 'unspecified'), [base]);
-  assert.deepEqual(filterHistory(mixed, 'web', 'nonzero', 'session'), []);
-  assert.deepEqual(filterHistory(mixed, 'web', 'nonzero', 'subshell'), [subshell]);
-  assert.deepEqual(filterHistory(mixed, 'first', 'all', 'session'), []);
+  assert.deepEqual(filterHistory(mixed, { mode: 'unspecified' }), [base]);
+  assert.deepEqual(filterHistory(mixed, { query: 'web', status: 'nonzero', mode: 'session' }), []);
+  assert.deepEqual(filterHistory(mixed, { query: 'web', status: 'nonzero', mode: 'subshell' }), [
+    subshell,
+  ]);
+  assert.deepEqual(filterHistory(mixed, { query: 'first', mode: 'session' }), []);
   const dropped = { ...session, outputDropped: true };
   const partial = { ...base, status: 'unknown' as const, exitCode: null, outputDropped: true };
   const capped = [subshell, dropped, partial];
-  assert.deepEqual(filterHistory(capped, '', 'dropped'), [dropped, partial]);
-  assert.deepEqual(filterHistory(capped, 'web', 'dropped', 'session'), [dropped]);
+  assert.deepEqual(filterHistory(capped, { status: 'dropped' }), [dropped, partial]);
+  assert.deepEqual(filterHistory(capped, { query: 'web', status: 'dropped', mode: 'session' }), [
+    dropped,
+  ]);
 });
 
 test('exact exit filters only match completed commands and survive history rotation', () => {
@@ -75,10 +79,12 @@ test('exact exit filters only match completed commands and survive history rotat
   ];
   assert.deepEqual(historyExitCodes(rows, 'all'), [0, 2, 127]);
   assert.deepEqual(historyExitCodes(rows, 'exit:9'), [0, 2, 9, 127]);
-  assert.deepEqual(filterHistory(rows, '', 'exit:9'), []);
-  assert.deepEqual(filterHistory(rows, '', 'exit:0'), [ok]);
-  assert.deepEqual(filterHistory(rows, 'grep', 'exit:2', 'session'), [row]);
-  assert.deepEqual(filterHistory(rows, 'grep', 'exit:2', 'subshell'), []);
+  assert.deepEqual(filterHistory(rows, { status: 'exit:9' }), []);
+  assert.deepEqual(filterHistory(rows, { status: 'exit:0' }), [ok]);
+  assert.deepEqual(filterHistory(rows, { query: 'grep', status: 'exit:2', mode: 'session' }), [
+    row,
+  ]);
+  assert.deepEqual(filterHistory(rows, { query: 'grep', status: 'exit:2', mode: 'subshell' }), []);
 });
 
 test('late reads cannot erase a running operation’s confirmed output loss', () => {
@@ -128,10 +134,16 @@ test('history dates use local midnight and narrow other filters without dropping
   assert.equal(historyTime(row.createdAt, 'milliseconds'), '2025-12-31 23:59:59.999');
   assert.equal(historyTime(midnight + 5, 'milliseconds'), '2026-01-01 00:00:00.005');
   assert.equal(historyTime(invalid.createdAt, 'milliseconds'), '');
-  assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'session', '2025-12-31'), [row]);
-  assert.deepEqual(filterHistory(rows, 'pwd', 'nonzero', 'subshell', '2026-01-01'), []);
-  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2026-01-01'), [later]);
-  assert.deepEqual(filterHistory(rows, '', 'all'), rows);
+  assert.deepEqual(
+    filterHistory(rows, { query: 'pwd', status: 'nonzero', mode: 'session', day: '2025-12-31' }),
+    [row],
+  );
+  assert.deepEqual(
+    filterHistory(rows, { query: 'pwd', status: 'nonzero', mode: 'subshell', day: '2026-01-01' }),
+    [],
+  );
+  assert.deepEqual(filterHistory(rows, { day: '2026-01-01' }), [later]);
+  assert.deepEqual(filterHistory(rows), rows);
 });
 
 test('day matching follows the exact displayed date at local leap-day boundaries', () => {
@@ -146,8 +158,8 @@ test('day matching follows the exact displayed date at local leap-day boundaries
     createdAt,
     outputDropped: false,
   }));
-  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2024-02-29'), rows.slice(1, 3));
-  assert.deepEqual(filterHistory(rows, '', 'all', 'all', '2024-2-29'), []);
+  assert.deepEqual(filterHistory(rows, { day: '2024-02-29' }), rows.slice(1, 3));
+  assert.deepEqual(filterHistory(rows, { day: '2024-2-29' }), []);
 });
 
 test('slowest first ranks measured durations, not end times, without reordering ties or the source', () => {
@@ -169,7 +181,7 @@ test('slowest first ranks measured durations, not end times, without reordering 
     { ...row, id: 'running', status: 'running' as const, finishedAt: 900 },
     { ...row, id: 'slow', createdAt: 1, finishedAt: 25 },
   ];
-  const sorted = filterHistory(rows, '', 'all').sort(longestFirst);
+  const sorted = filterHistory(rows).sort(longestFirst);
   assert.deepEqual(
     sorted.map((o) => o.id),
     ['slow', 'a', 'b', 'zero', 'first', 'invalid', 'running'],
@@ -231,10 +243,10 @@ test('recover by exact request ID even after the pending UI is gone', () => {
     { ...op, id: 'longer', requestId: 'same-2' },
   ];
   const search = (query: string, status = 'all') =>
-    filterHistory(rows, query, status, 'all', '', 'requestId');
+    filterHistory(rows, { query, status, field: 'requestId' });
   assert.deepEqual(search('same'), [target]);
   assert.deepEqual(search('sam'), []);
-  assert.deepEqual(filterHistory(rows, 'same-2', 'all'), [rows[3]]);
+  assert.deepEqual(filterHistory(rows, { query: 'same-2' }), [rows[3]]);
   assert.deepEqual(search('same', 'nonzero'), []);
   assert.deepEqual(search(''), rows);
 });

@@ -82,22 +82,24 @@ export function historyExitCodes(operations: Operation[], status: string) {
 
 export type HistoryField = 'all' | 'command' | 'cwd' | 'id' | 'requestId';
 
-export function filterHistory(
-  operations: Operation[],
-  historyQuery: string,
-  historyStatus: string,
-  historyMode = 'all',
-  historyDay = '',
-  field: HistoryField = 'all',
-) {
-  const historyTerm = historyQuery.trim().toLowerCase();
+export const clearFilters = {
+  query: '',
+  field: 'all' as HistoryField,
+  status: 'all',
+  mode: 'all',
+  day: '',
+};
+
+export function filterHistory(operations: Operation[], filters: Partial<typeof clearFilters> = {}) {
+  const { query, status, mode, day, field } = { ...clearFilters, ...filters };
+  const historyTerm = query.trim().toLowerCase();
   function matches(operation: Operation) {
     // Request IDs are opaque: neither case folding nor prefix matches identify a request.
-    if (field === 'requestId') return !historyQuery || operation.requestId === historyQuery;
+    if (field === 'requestId') return !query || operation.requestId === query;
     if (!historyTerm) return true;
     if (field !== 'all') return operation[field]?.toLowerCase().includes(historyTerm);
     return (
-      operation.requestId === historyQuery ||
+      operation.requestId === query ||
       operation.command.toLowerCase().includes(historyTerm) ||
       operation.id.toLowerCase().includes(historyTerm) ||
       operation.cwd?.toLowerCase().includes(historyTerm)
@@ -105,16 +107,16 @@ export function filterHistory(
   }
   return operations.filter(
     (operation) =>
-      (historyMode === 'all' || (operation.executionMode ?? 'unspecified') === historyMode) &&
-      (historyStatus === 'all' ||
-        operation.status === historyStatus ||
-        (historyStatus === 'dropped' && operation.outputDropped) ||
+      (mode === 'all' || (operation.executionMode ?? 'unspecified') === mode) &&
+      (status === 'all' ||
+        operation.status === status ||
+        (status === 'dropped' && operation.outputDropped) ||
         (operation.status === 'completed' &&
           operation.exitCode !== null &&
-          (historyStatus === 'nonzero'
+          (status === 'nonzero'
             ? operation.exitCode !== 0
-            : historyStatus === `exit:${operation.exitCode}`))) &&
-      (!historyDay || localDay(new Date(operation.createdAt)) === historyDay) &&
+            : status === `exit:${operation.exitCode}`))) &&
+      (!day || localDay(new Date(operation.createdAt)) === day) &&
       matches(operation),
   );
 }
