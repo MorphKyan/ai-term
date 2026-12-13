@@ -298,6 +298,14 @@ test('slowest first ranks all matching pages without opening a command', async (
   await expect(rows.first()).toContainText('fixture-op-24');
   await page.getByLabel('操作状态').selectOption('completed');
   await expect(rows.first()).toContainText('fixture-op-24');
+  await page.getByRole('button', { name: '显示更多操作' }).click();
+  await expect(rows).toHaveCount(24);
+  await page.getByRole('button', { name: '清除操作筛选' }).click();
+  await expect(rows).toHaveCount(20);
+  await expect(sort).toHaveValue('duration');
+  await expect(page.getByLabel('操作状态')).toHaveValue('all');
+  await expect(rows.first()).toContainText('fixture-op-24');
+  await page.getByLabel('操作状态').selectOption('completed');
   await sort.selectOption('recent');
   await expect(rows.first()).toContainText('fixture-op-1');
   await expect(page.locator('.result')).toHaveCount(0);

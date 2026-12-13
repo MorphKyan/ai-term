@@ -155,6 +155,13 @@ function elapsed(operation: Operation) {
 
 export type { CommandDraft } from './command-drafts';
 const historyPageSize = 20;
+const clearFilters = {
+  query: '',
+  field: 'all' as HistoryField,
+  status: 'all',
+  mode: 'all',
+  day: '',
+};
 const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
 export function CommandPanel({
@@ -191,33 +198,26 @@ export function CommandPanel({
   const commandInput = useRef<HTMLTextAreaElement>(null);
   const historyPanel = useRef<HTMLDetailsElement>(null);
   const historySearch = useRef<HTMLInputElement>(null);
-  const [historyQuery, setHistoryQuery] = useState('');
-  const [historyField, setHistoryField] = useState<HistoryField>('all');
-  const [historyStatus, setHistoryStatus] = useState('all');
-  const [historyMode, setHistoryMode] = useState('all');
-  const [historyDay, setHistoryDay] = useState('');
-  const [historySort, setHistorySort] = useState('recent');
-  const [historyLimit, setHistoryLimit] = useState(historyPageSize);
+  const [view, setView] = useState({ ...clearFilters, sort: 'recent', limit: historyPageSize });
+  function updateView(change: Partial<typeof clearFilters & { sort: string }>) {
+    setView((current) => ({ ...current, ...change, limit: historyPageSize }));
+  }
   const firstNewRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (historyLimit > historyPageSize) firstNewRow.current?.focus();
-  }, [historyLimit]);
+    if (view.limit > historyPageSize) firstNewRow.current?.focus();
+  }, [view.limit]);
   const filtering =
-    historyField !== 'all' ||
-    historyQuery ||
-    historyDay ||
-    historyStatus !== 'all' ||
-    historyMode !== 'all';
+    view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
   const history = filterHistory(
     operations,
-    historyQuery,
-    historyStatus,
-    historyMode,
-    historyDay,
-    historyField,
+    view.query,
+    view.status,
+    view.mode,
+    view.day,
+    view.field,
   );
-  if (historySort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
-  if (historySort === 'duration') history.sort(longestFirst);
+  if (view.sort === 'oldest') history.sort((a, b) => a.createdAt - b.createdAt);
+  if (view.sort === 'duration') history.sort(longestFirst);
   const [result, setResult] = useState<OperationResult>();
   const resultStatus = useRef<HTMLElement>(null);
   const historyOrigin = useRef<HTMLButtonElement | null>(null);
@@ -543,11 +543,8 @@ export function CommandPanel({
           <>
             <select
               aria-label="最近操作搜索范围"
-              value={historyField}
-              onChange={(e) => {
-                setHistoryLimit(historyPageSize);
-                setHistoryField(e.target.value as HistoryField);
-              }}
+              value={view.field}
+              onChange={(e) => updateView({ field: e.target.value as HistoryField })}
             >
               <option value="all">全部字段</option>
               <option value="command">仅命令</option>
@@ -560,84 +557,61 @@ export function CommandPanel({
               ref={historySearch}
               aria-label="筛选最近操作"
               placeholder={
-                historyField === 'all'
+                view.field === 'all'
                   ? '命令、工作目录、操作编号或完整请求编号'
-                  : historyField === 'requestId'
+                  : view.field === 'requestId'
                     ? '粘贴完整请求编号（区分大小写）'
                     : '输入关键词'
               }
-              value={historyQuery}
-              onChange={(event) => {
-                setHistoryLimit(historyPageSize);
-                setHistoryQuery(event.target.value);
-              }}
+              value={view.query}
+              onChange={(event) => updateView({ query: event.target.value })}
             />
+            <select
+              aria-label="操作状态"
+              value={view.status}
+              onChange={(e) => updateView({ status: e.target.value })}
+            >
+              <option value="all">全部结果</option>
+              <option value="running">执行中</option>
+              <option value="completed">已完成</option>
+              <option value="nonzero">非零退出码</option>
+              <option value="dropped">部分输出未保存</option>
+              <option value="interrupted">已中断</option>
+              <option value="unknown">结果未知</option>
+              {historyExitCodes(operations, view.status).map((code) => (
+                <option key={code} value={`exit:${code}`}>
+                  退出码 {code}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="执行环境"
+              value={view.mode}
+              onChange={(e) => updateView({ mode: e.target.value })}
+            >
+              <option value="all">全部执行环境</option>
+              <option value="session">当前 Shell</option>
+              <option value="subshell">独立子 Shell</option>
+              <option value="unspecified">未记录执行环境</option>
+            </select>
+            <label>
+              开始日期（本地时间）
+              <input
+                type="date"
+                value={view.day}
+                onChange={(e) => updateView({ day: e.target.value })}
+              />
+            </label>
+            <select
+              aria-label="操作排序"
+              value={view.sort}
+              onChange={(e) => updateView({ sort: e.target.value })}
+            >
+              <option value="recent">最近操作优先</option>
+              <option value="oldest">最早开始优先</option>
+              <option value="duration">耗时最长优先（无耗时置后）</option>
+            </select>
           </>
-        )}
-        {operations.length > 0 && (
-          <select
-            aria-label="操作状态"
-            value={historyStatus}
-            onChange={(e) => {
-              setHistoryLimit(historyPageSize);
-              setHistoryStatus(e.target.value);
-            }}
-          >
-            <option value="all">全部结果</option>
-            <option value="running">执行中</option>
-            <option value="completed">已完成</option>
-            <option value="nonzero">非零退出码</option>
-            <option value="dropped">部分输出未保存</option>
-            <option value="interrupted">已中断</option>
-            <option value="unknown">结果未知</option>
-            {historyExitCodes(operations, historyStatus).map((code) => (
-              <option key={code} value={`exit:${code}`}>
-                退出码 {code}
-              </option>
-            ))}
-          </select>
-        )}
-        {operations.length > 0 && (
-          <select
-            aria-label="执行环境"
-            value={historyMode}
-            onChange={(e) => {
-              setHistoryLimit(historyPageSize);
-              setHistoryMode(e.target.value);
-            }}
-          >
-            <option value="all">全部执行环境</option>
-            <option value="session">当前 Shell</option>
-            <option value="subshell">独立子 Shell</option>
-            <option value="unspecified">未记录执行环境</option>
-          </select>
-        )}
-        {operations.length > 0 && (
-          <label>
-            开始日期（本地时间）
-            <input
-              type="date"
-              value={historyDay}
-              onChange={(e) => {
-                setHistoryLimit(historyPageSize);
-                setHistoryDay(e.target.value);
-              }}
-            />
-          </label>
-        )}
-        {operations.length > 0 && (
-          <select
-            aria-label="操作排序"
-            value={historySort}
-            onChange={(e) => {
-              setHistoryLimit(historyPageSize);
-              setHistorySort(e.target.value);
-            }}
-          >
-            <option value="recent">最近操作优先</option>
-            <option value="oldest">最早开始优先</option>
-            <option value="duration">耗时最长优先（无耗时置后）</option>
-          </select>
         )}
         {operations.length > 0 && filtering && (
           <p>
@@ -645,12 +619,7 @@ export function CommandPanel({
             <button
               type="button"
               onClick={() => {
-                setHistoryQuery('');
-                setHistoryField('all');
-                setHistoryStatus('all');
-                setHistoryMode('all');
-                setHistoryDay('');
-                setHistoryLimit(historyPageSize);
+                updateView(clearFilters);
                 historySearch.current?.focus();
               }}
             >
@@ -661,10 +630,10 @@ export function CommandPanel({
         {!history.length && (
           <p>{operations.length ? '没有匹配的操作。' : '这个连接还没有执行记录。'}</p>
         )}
-        {history.slice(0, historyLimit).map((o, index) => (
+        {history.slice(0, view.limit).map((o, index) => (
           <button
             key={o.id}
-            ref={index === historyLimit - historyPageSize ? firstNewRow : undefined}
+            ref={index === view.limit - historyPageSize ? firstNewRow : undefined}
             aria-pressed={result?.id === o.id}
             disabled={busy}
             onClick={(event) => openOperation(o, event.currentTarget)}
@@ -682,7 +651,7 @@ export function CommandPanel({
               <span className="history-command">
                 {commandPreview(
                   o.command,
-                  historyField === 'all' || historyField === 'command' ? historyQuery : '',
+                  view.field === 'all' || view.field === 'command' ? view.query : '',
                 )}
               </span>
               {o.cwd && (
@@ -701,8 +670,8 @@ export function CommandPanel({
             <small className="history-id">
               {historyTime(o.createdAt) || '开始时间未知'} · 操作编号：<span>{o.id}</span>
               {o.requestId &&
-                (historyField === 'requestId' ||
-                  (historyField === 'all' && historyQuery === o.requestId)) && (
+                (view.field === 'requestId' ||
+                  (view.field === 'all' && view.query === o.requestId)) && (
                   <>
                     {' '}
                     · 请求编号：<span>{o.requestId}</span>
@@ -711,15 +680,15 @@ export function CommandPanel({
             </small>
           </button>
         ))}
-        {history.length > historyLimit && (
+        {history.length > view.limit && (
           <p>
             <button
               type="button"
-              onClick={() => setHistoryLimit((limit) => limit + historyPageSize)}
+              onClick={() => setView((v) => ({ ...v, limit: v.limit + historyPageSize }))}
             >
               显示更多操作
             </button>{' '}
-            · 已显示 {historyLimit} / {history.length}
+            · 已显示 {view.limit} / {history.length}
           </p>
         )}
       </details>
