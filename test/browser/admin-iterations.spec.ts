@@ -63,6 +63,12 @@ test('linked IDs stay read-only without locking a new ID with the same prefix', 
   const draft = page.getByRole('group', { name: '堡垒机 2', exact: true });
   const newId = draft.getByLabel('标识');
   const save = page.getByRole('button', { name: '保存配置' });
+  for (const value of ['bad.id', 'a'.repeat(65)]) {
+    await newId.fill(value);
+    await expect(newId).toHaveAttribute('aria-invalid', 'true');
+    await expect(newId).toHaveAccessibleDescription(/堡垒机标识限 1 至 64/);
+    await expect(save).toBeDisabled();
+  }
   await newId.fill(id);
   await expect(newId).toBeEditable();
   await expect(newId).toHaveAttribute('aria-invalid', 'true');

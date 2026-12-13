@@ -78,11 +78,15 @@ export function ConfigEditor({
     ip: invalidIp ? 'invalid-asset-ip' : connectionHint,
     username: connectionHint,
   };
-  const conflicts =
+  const idErrors =
     assetIndex === undefined
-      ? config.bastions.map(({ id }, index) =>
-          id ? config.bastions.findIndex((other, i) => i !== index && other.id === id) : -1,
-        )
+      ? config.bastions.map(({ id }, index) => {
+          if (!id) return;
+          if (!identifierPattern.test(id))
+            return '堡垒机标识限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
+          const other = config.bastions.findIndex((b, i) => i !== index && b.id === id);
+          if (other >= 0) return `与堡垒机 ${other + 1} 的标识重复，请使用不同的标识。`;
+        })
       : [];
   const cannotSave =
     busy ||
@@ -90,7 +94,7 @@ export function ConfigEditor({
     Boolean(invalidName) ||
     invalidIp ||
     Boolean(duplicateConnection) ||
-    conflicts.some((index) => index >= 0);
+    idErrors.some(Boolean);
   function updateAsset(values: Partial<Asset>) {
     setConfig({
       ...config,
@@ -141,9 +145,12 @@ export function ConfigEditor({
             const linked = savedId
               ? config.assets.filter((asset) => asset.bastion === savedId)
               : [];
-            const duplicate =
-              !linked.length && conflicts[index] >= 0 ? `duplicate-bastion-${index}` : undefined;
-            const hint = linked.length ? `linked-bastion-${index}` : duplicate;
+            const idError = linked.length ? undefined : idErrors[index];
+            const hint = linked.length
+              ? `linked-bastion-${index}`
+              : idError
+                ? `invalid-bastion-${index}`
+                : undefined;
             return (
               <fieldset key={index}>
                 <legend>堡垒机 {index + 1}</legend>
@@ -161,7 +168,7 @@ export function ConfigEditor({
                       }
                       <input
                         readOnly={field === 'id' && linked.length > 0}
-                        aria-invalid={field === 'id' && duplicate ? true : undefined}
+                        aria-invalid={field === 'id' && idError ? true : undefined}
                         aria-describedby={field === 'id' ? hint : undefined}
                         required={field !== 'fingerprint' && field !== 'portalUrl'}
                         placeholder={field === 'portalUrl' ? 'https://域名/shterm' : undefined}
@@ -183,9 +190,9 @@ export function ConfigEditor({
                     </label>
                   ))}
                 </div>
-                {duplicate && (
-                  <p id={duplicate} role="alert">
-                    与堡垒机 {conflicts[index] + 1} 的标识重复，请使用不同的标识。
+                {idError && (
+                  <p id={hint} role="alert">
+                    {idError}
                   </p>
                 )}
                 {linked.length > 0 && (
