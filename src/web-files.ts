@@ -50,16 +50,25 @@ export function registerFiles(
     reply.header('Cache-Control', 'no-store');
     let dir = '';
     let retained = false;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, shutdown.signal]);
-    const cancel = () => controller.abort();
-    reply.raw.once('close', cancel);
     let detach = () => {};
     try {
       const { asset, leaseToken, action, remotePath } = request.parse(
         JSON.parse(decodeURIComponent(String(req.headers['x-file-request']))),
       );
       const target = manager.webFileTarget(asset, leaseToken);
+      if (action === 'status')
+        return [...edits.values()]
+          .filter((e) => e.token === leaseToken)
+          .map(({ remotePath, status, file }) => ({ remotePath, status, file }));
+      const key = JSON.stringify([leaseToken, remotePath]);
+      if (action === 'stop') {
+        edits.get(key)?.stop();
+        return { ok: true };
+      }
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, shutdown.signal]);
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
       const check = () => {
         signal.throwIfAborted();
         if (manager.webFileTarget(asset, leaseToken) !== target)
@@ -78,15 +87,6 @@ export function registerFiles(
         clearInterval(timer);
         manager.off('change', guard);
       };
-      const key = JSON.stringify([leaseToken, remotePath]);
-      if (action === 'status')
-        return [...edits.values()]
-          .filter((e) => e.token === leaseToken)
-          .map(({ remotePath, status, file }) => ({ remotePath, status, file }));
-      if (action === 'stop') {
-        edits.get(key)?.stop();
-        return { ok: true };
-      }
       let account: string | undefined;
       const run = async (
         op: 'list' | 'upload' | 'download',
