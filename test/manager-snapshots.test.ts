@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import type { Operation } from '../src/shared.js';
@@ -75,6 +76,41 @@ test('snapshot keeps map insertion order, live metadata and only the latest 100 
   const older = manager.result('1');
   assert.equal(older.command, 'older');
   assert.ok(!('owner' in older) && !('signature' in older));
+});
+
+test('request recovery uses the first surviving exact match across all stored operations', async (t) => {
+  const args = { asset: 'demo', command: 'fixture', requestId: 'Case' };
+  const signature = (asset: string) =>
+    createHash('sha256')
+      .update(JSON.stringify([asset, args.command, null]))
+      .digest('hex');
+  const first = {
+    ...operation(1),
+    ...args,
+    signature: signature(args.asset),
+    executionMode: 'subshell' as const,
+  };
+  const { manager } = fixture(t, [
+    { ...first, requestId: 'replaced' },
+    { ...first, id: '2', signature: 'conflict' },
+    { ...first, id: '3', asset: 'demo~other', signature: 'conflict' },
+    { ...first, id: '4', asset: 'demo~second', signature: signature('demo~second') },
+    { ...first, id: '5', asset: 'demo~second', signature: 'conflict' },
+    ...Array.from({ length: 110 }, (_, i) => operation(i + 6)),
+    first,
+  ]);
+  const retry = (overrides = {}) =>
+    manager.execute({ ...args, ...overrides }, 'new caller', 'subshell');
+  assert.ok(!manager.state().operations.some((o) => o.id === first.id));
+  const result = await retry();
+  assert.ok('id' in result && result.id === first.id && !result.leaseToken);
+  const second = await retry({ asset: 'demo~second' });
+  assert.ok('id' in second && second.id === '4' && !second.leaseToken);
+  await assert.rejects(retry({ asset: 'demo~SECOND' }), { code: 'UNKNOWN_ASSET' });
+  await assert.rejects(retry({ command: 'different' }), { code: 'REQUEST_CONFLICT' });
+  await assert.rejects(retry({ asset: 'demo~other' }), { code: 'REQUEST_CONFLICT' });
+  for (const requestId of ['case', 'replaced'])
+    await assert.rejects(retry({ requestId }), { code: 'UNKNOWN_ASSET' });
 });
 
 test('a batch read shares one redaction snapshot but later reads use the latest values', (t) => {

@@ -80,6 +80,7 @@ export class Manager extends EventEmitter {
   readonly sessions = new Map<string, Session>();
   private readonly operationIndex = new Map<string, StoredOperation>();
   readonly operations: ReadonlyMap<string, StoredOperation> = this.operationIndex;
+  private requests?: Map<string, StoredOperation | Map<string, StoredOperation>>;
   private readonly recentIds: string[] = [];
   private commandBatches = new Map<string, { token: string; autoLease: boolean }>();
   private readonly batches = new Map<string, Batch>();
@@ -832,8 +833,30 @@ export class Manager extends EventEmitter {
     if (!this.operationIndex.has(id)) {
       this.recentIds.unshift(id);
       if (this.recentIds.length > 100) this.recentIds.pop();
+      this.indexRequest(operation);
+    } else {
+      // The replacement can change the first matching request in insertion order.
+      this.requests = undefined;
     }
     this.operationIndex.set(id, operation);
+  }
+  private indexRequest(operation: StoredOperation) {
+    const { asset, requestId } = operation;
+    if (!this.requests || !requestId) return;
+    // Most IDs occur once. Only cross-connection reuse needs a second map.
+    const existing = this.requests.get(requestId);
+    if (!existing) this.requests.set(requestId, operation);
+    else if (existing instanceof Map) {
+      if (!existing.has(asset)) existing.set(asset, operation);
+    } else if (existing.asset !== asset) {
+      this.requests.set(
+        requestId,
+        new Map([
+          [existing.asset, existing],
+          [asset, operation],
+        ]),
+      );
+    }
   }
   private findRequest(
     { asset, requestId }: { asset: string; requestId?: string },
@@ -841,12 +864,16 @@ export class Manager extends EventEmitter {
     mode: ExecutionMode,
   ) {
     if (!requestId) return;
-    for (const operation of this.operations.values()) {
-      if (operation.asset !== asset || operation.requestId !== requestId) continue;
-      if (operation.signature !== signature || operation.executionMode !== mode)
-        throw new ToolError('REQUEST_CONFLICT', '同一请求标识对应不同命令。');
-      return operation;
+    if (!this.requests) {
+      this.requests = new Map();
+      for (const operation of this.operations.values()) this.indexRequest(operation);
     }
+    const entry = this.requests.get(requestId);
+    const operation = entry instanceof Map ? entry.get(asset) : entry;
+    if (!operation || operation.asset !== asset) return;
+    if (operation.signature !== signature || operation.executionMode !== mode)
+      throw new ToolError('REQUEST_CONFLICT', '同一请求标识对应不同命令。');
+    return operation;
   }
   async execute(
     args: ActionArgs<'subshell_exec'>,
