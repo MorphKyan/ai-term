@@ -7,7 +7,7 @@ import type { Store } from '../src/core/store.js';
 import { ToolError } from '../src/shared.js';
 
 function fixture(t: TestContext) {
-  const response = Object.assign(new EventEmitter(), { setEncoding() {} });
+  const response = Object.assign(new EventEmitter(), { statusCode: 200, setEncoding() {} });
   const request = Object.assign(new EventEmitter(), {
     setTimeout(_ms: number, expire: () => void) {
       request.once('timeout', expire);
@@ -134,4 +134,25 @@ test('RPC rejects request close before response without waiting for timeout', as
   request.emit('timeout');
   await assert.rejects(result, safeError('RPC_CONNECTION_LOST'));
   assert.equal(request.destroy.mock.callCount(), 0);
+});
+
+for (const statusCode of [206, 302, 400, 503]) {
+  test('RPC rejects a success envelope on HTTP ' + statusCode, async (t) => {
+    const { request, response, result } = fixture(t);
+    response.statusCode = statusCode;
+    request.emit('reply');
+    response.emit('data', '{"ok":true,"result":"private-text"}');
+    response.emit('end');
+    await assert.rejects(result, safeError('INVALID_RPC_RESPONSE'));
+  });
+}
+
+test('RPC retains a structured daemon error on HTTP 400', async (t) => {
+  const { request, response, result } = fixture(t);
+  response.statusCode = 400;
+  request.emit('reply');
+  const error = { code: 'INVALID_REQUEST', message: 'Malformed input' };
+  response.emit('data', JSON.stringify({ ok: false, error }));
+  response.emit('end');
+  await assert.rejects(result, error);
 });

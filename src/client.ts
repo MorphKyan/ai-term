@@ -61,6 +61,8 @@ export function rpc(
           if (settled) return;
           try {
             const reply = rpcEnvelope.parse(JSON.parse(text));
+            // The local daemon only returns complete successful RPC results on HTTP 200.
+            if (reply.ok && res.statusCode !== 200) throw new Error('Unexpected RPC status');
             if (!reply.ok) {
               const { code, message, details } = reply.error;
               return fail(new ToolError(code, message, details));
