@@ -14,6 +14,8 @@ test('CLI checks batch and call arguments before reading files or starting a dae
     ['ASSET', 'subshell-batch', '  ', '--commands-file', missing],
     ['--commands-file', 'subshell-batch', 'fixture'],
     ['--commands-file', 'subshell-batch', 'fixture', '--commands-file='],
+    ['无法读取', 'subshell-batch', 'fixture', '--commands-file', missing],
+    ['仅接受一个 ASSET', 'subshell-batch', 'fixture', 'extra', '--commands-file', missing],
     ['ACTION', 'call'],
     ['ACTION', 'call', '--args-file', missing],
     ['ACTION', 'call', '  ', '--args-file', missing],
@@ -29,6 +31,7 @@ test('CLI checks batch and call arguments before reading files or starting a dae
     const { error } = JSON.parse(child.stderr);
     assert.equal(error.code, 'INVALID_REQUEST');
     assert.ok(error.message.includes(required), child.stderr);
+    assert.doesNotMatch(child.stderr, /missing\.json|extra/);
   }
 });
 

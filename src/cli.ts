@@ -136,15 +136,23 @@ async function main() {
     args = parsed.data;
   } else if (command === 'subshell-batch') {
     if (!asset?.trim()) throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 ASSET。');
+    if (p.length > 2)
+      throw new ToolError(
+        'INVALID_REQUEST',
+        'subshell-batch 仅接受一个 ASSET，请用 --commands-file FILE 指定命令文件。',
+      );
     const commandsFile = v['commands-file'];
     if (!commandsFile?.trim())
       throw new ToolError('INVALID_REQUEST', 'subshell-batch 需要指定 --commands-file FILE。');
-    const source = fs.readFileSync(commandsFile, 'utf8');
     let commands: unknown;
     try {
-      commands = JSON.parse(source);
+      commands = JSON.parse(fs.readFileSync(commandsFile, 'utf8'));
     } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
+      if (!(error instanceof SyntaxError))
+        throw new ToolError(
+          'INVALID_REQUEST',
+          '无法读取 --commands-file，请检查文件路径和读取权限。',
+        );
       throw new ToolError('INVALID_REQUEST', '--commands-file 不是有效的 JSON，请检查文件格式。');
     }
     const parsed = actions.subshell_batch.safeParse({
