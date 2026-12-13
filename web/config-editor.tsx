@@ -32,7 +32,7 @@ export function ConfigEditor({
   const [config, setConfig] = useState(initial);
   const [error, setError] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
-  const [removedAsset, setRemovedAsset] = useState<Asset>();
+  const [removed, setRemoved] = useState(false);
   // Track saved IDs through deletions so typing a linked ID as a prefix cannot lock a draft.
   const [savedIds, setSavedIds] = useState<(string | null)[]>(() =>
     initial.bastions.map((b) => b.id),
@@ -42,9 +42,9 @@ export function ConfigEditor({
   const wasRemoved = useRef(false);
   useEffect(() => {
     // Restore keyboard focus after undo or reset, not when the dialog first opens.
-    if (wasRemoved.current && !removedAsset) assetName.current?.focus();
-    wasRemoved.current = Boolean(removedAsset);
-  }, [removedAsset]);
+    if (wasRemoved.current && !removed) assetName.current?.focus();
+    wasRemoved.current = removed;
+  }, [removed]);
   const lastField = useRef<HTMLInputElement | HTMLSelectElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const continueEditing = useRef<HTMLButtonElement>(null);
@@ -54,8 +54,8 @@ export function ConfigEditor({
   const duration = leaseDuration(config.leaseSeconds);
   const originalAsset = assetIndex === undefined ? undefined : initial.assets[assetIndex];
   // Adding an asset starts with a blank placeholder, not a persisted entry.
-  const discardedNewAsset = Boolean(removedAsset && !originalAsset?.name);
-  const formChanged = JSON.stringify(config) !== JSON.stringify(initial);
+  const discardedNewAsset = removed && !originalAsset?.name;
+  const formChanged = removed || JSON.stringify(config) !== JSON.stringify(initial);
   const dirty = formChanged && !discardedNewAsset;
   useEffect(() => {
     if (!dirty) return;
@@ -66,10 +66,7 @@ export function ConfigEditor({
     window.addEventListener('beforeunload', protectDraft);
     return () => window.removeEventListener('beforeunload', protectDraft);
   }, [dirty]);
-  const asset =
-    assetIndex !== undefined && config.assets.length === initial.assets.length
-      ? config.assets[assetIndex]
-      : undefined;
+  const asset = !removed && assetIndex !== undefined ? config.assets[assetIndex] : undefined;
   const multipleBastions = config.bastions.length > 1;
   const bastionHost =
     multipleBastions && asset && config.bastions.find((b) => b.id === asset.bastion)?.host;
@@ -142,7 +139,12 @@ export function ConfigEditor({
         if (cannotSave) return;
         setError('');
         try {
-          await save(config);
+          // Keep the edited row intact for undo until deletion is actually submitted.
+          await save(
+            removed
+              ? { ...config, assets: config.assets.filter((_, i) => i !== assetIndex) }
+              : config,
+          );
         } catch (error) {
           setError(error instanceof Error ? error.message : '保存失败，请重试。');
         }
@@ -339,8 +341,7 @@ export function ConfigEditor({
               className="danger"
               onClick={() => {
                 if (!originalAsset?.name) setConfirmClose(false);
-                setRemovedAsset(asset);
-                setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) });
+                setRemoved(true);
               }}
             >
               删除服务器 {assetIndex + 1}
@@ -348,22 +349,12 @@ export function ConfigEditor({
           </fieldset>
         </fieldset>
       )}
-      {removedAsset && assetIndex !== undefined && (
+      {removed && (
         <p role="status">
           {originalAsset?.name
             ? `待删除：${originalAsset.name}（${originalAsset.ip}），保存后生效。`
             : '已移除未保存的新资产，不影响现有资产。'}{' '}
-          <button
-            autoFocus
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              const assets = [...config.assets];
-              assets.splice(assetIndex, 0, removedAsset);
-              setConfig({ ...config, assets });
-              setRemovedAsset(undefined);
-            }}
-          >
+          <button autoFocus type="button" disabled={busy} onClick={() => setRemoved(false)}>
             撤销删除
           </button>
         </p>
@@ -462,7 +453,7 @@ export function ConfigEditor({
           onClick={() => {
             setConfig(initial);
             setSavedIds(initial.bastions.map((b) => b.id));
-            setRemovedAsset(undefined);
+            setRemoved(false);
             setError('');
             setConfirmClose(false);
           }}

@@ -109,6 +109,33 @@ test('undo restores the edited asset draft rather than its older values', async 
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a rejected deletion submits only surviving assets and keeps the edited row for undo', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const saved: unknown[] = [];
+  await page.route('**/api/rpc', (route) => {
+    saved.push(route.request().postDataJSON().args.config.assets);
+    return route.fulfill({
+      status: 400,
+      json: { ok: false, error: { code: 'BUSY', message: '连接仍在使用' } },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 demo' }).click();
+  await page.getByLabel('服务器名称').fill('edited');
+  await page.getByRole('button', { name: '删除服务器 1' }).click();
+  await expect(page.getByLabel('服务器名称')).toHaveCount(0);
+  expect(saved).toHaveLength(0);
+  await page.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByText('连接仍在使用')).toBeVisible();
+  expect(saved).toEqual([[state.config.assets[1]]]);
+  await page.getByRole('button', { name: '撤销删除' }).click();
+  await expect(page.getByLabel('服务器名称')).toHaveValue('edited');
+  await expect(page.getByLabel('服务器名称')).toBeFocused();
+});
+
 test('invalid and duplicate server names block both saves until corrected', async ({
   page,
   request,
