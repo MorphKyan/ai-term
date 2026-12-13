@@ -74,3 +74,26 @@ test('snapshot keeps map insertion order, live metadata and only the latest 100 
   assert.equal(manager.state().operations[0].status, 'interrupted');
   assert.equal(manager.result('1').command, 'older');
 });
+
+test('a batch read shares one redaction snapshot but later reads use the latest values', (t) => {
+  const batch = { ...operation(1), kind: 'batch' as const, steps: ['2', '3'] };
+  const { store, manager } = fixture(t, [batch, operation(2), operation(3)]);
+  for (const id of [batch.id, ...batch.steps])
+    fs.writeFileSync(store.outputPath(id), 'fixture-A fixture-B');
+  let reads = 0;
+  let password = 'fixture-A';
+  store.credentials = () => {
+    reads++;
+    return { test: { password } };
+  };
+  for (const expected of ['[REDACTED] fixture-B', 'fixture-A [REDACTED]']) {
+    const result = manager.result('1');
+    assert.equal(result.output, expected);
+    assert.deepEqual(
+      result.results?.map((r) => r.output),
+      [expected, expected],
+    );
+    password = 'fixture-B';
+  }
+  assert.equal(reads, 2);
+});

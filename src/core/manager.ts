@@ -960,6 +960,14 @@ export class Manager extends EventEmitter {
     return this.wait(created.id!, args.waitMs ?? 30000, created.token, touchLease);
   }
   result(id: string, cursor = 0, maxBytes = 65536): OperationResult {
+    return this.readResult(id, cursor, maxBytes);
+  }
+  private readResult(
+    id: string,
+    cursor: number,
+    maxBytes: number,
+    secrets?: string[],
+  ): OperationResult {
     const o = this.operations.get(id);
     if (!o) throw new ToolError('UNKNOWN_OPERATION', '找不到操作记录。');
     const file = this.store.outputPath(id);
@@ -982,23 +990,21 @@ export class Manager extends EventEmitter {
         fs.closeSync(fd);
       }
     }
+    // A batch is one synchronous read. Never retain this snapshot across requests.
+    secrets ??= Object.values(this.store.credentials()).map((c) => c.password);
     const { signature: _signature, owner: _owner, ...publicOperation } = o;
     const result: OperationResult = {
       ...publicOperation,
-      output: cleanOutput(
-        redact(
-          buf.toString('utf8'),
-          Object.values(this.store.credentials()).map((c) => c.password),
-        ),
-      ),
+      output: cleanOutput(redact(buf.toString('utf8'), secrets)),
       cursor: cursor + buf.length,
       totalBytes: total,
       truncated: cursor + buf.length < total,
     };
-    if (o.kind === 'batch')
-      result.results = (o.steps ?? []).map((step) =>
-        this.result(step, 0, Math.max(16, Math.floor(65536 / Math.max(1, o.steps!.length)))),
-      );
+    if (o.kind === 'batch') {
+      const steps = o.steps ?? [];
+      const perStep = Math.max(16, Math.floor(65536 / Math.max(1, steps.length)));
+      result.results = steps.map((step) => this.readResult(step, 0, perStep, secrets));
+    }
     return result;
   }
   async wait(
