@@ -382,6 +382,7 @@ export function CommandPanel({
             <option value="running">执行中</option>
             <option value="completed">已完成</option>
             <option value="nonzero">非零退出码</option>
+            <option value="dropped">部分输出未保存</option>
             <option value="interrupted">已中断</option>
             <option value="unknown">结果未知</option>
           </select>
@@ -451,6 +452,7 @@ export function CommandPanel({
               {labels[o.status]}
               {o.exitCode !== null ? ` (${o.exitCode})` : ''}
               {elapsed(o) && ' · ' + elapsed(o)}
+              {o.outputDropped && ' · 部分输出未保存'}
             </span>
             <small className="history-id">
               操作编号：<span>{o.id}</span>

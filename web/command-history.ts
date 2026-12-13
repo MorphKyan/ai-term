@@ -18,6 +18,7 @@ export function filterHistory(
       (historyMode === 'all' || (operation.executionMode ?? 'unspecified') === historyMode) &&
       (historyStatus === 'all' ||
         operation.status === historyStatus ||
+        (historyStatus === 'dropped' && operation.outputDropped) ||
         (historyStatus === 'nonzero' &&
           operation.status === 'completed' &&
           operation.exitCode !== null &&
