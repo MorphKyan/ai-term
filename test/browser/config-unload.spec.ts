@@ -38,11 +38,6 @@ test('reload protects a rejected configuration draft until reset or successful s
     return route.fulfill({ json: { ok: true, result: state.config } });
   });
   await page.route('**/api/state', (route) => route.fulfill({ json: state }));
-  const dialogs: string[] = [];
-  page.on('dialog', async (dialog) => {
-    dialogs.push(dialog.type());
-    await dialog.dismiss();
-  });
   await page.goto('/');
   const open = page.getByRole('button', { name: '系统配置' });
   const seconds = page.getByLabel('占用时长（秒）');
@@ -51,10 +46,19 @@ test('reload protects a rejected configuration draft until reset or successful s
   await seconds.fill('350');
   await save.click();
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
-  await page.reload().catch((error) => {
-    if (!String(error).includes('ERR_ABORTED')) throw error;
+  // A cancelled reload never commits a navigation. Wait for its prompt instead.
+  const prompt = page.waitForEvent('dialog');
+  await page.evaluate(() => {
+    window.setTimeout(() => window.location.reload(), 0);
   });
-  expect(dialogs).toEqual(['beforeunload']);
+  const dialog = await prompt;
+  await dialog.dismiss();
+  expect(dialog.type()).toBe('beforeunload');
+  const dialogs: string[] = [];
+  page.on('dialog', async (unexpected) => {
+    dialogs.push(unexpected.type());
+    await unexpected.accept();
+  });
   await expect(seconds).toHaveValue('350');
   expect(saves).toBe(1);
 
@@ -68,6 +72,6 @@ test('reload protects a rejected configuration draft until reset or successful s
   await page.reload();
   await open.click();
   await expect(seconds).toHaveValue('380');
-  expect(dialogs).toEqual(['beforeunload']);
+  expect(dialogs).toEqual([]);
   expect(saves).toBe(2);
 });
