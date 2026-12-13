@@ -80,7 +80,7 @@ test('an open terminal stream only suggests takeover on eligible SSH sessions', 
   await page.goto('/?asset=fixture-2');
   const status = page.getByRole('status', { name: '终端状态' });
   const takeover = page.getByRole('button', { name: '接管终端' });
-  await expect(status).toHaveText('只读监控 · 已断开');
+  await expect(status).toHaveText('只读监控 · 未连接');
   await expect(takeover).toBeDisabled();
   await page.locator('.asset-body').filter({ hasText: 'fixture-10' }).click();
   await expect(status).toHaveText('只读监控 · 资产已停用');
