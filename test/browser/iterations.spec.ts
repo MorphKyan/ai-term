@@ -397,6 +397,37 @@ test('missing execution results warn without retrying or masking a pending conne
   expect(actions).toEqual(Array(3).fill('subshell_exec'));
 });
 
+test('lost execution replies warn against retrying but preserve explicit rejections', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  const actions: string[] = [];
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/api/rpc', (route) => {
+    actions.push(route.request().postDataJSON().action);
+    if (actions.length === 1) return route.abort();
+    if (actions.length === 2) return route.fulfill({ status: 502, body: 'Bad Gateway' });
+    return route.fulfill({
+      json: { ok: false, error: { code: 'BUSY', message: '连接已被占用。' } },
+    });
+  });
+  await page.goto('/?asset=demo');
+  await page.getByLabel('命令', { exact: true }).fill('fixture');
+  await page.getByText('高级选项', { exact: true }).click();
+  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
+  const run = page.getByRole('button', { name: '执行并获取结果' });
+  for (const reason of ['无法连接本机后台', '本机后台返回异常', '连接已被占用']) {
+    await run.click();
+    const alert = page.getByRole('alert').filter({ hasText: reason });
+    await expect(alert).toBeVisible();
+    if (reason === '连接已被占用') await expect(alert).not.toContainText('不要直接重跑');
+    else await expect(alert).toContainText('先查看操作历史，不要直接重跑');
+    await alert.getByRole('button', { name: '关闭' }).click();
+  }
+  expect(actions).toEqual(Array(3).fill('subshell_exec'));
+});
+
 test('two activation events before rerender submit only one takeover request', async ({
   page,
   request,

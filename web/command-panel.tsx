@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Operation, OperationResult } from '../src/shared';
+import { ToolError, type Operation, type OperationResult } from '../src/shared';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -120,14 +120,27 @@ export function CommandPanel({
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   async function run() {
     await perform(async () => {
-      const response = await call(subshell ? 'subshell_exec' : 'exec', {
-        asset,
-        command,
-        cwd: cwd || undefined,
-        leaseToken: token,
-        requestId: crypto.randomUUID(),
-        waitMs: 30000,
-      });
+      const uncertain = '无法确认操作结果，请先查看操作历史，不要直接重跑。';
+      let response: unknown;
+      try {
+        response = await call(subshell ? 'subshell_exec' : 'exec', {
+          asset,
+          command,
+          cwd: cwd || undefined,
+          leaseToken: token,
+          requestId: crypto.randomUUID(),
+          waitMs: 30000,
+        });
+      } catch (error) {
+        if (
+          error instanceof ToolError &&
+          (error.code === 'SERVICE_UNREACHABLE' || error.code === 'INVALID_RESPONSE')
+        ) {
+          notice(error.message + uncertain);
+          return;
+        }
+        throw error;
+      }
       const pending = pendingConnection(response, asset);
       if (pending) {
         notice(`需要人工完成连接：${labels[pending] ?? pending}`);
@@ -136,7 +149,7 @@ export function CommandPanel({
       try {
         setResult(readResult(response, asset));
       } catch {
-        notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
+        notice(uncertain);
       }
     });
   }
