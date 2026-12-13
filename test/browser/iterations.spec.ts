@@ -1023,6 +1023,47 @@ test('changing text size preserves the same terminal socket and displayed text',
   expect(opened).toBe(1);
 });
 
+test('only the current lease is renewed once on each visible resume', async ({ page, request }) => {
+  await workspace(page, request);
+  await page.routeWebSocket(/.*/, () => {});
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    let issued = 0;
+    window.fetch = async (input, init) => {
+      if (input !== '/api/rpc') return original(input, init);
+      const { action, args } = JSON.parse(String(init?.body));
+      if (action === 'renew') {
+        document.body.dataset.renewed = (document.body.dataset.renewed ?? '') + args.leaseToken;
+      }
+      return Response.json({
+        ok: true,
+        result: action === 'takeover' ? { lease: { token: String(++issued) } } : {},
+      });
+    };
+  });
+  await page.goto('/');
+  const takeover = page.getByRole('button', { name: '接管终端', exact: true });
+  const release = page.getByRole('button', { name: '释放', exact: true });
+  await takeover.click();
+  await release.click();
+  await takeover.click();
+  await expect(release).toBeEnabled();
+  const resume = () =>
+    page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      window.dispatchEvent(new Event('online'));
+      Reflect.deleteProperty(document, 'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('pageshow'));
+      window.dispatchEvent(new Event('online'));
+      return document.body.dataset.renewed;
+    });
+  expect(await resume()).toBe('222');
+  await release.click();
+  await expect(takeover).toBeEnabled();
+  expect(await resume()).toBe('222');
+});
+
 test('terminal sends each size once per lease and resends it on reconnect', async ({
   page,
   request,

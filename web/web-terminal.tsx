@@ -1,3 +1,4 @@
+import { onVisibleResume } from './resume';
 import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -155,13 +156,8 @@ export function WebTerminal({
         connection.close();
       }, 15_000);
     };
-    const resume = () => {
-      if (!document.hidden) connect();
-    };
     connect();
-    document.addEventListener('visibilitychange', resume);
-    window.addEventListener('pageshow', resume);
-    window.addEventListener('online', resume);
+    const stopResume = onVisibleResume(connect);
     const subscription = terminal.onData((text) => {
       if (socket?.readyState === WebSocket.OPEN && tokenRef.current)
         socket.send(JSON.stringify({ type: 'input', text, leaseToken: tokenRef.current }));
@@ -169,9 +165,7 @@ export function WebTerminal({
     const observer = new ResizeObserver(resize);
     observer.observe(mount.current!);
     return () => {
-      document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('pageshow', resume);
-      window.removeEventListener('online', resume);
+      stopResume();
       clearTimeout(retry);
       clearTimeout(connectionTimer);
       syncInputRef.current = undefined;

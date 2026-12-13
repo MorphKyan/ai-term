@@ -1,3 +1,4 @@
+import { onVisibleResume } from './resume';
 import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
@@ -364,18 +365,11 @@ function App() {
       for (const [name, token] of Object.entries(tokens))
         void leaseAction('renew', name, token, forgetToken).catch(() => {});
     };
-    const resume = () => {
-      if (!document.hidden) renew();
-    };
     const timer = setInterval(renew, Math.min(15000, (leaseSeconds * 1000) / 3));
-    document.addEventListener('visibilitychange', resume);
-    window.addEventListener('pageshow', resume);
-    window.addEventListener('online', resume);
+    const stopResume = onVisibleResume(renew);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('pageshow', resume);
-      window.removeEventListener('online', resume);
+      stopResume();
     };
   }, [tokens, leaseSeconds]);
   useEffect(() => {
