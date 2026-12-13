@@ -64,10 +64,14 @@ function readEdits(value: unknown): Edit[] {
   }
   return value;
 }
-// HTML collapses whitespace, so two different remote names can look identical.
+// Make collapsed whitespace and invisible direction changes visible in labels only.
 export function fileLabel(name: string) {
-  if (!/^"|^\s|\s$| {2}|[\t\r\n]/.test(name)) return name;
-  return JSON.stringify(name).replaceAll('␣', '\\u2423').replaceAll(' ', '␣');
+  const invisible = /[\p{Bidi_Control}\u200b\ufeff]/gu;
+  if (!/^"|^\s|\s$| {2}|[\t\r\n]/.test(name) && !invisible.test(name)) return name;
+  return JSON.stringify(name)
+    .replace(invisible, (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
+    .replaceAll('␣', '\\u2423')
+    .replaceAll(' ', '␣');
 }
 const fileNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 function fileKind(type: string) {

@@ -86,3 +86,17 @@ test('SFTP details distinguish changes within a minute and show the local UTC of
   // The same wall clock hour repeats in New York when daylight saving ends.
   assert.notEqual(first, fileDetails({ ...file, mtime: mtime + 3600000 }));
 });
+
+test('SFTP labels expose direction controls and invisible separators without changing names', () => {
+  for (const control of ['\u202e', '\u2066', '\u200f', '\u061c', '\u200b', '\ufeff']) {
+    const name = '报' + control + '告.txt';
+    const escaped = '报\\u' + control.charCodeAt(0).toString(16).padStart(4, '0') + '告.txt';
+    const [row] = readEntries([{ ...file, name, path: '/' + name }], '/');
+    assert.equal(fileLabel(row.name), '"' + escaped + '"');
+    assert.notEqual(fileLabel(row.name), fileLabel(escaped));
+    assert.notEqual(fileLabel(row.name), fileLabel('"' + escaped + '"'));
+    assert.equal(row.path, '/' + name);
+  }
+  assert.equal(fileLabel('a\u2067b\u2069'), '"a\\u2067b\\u2069"');
+  for (const name of ['报告.txt', '👩‍💻.txt', 'تقرير.txt']) assert.equal(fileLabel(name), name);
+});
