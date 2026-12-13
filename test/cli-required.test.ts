@@ -195,11 +195,33 @@ test('CLI checks bare configs and snapshots offline without writing state or rev
     return child;
   }
   const args = ['config', '--config-file', file];
-  for (const input of [config, { config, configRevision: 'a'.repeat(64) }]) {
+  const revision = 'a'.repeat(64);
+  const snapshot = { config, configRevision: revision };
+  for (const input of [config, snapshot]) {
     const child = check(input, ...args);
     assert.equal(child.status, 0, child.stderr);
     assert.deepEqual(JSON.parse(child.stdout), { valid: true, assets: 1, bastions: 1 });
   }
+  const other = 'b'.repeat(64);
+  for (const flags of [
+    ['--config-revision', other, '--config-revision', revision],
+    ['--config-revision=' + other, '--config-revision=' + revision],
+    ['--config-revision', revision, '--config-revision=' + other],
+  ]) {
+    const child = check(snapshot, ...args, ...flags);
+    assert.equal(child.status, 1);
+    assert.equal(child.stdout, '');
+    assert.equal(JSON.parse(child.stderr).error.code, 'INVALID_REQUEST');
+    assert.match(child.stderr, /--config-revision 只能指定一次/);
+    assert.doesNotMatch(child.stderr, /[a-f0-9]{64}/);
+  }
+  const malformed = check(snapshot, ...args, '--config-revision', 'invalid');
+  assert.equal(JSON.parse(malformed.stderr).error.code, 'INVALID_REQUEST');
+  const broken = check({ config, configRevision: 42 }, ...args);
+  assert.equal(JSON.parse(broken.stderr).error.code, 'INVALID_CONFIG');
+  const mismatch = check(snapshot, ...args, '--config-revision', other);
+  assert.equal(mismatch.status, 1);
+  assert.equal(JSON.parse(mismatch.stderr).error.code, 'CONFIG_CONFLICT');
   for (const invalid of [
     { ...asset, ip: 'invalid' },
     { ...asset, bastion: 'missing' },

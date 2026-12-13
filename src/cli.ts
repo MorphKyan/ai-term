@@ -110,7 +110,7 @@ async function main() {
     process.stdout.write(help + '\n');
     return;
   }
-  for (const name of ['config-file', 'args-file', 'commands-file']) {
+  for (const name of ['config-file', 'config-revision', 'args-file', 'commands-file']) {
     if (tokens.filter((token) => token.kind === 'option' && token.name === name).length > 1)
       throw new ToolError('INVALID_REQUEST', `--${name} 只能指定一次。`);
   }
@@ -253,8 +253,12 @@ async function main() {
       );
     if (v.snapshot && v['config-file'])
       throw new ToolError('INVALID_REQUEST', '--snapshot 仅用于导出配置。');
+    const revisionSchema = actions.config_save.shape.expectedRevision;
     const revision = v['config-revision'];
-    if (revision !== undefined && (!v['config-file'] || !/^[0-9a-f]{64}$/.test(revision)))
+    if (
+      revision !== undefined &&
+      (!v['config-file'] || !revisionSchema.safeParse(revision).success)
+    )
       throw new ToolError(
         'INVALID_REQUEST',
         '--config-revision 必须随 --config-file 提供有效版本。',
@@ -263,11 +267,7 @@ async function main() {
     if (v['config-file']) {
       const source = readJsonFile('--config-file', v['config-file']);
       if (source && typeof source === 'object' && 'configRevision' in source) {
-        if (
-          !('config' in source) ||
-          typeof source.configRevision !== 'string' ||
-          !/^[0-9a-f]{64}$/.test(source.configRevision)
-        )
+        if (!('config' in source) || !revisionSchema.safeParse(source.configRevision).success)
           throw new ToolError('INVALID_CONFIG', '配置快照缺少有效的配置或版本。');
         if (revision !== undefined && revision !== source.configRevision)
           throw new ToolError('CONFIG_CONFLICT', '指定版本与配置快照不符，未导入。');
