@@ -101,7 +101,7 @@ export function FilePanel({
   const [edits, setEdits] = useState<Edit[]>([]);
   const [error, setError] = useState('');
   const [copyMessage, setCopyMessage] = useState('');
-  const [uploadMessage, setUploadMessage] = useState('');
+  const [uploadResult, setUploadResult] = useState<{ destination: string; message: string }>();
   const [canStopBatch, setCanStopBatch] = useState(false);
   const stopAfterCurrent = useRef(false);
   const [uploadDraft, setUploadDraft] = useState<{ files: File[]; destination: string }>();
@@ -356,7 +356,9 @@ export function FilePanel({
                   const { files, destination } = uploadDraft;
                   setUploadDraft(undefined);
                   void perform('正在上传…', async () => {
-                    setUploadMessage('');
+                    setUploadResult(undefined);
+                    const reportUpload = (message: string) =>
+                      setUploadResult({ destination, message });
                     const controller = new AbortController();
                     uploadController.current = controller;
                     stopAfterCurrent.current = false;
@@ -376,12 +378,12 @@ export function FilePanel({
                             controller.signal,
                           );
                           if (uploaded?.ok !== true)
-                            throw new Error('无法确认上传结果，请先刷新目录。');
+                            throw new Error('无法确认上传结果，请先核对上传目标。');
                           completed++;
                           if (stopAfterCurrent.current) break;
                         } catch (error) {
-                          setUploadMessage(
-                            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请刷新目录核对。`,
+                          reportUpload(
+                            `已确认上传 ${completed}/${files.length} 个。${file.name} 未确认，其余文件没有继续上传；请核对上传目标。`,
                           );
                           throw error;
                         }
@@ -393,12 +395,12 @@ export function FilePanel({
                           : files.length === 1
                             ? `${files[0].name} 已上传`
                             : `${completed} 个文件已上传`;
-                      setUploadMessage(success + '。');
+                      reportUpload(success + '。');
                       setBusy('正在刷新目录…');
                       try {
                         if (listedDir.current === destination) await list(destination);
                       } catch {
-                        setUploadMessage(`${success}，但目录未刷新。请使用刷新按钮，不必再上传。`);
+                        reportUpload(`${success}，但目录未刷新。请重新查看上传目录，不必再上传。`);
                       }
                     } finally {
                       setCanStopBatch(false);
@@ -475,7 +477,23 @@ export function FilePanel({
             </button>
           )}
           {copyMessage && <small role="status">{copyMessage}</small>}
-          {uploadMessage && <small role="status">{uploadMessage}</small>}
+          {uploadResult && (
+            <>
+              <small role="status">
+                <span>{uploadResult.message}</span>
+                {uploadResult.destination !== dir && <> 上传目标：{uploadResult.destination}</>}
+              </small>
+              {uploadResult.destination !== dir && (
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => visit(uploadResult.destination)}
+                >
+                  查看上传目录
+                </button>
+              )}
+            </>
+          )}
           {entries.length > 0 && (
             <input
               type="search"

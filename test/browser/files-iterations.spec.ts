@@ -554,3 +554,47 @@ test('large directories show a limited set of rows but search the whole listing'
   await page.keyboard.press('Tab');
   await expect(panel.getByRole('button', { name: '复制路径 file-100', exact: true })).toBeFocused();
 });
+
+for (const confirmed of [true, false]) {
+  test(
+    'a ' +
+      (confirmed ? 'confirmed' : 'pending verification') +
+      ' upload keeps its original destination after navigation',
+    async ({ page, request }) => {
+      const actions: string[] = [];
+      const panel = await files(page, request, (route, action, path) => {
+        if (action !== 'status') actions.push(action + ':' + path);
+        if (action === 'upload') return route.fulfill({ json: { ok: confirmed } });
+      });
+      await panel.getByLabel('远程目录').fill('/nested');
+      await panel.getByRole('button', { name: '打开', exact: true }).click();
+      const nav = panel.getByRole('navigation', { name: '目录导航' });
+      await expect(nav.getByRole('button', { name: 'nested' })).toHaveAttribute(
+        'aria-current',
+        'location',
+      );
+      await panel.locator('input[type=file]').setInputFiles({
+        name: 'new.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('mock'),
+      });
+      await panel.getByRole('button', { name: '根目录' }).click();
+      await expect(panel.getByLabel('远程目录')).toHaveValue('/');
+      await panel.getByRole('button', { name: '确认上传' }).click();
+      const result = panel.getByRole('status').filter({ hasText: '上传目标：/nested' });
+      await expect(result).toContainText(confirmed ? 'new.txt 已上传' : 'new.txt 未确认');
+      await expect(panel.getByLabel('远程目录')).toHaveValue('/');
+      const open = panel.getByRole('button', { name: '查看上传目录' });
+      await open.click();
+      await expect(open).toHaveCount(0);
+      await expect(panel.getByLabel('远程目录')).toHaveValue('/nested');
+      expect(actions).toEqual([
+        'list:/',
+        'list:/nested',
+        'list:/',
+        'upload:/nested/new.txt',
+        'list:/nested',
+      ]);
+    },
+  );
+}
