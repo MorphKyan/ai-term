@@ -3,6 +3,7 @@ import type { Asset, Config } from '../src/shared';
 
 export function ConfigEditor({
   initial,
+  stale,
   busy,
   save,
   assetIndex,
@@ -10,6 +11,7 @@ export function ConfigEditor({
   closeRequest,
 }: {
   initial: Config;
+  stale: boolean;
   busy: boolean;
   assetIndex?: number;
   close: () => void;
@@ -72,6 +74,7 @@ export function ConfigEditor({
       }}
       onSubmit={async (event) => {
         event.preventDefault();
+        if (stale) return;
         setError('');
         try {
           await save(config);
@@ -85,7 +88,11 @@ export function ConfigEditor({
           连接参数在下次连接时生效。删除或重命名已连接资产前，请先关闭连接。门户中有多个可用账号时，请填写服务器用户名。
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {stale && !busy ? (
+        <p role="alert">配置在编辑期间发生变化。请先复制需要保留的内容，再关闭并重新打开配置。</p>
+      ) : (
+        error && <p role="alert">{error}</p>
+      )}
       {assetIndex === undefined && (
         <fieldset disabled={busy} className="config-fields">
           <legend>堡垒机</legend>
@@ -303,10 +310,10 @@ export function ConfigEditor({
       )}
       {confirmClose && (
         <div role="alert">
-          <p>配置已修改，是否保存？</p>
+          <p>{stale ? '当前草稿无法保存，确定放弃修改？' : '配置已修改，是否保存？'}</p>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || stale}
             onClick={() => {
               setConfirmClose(false);
               form.current?.requestSubmit();
@@ -349,7 +356,7 @@ export function ConfigEditor({
         <button ref={cancel} type="button" disabled={busy} onClick={dismiss}>
           取消
         </button>
-        <button className="primary" disabled={busy}>
+        <button className="primary" disabled={busy || stale}>
           保存配置
         </button>
       </div>

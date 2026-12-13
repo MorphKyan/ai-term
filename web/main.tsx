@@ -1044,6 +1044,7 @@ function App() {
             {modal === 'config' && (
               <ConfigEditor
                 initial={configInitial!}
+                stale={configRevisionAtOpen.current !== state.configRevision}
                 assetIndex={configIndex}
                 closeRequest={closeRequest}
                 close={() => setModal(undefined)}

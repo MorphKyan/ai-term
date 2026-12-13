@@ -181,9 +181,19 @@ test('an externally changed config cannot be overwritten from a stale editor', a
     .getByRole('button', { name: '重新连接' })
     .evaluate((button: HTMLButtonElement) => button.click());
   await expect(page.locator('.session-heading')).toContainText('192.0.2.81');
-  await page.getByRole('button', { name: '保存配置' }).click();
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('配置在编辑期间发生变化');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('配置在编辑期间发生变化');
+  await expect(dialog.getByRole('button', { name: '保存配置' })).toBeDisabled();
+  await page.getByLabel('IP 地址').press('Enter');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog.getByRole('button', { name: '保存并关闭' })).toBeDisabled();
+  await dialog.getByRole('button', { name: '继续编辑' }).click();
   await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.99');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await dialog.getByRole('button', { name: '不保存' }).click();
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  await expect(page.getByLabel('IP 地址')).toHaveValue('192.0.2.81');
+  await expect(dialog.getByRole('button', { name: '保存配置' })).toBeEnabled();
   expect(saves).toBe(0);
 });
 
