@@ -168,3 +168,20 @@ for (const buffered of [true, false]) {
     assert.deepEqual(seen, [progress]);
   });
 }
+
+for (const status of [200, 206, 400, 409]) {
+  test('SFTP never trusts partial error frames on HTTP ' + status, async (t) => {
+    const { response, seen, result } = fixture(t, status);
+    if (status !== 206) Object.assign(response, { headers: { 'content-range': 'bytes 0-20/100' } });
+    response.emit(
+      'data',
+      '{"ok":false,"error":{"code":"PRIVATE","message":"private-text"}}\n' + update,
+    );
+    response.emit('end');
+    await assert.rejects(result, {
+      code: 'INVALID_STREAM_RESPONSE',
+      message: '后台操作回执格式无效。',
+    });
+    assert.deepEqual(seen, []);
+  });
+}

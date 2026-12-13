@@ -34,14 +34,24 @@ const streamFrame = z.union([
   rpcEnvelope,
 ]);
 
-function parseFrame(line: string, statusCode: number | undefined) {
+function parseFrame<T extends z.infer<typeof streamFrame>>(
+  schema: z.ZodType<T>,
+  line: string,
+  response: http.IncomingMessage,
+) {
+  const { statusCode } = response;
+  // Even a valid error envelope is inconclusive in a partial response.
+  if (
+    response.headers?.['content-range'] !== undefined ||
+    !statusCode ||
+    (statusCode !== 200 && statusCode < 400)
+  )
+    return;
   try {
-    const frame = streamFrame.parse(JSON.parse(line));
-    if (statusCode !== 200 && ('progress' in frame || frame.ok))
-      throw new Error('Unexpected stream status');
-    return frame;
+    const frame = schema.parse(JSON.parse(line));
+    if (statusCode === 200 || (!('progress' in frame) && !frame.ok)) return frame;
   } catch {
-    throw new ToolError('INVALID_STREAM_RESPONSE', '后台操作回执格式无效。');
+    // Do not let an invalid wire payload escape into an adapter diagnostic.
   }
 }
 
@@ -118,26 +128,22 @@ function post(action: string, args: unknown, owner: string, store: Store, option
         res.on('close', disconnected);
         if (!options) {
           let text = '';
-          if (res.statusCode === 413)
+          if (res.statusCode === 413 && res.headers?.['content-range'] === undefined)
             fail(new ToolError('RPC_REQUEST_TOO_LARGE', '后台请求超过 1 MiB 限制。'));
           res.on('data', (chunk) => {
             if (!settled) text += chunk;
           });
           res.on('end', () => {
             if (settled) return;
-            try {
-              const reply = rpcEnvelope.parse(JSON.parse(text));
-              // The local daemon only returns complete successful RPC results on HTTP 200.
-              if (reply.ok && res.statusCode !== 200) throw new Error('Unexpected RPC status');
-              finish(reply);
-            } catch {
+            const reply = parseFrame(rpcEnvelope, text, res);
+            if (reply) finish(reply);
+            else
               fail(
                 new ToolError(
                   'INVALID_RPC_RESPONSE',
                   '后台回执格式无效，操作结果未知，请先核对状态。',
                 ),
               );
-            }
           });
           return;
         }
@@ -155,7 +161,9 @@ function post(action: string, args: unknown, owner: string, store: Store, option
                 pending += chunk.slice(offset);
                 return;
               }
-              const message = parseFrame(pending + chunk.slice(offset, newline), res.statusCode);
+              const message = parseFrame(streamFrame, pending + chunk.slice(offset, newline), res);
+              if (!message)
+                throw new ToolError('INVALID_STREAM_RESPONSE', '后台操作回执格式无效。');
               pending = '';
               offset = newline + 1;
               if ('progress' in message) {

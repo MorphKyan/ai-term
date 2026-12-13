@@ -166,3 +166,17 @@ test('adapter errors expose only the tool contract or a safe fallback', () => {
     assert.deepEqual(report(cause), { code: 'FALLBACK', message: 'Try again' });
   }
 });
+
+for (const statusCode of [200, 206, 400, 409, 413]) {
+  test('RPC never trusts a partial error on HTTP ' + statusCode, async (t) => {
+    const { request, response, result } = fixture(t);
+    Object.assign(response, {
+      statusCode,
+      headers: statusCode === 206 ? {} : { 'content-range': 'bytes 0-20/100' },
+    });
+    request.emit('reply');
+    response.emit('data', '{"ok":false,"error":{"code":"PRIVATE","message":"private-text"}}');
+    response.emit('end');
+    await assert.rejects(result, safeError('INVALID_RPC_RESPONSE'));
+  });
+}
