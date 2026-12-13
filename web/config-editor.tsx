@@ -54,7 +54,11 @@ export function ConfigEditor({
     if (confirmClose) continueEditing.current?.focus();
   }, [confirmClose]);
   const duration = leaseDuration(config.leaseSeconds);
-  const dirty = JSON.stringify(config) !== JSON.stringify(initial);
+  const originalAsset = assetIndex === undefined ? undefined : initial.assets[assetIndex];
+  // Adding an asset starts with a blank placeholder, not a persisted entry.
+  const discardedNewAsset = Boolean(removedAsset && !originalAsset?.name);
+  const formChanged = JSON.stringify(config) !== JSON.stringify(initial);
+  const dirty = formChanged && !discardedNewAsset;
   useEffect(() => {
     if (!dirty) return;
     function protectDraft(event: BeforeUnloadEvent) {
@@ -64,7 +68,6 @@ export function ConfigEditor({
     window.addEventListener('beforeunload', protectDraft);
     return () => window.removeEventListener('beforeunload', protectDraft);
   }, [dirty]);
-  const originalAsset = assetIndex === undefined ? undefined : initial.assets[assetIndex];
   const asset =
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
@@ -110,6 +113,7 @@ export function ConfigEditor({
   const cannotSave =
     busy ||
     stale ||
+    discardedNewAsset ||
     Boolean(invalidName) ||
     invalidIp ||
     Boolean(duplicateConnection) ||
@@ -336,6 +340,7 @@ export function ConfigEditor({
               type="button"
               className="danger"
               onClick={() => {
+                if (!originalAsset?.name) setConfirmClose(false);
                 setRemovedAsset(asset);
                 setConfig({ ...config, assets: config.assets.filter((_, i) => i !== assetIndex) });
               }}
@@ -455,7 +460,7 @@ export function ConfigEditor({
       <div className="modal-actions">
         <button
           type="button"
-          disabled={busy || !dirty}
+          disabled={busy || !formChanged}
           onClick={() => {
             setConfig(initial);
             setSavedIds(initial.bastions.map((b) => b.id));

@@ -437,3 +437,22 @@ test('same-name bastions can be distinguished before changing an asset connectio
   await expect(select).toHaveValue(first.id);
   await expect(select).toHaveAccessibleDescription('主机地址：' + first.host);
 });
+
+test('removing a new asset leaves nothing to save but still allows undo', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request);
+  await page.goto('/');
+  await page.getByRole('button', { name: '添加资产' }).click();
+  await page.getByLabel('服务器名称').fill('draft');
+  const remove = page.getByRole('button', { name: '删除服务器 3' });
+  await remove.click();
+  await expect(page.getByText('已移除未保存的新资产', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存配置' })).toBeDisabled();
+  await page.getByRole('button', { name: '撤销删除' }).click();
+  await expect(page.getByLabel('服务器名称')).toHaveValue('draft');
+  await remove.click();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
