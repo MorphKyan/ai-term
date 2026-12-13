@@ -411,14 +411,15 @@ function App() {
     };
   }, [portalKey]);
   const token = Object.hasOwn(tokens, asset) ? tokens[asset] : undefined;
-  async function perform<T>(fn: () => Promise<T>) {
+  async function perform<T>(fn: () => Promise<T>, errors: 'notice' | 'propagate' = 'notice') {
     if (requestPending.current) return;
     requestPending.current = true;
     setBusy(true);
-    setNotice('');
+    if (errors === 'notice') setNotice('');
     try {
       return await fn();
     } catch (error) {
+      if (errors === 'propagate') throw error;
       setNotice(error instanceof Error ? error.message : '操作未完成。请先检查当前状态。');
     } finally {
       requestPending.current = false;
@@ -1240,25 +1241,18 @@ function App() {
                 closeRequest={modal.closeRequest}
                 close={() => setModal(undefined)}
                 busy={busy}
-                save={async (config) => {
-                  const expectedRevision = modal.revision;
-                  if (!expectedRevision || expectedRevision !== state.configRevision)
-                    throw new Error(
-                      '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
-                    );
-                  if (requestPending.current) return;
-                  requestPending.current = true;
-                  setBusy(true);
-                  try {
-                    const refreshed = await saveAndRefresh(config, expectedRevision);
+                save={(config) =>
+                  perform(async () => {
+                    if (modal.revision !== state.configRevision)
+                      throw new Error(
+                        '配置在编辑期间发生变化。请保留所需内容，重新打开配置后再保存。',
+                      );
+                    const refreshed = await saveAndRefresh(config, modal.revision);
                     setModal(undefined);
                     if (refreshed && config.port !== state.config.port)
                       setNotice(`新端口 ${config.port} 已保存，重启后台后才会生效。`);
-                  } finally {
-                    requestPending.current = false;
-                    setBusy(false);
-                  }
-                }}
+                  }, 'propagate')
+                }
               />
             )}
             {modal.kind === 'import' && (

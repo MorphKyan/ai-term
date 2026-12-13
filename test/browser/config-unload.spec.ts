@@ -53,8 +53,13 @@ test('reload protects a rejected configuration draft until reset or successful s
   await expect(seconds).toHaveAccessibleDescription('占用时长：5 分钟 50 秒');
   await expect(seconds).not.toHaveAttribute('aria-invalid');
   expect(saves).toBe(0);
-  await save.click();
-  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  // Repeated submits in one turn must share the workspace's in-flight guard.
+  await save.evaluate((button: HTMLButtonElement) => {
+    button.form!.requestSubmit();
+    button.form!.requestSubmit();
+  });
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('保存未成功');
+  expect(saves).toBe(1);
   // A cancelled reload never commits a navigation. Wait for its prompt instead.
   const prompt = page.waitForEvent('dialog');
   await page.evaluate(() => {
