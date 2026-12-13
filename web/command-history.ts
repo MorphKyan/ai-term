@@ -65,15 +65,15 @@ export function elapsedMs(operation: Operation) {
   return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
 }
 
-// Preserve snapshot order for ties and leave unmeasured operations at the end.
-export function longestFirst(a: Operation, b: Operation) {
-  return (elapsedMs(b) ?? -1) - (elapsedMs(a) ?? -1);
+function completedExitCode(op: Operation) {
+  return op.status === 'completed' ? op.exitCode : null;
 }
 
 export function historyExitCodes(operations: Operation[], status: string) {
   const codes = new Set<number>();
   for (const op of operations) {
-    if (op.status === 'completed' && op.exitCode !== null) codes.add(op.exitCode);
+    const code = completedExitCode(op);
+    if (code !== null) codes.add(code);
   }
   // A poll can evict the last match. Keep the selected filter visible until cleared.
   if (status.startsWith('exit:')) codes.add(Number(status.slice(5)));
@@ -90,10 +90,19 @@ export const clearFilters = {
   day: '',
 };
 
-export function filterHistory(operations: Operation[], filters: Partial<typeof clearFilters> = {}) {
+export function filterHistory(
+  operations: Operation[],
+  filters: Partial<typeof clearFilters> & { sort?: string } = {},
+) {
   const { query, status, mode, day, field } = { ...clearFilters, ...filters };
   const historyTerm = query.trim().toLowerCase();
-  function matches(operation: Operation) {
+  function matchesStatus(op: Operation) {
+    if (status === 'all' || op.status === status) return true;
+    if (status === 'dropped') return op.outputDropped;
+    const code = completedExitCode(op);
+    return code !== null && (status === 'nonzero' ? code !== 0 : status === `exit:${code}`);
+  }
+  function matchesText(operation: Operation) {
     // Request IDs are opaque: neither case folding nor prefix matches identify a request.
     if (field === 'requestId') return !query || operation.requestId === query;
     if (!historyTerm) return true;
@@ -105,20 +114,17 @@ export function filterHistory(operations: Operation[], filters: Partial<typeof c
       operation.cwd?.toLowerCase().includes(historyTerm)
     );
   }
-  return operations.filter(
+  const rows = operations.filter(
     (operation) =>
       (mode === 'all' || (operation.executionMode ?? 'unspecified') === mode) &&
-      (status === 'all' ||
-        operation.status === status ||
-        (status === 'dropped' && operation.outputDropped) ||
-        (operation.status === 'completed' &&
-          operation.exitCode !== null &&
-          (status === 'nonzero'
-            ? operation.exitCode !== 0
-            : status === `exit:${operation.exitCode}`))) &&
+      matchesStatus(operation) &&
       (!day || localDay(new Date(operation.createdAt)) === day) &&
-      matches(operation),
+      matchesText(operation),
   );
+  // Order the entire filtered set before paging. Ties keep snapshot order.
+  if (filters.sort === 'oldest') rows.sort((a, b) => a.createdAt - b.createdAt);
+  if (filters.sort === 'duration') rows.sort((a, b) => (elapsedMs(b) ?? -1) - (elapsedMs(a) ?? -1));
+  return rows;
 }
 
 export function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {

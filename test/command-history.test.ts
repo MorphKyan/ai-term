@@ -7,7 +7,6 @@ import {
   historyExitCodes,
   filterHistory,
   historyTime,
-  longestFirst,
   mergeSnapshot,
 } from '../web/command-history.js';
 
@@ -181,7 +180,11 @@ test('slowest first ranks measured durations, not end times, without reordering 
     { ...row, id: 'running', status: 'running' as const, finishedAt: 900 },
     { ...row, id: 'slow', createdAt: 1, finishedAt: 25 },
   ];
-  const sorted = filterHistory(rows).sort(longestFirst);
+  const sorted = filterHistory(rows, { sort: 'duration' });
+  assert.deepEqual(
+    filterHistory(rows, { status: 'completed', sort: 'oldest' }).map((op) => op.id),
+    ['slow', 'first', 'zero', 'invalid', 'a', 'b'],
+  );
   assert.deepEqual(
     sorted.map((o) => o.id),
     ['slow', 'a', 'b', 'zero', 'first', 'invalid', 'running'],

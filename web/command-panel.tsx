@@ -27,7 +27,6 @@ import {
   historyExitCodes,
   type HistoryField,
   historyTime,
-  longestFirst,
   mergeSnapshot,
 } from './command-history';
 import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
@@ -528,13 +527,10 @@ const OperationHistory = memo(function OperationHistory({
   }, [limit]);
   const filtering =
     view.field !== 'all' || view.query || view.day || view.status !== 'all' || view.mode !== 'all';
-  const history = useMemo(() => {
-    if (!open) return [];
-    const rows = filterHistory(operations, view);
-    if (view.sort === 'oldest') rows.sort((a, b) => a.createdAt - b.createdAt);
-    if (view.sort === 'duration') rows.sort(longestFirst);
-    return rows;
-  }, [open, operations, view]);
+  const history = useMemo(
+    () => (open ? filterHistory(operations, view) : []),
+    [open, operations, view],
+  );
   const exitCodes = useMemo(
     () => (open ? historyExitCodes(operations, view.status) : []),
     [open, operations, view.status],
