@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileDetails, fileLabel, fileSizeSummary, readEntries } from '../web/file-panel.js';
+import {
+  fileDetails,
+  fileLabel,
+  fileSizeSummary,
+  readEntries,
+  reconcileEntries,
+} from '../web/file-panel.js';
 
 const file = { name: 'a.txt', path: '/a.txt', type: 'file', size: 1, mtime: 0 };
 
@@ -31,6 +37,24 @@ test('SFTP snapshots reject missing rows and nonnumeric metadata before renderin
   ])
     assert.throws(() => readEntries([row], '/'), /目录数据无效/);
   assert.throws(() => readEntries(new Array(1), '/'), /目录数据无效/);
+});
+
+test('only an identical checked listing can reuse its sort and active filters', () => {
+  const sibling = { ...file, name: 'b', path: '/b' };
+  const initial = readEntries([file, sibling], '/');
+  assert.equal(reconcileEntries(initial, structuredClone(initial)), initial);
+  for (const next of [
+    [],
+    [file],
+    [sibling, file],
+    [file, { ...sibling, name: 'c', path: '/c' }],
+    ...[{ type: 'link' }, { size: 0 }, { mtime: 1 }, { mode: 0 }, { uid: 0 }, { gid: 0 }].map(
+      (change) => [file, { ...sibling, ...change }],
+    ),
+  ]) {
+    const listing = readEntries(next, '/');
+    assert.equal(reconcileEntries(initial, listing), listing);
+  }
 });
 
 test('SFTP totals cover all matching regular files, not just the first 100 rows', () => {

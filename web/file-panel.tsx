@@ -86,6 +86,29 @@ export function readEntries(value: unknown, directory: string): Entry[] {
     '目录数据无效，已保留上次读取的内容。',
   );
 }
+
+// A successful refresh must still confirm the listing. Reuse the existing sort
+// and search only when every validated row and its metadata match in order.
+export function reconcileEntries(current: Entry[], next: Entry[]) {
+  if (current.length !== next.length) return next;
+  for (let i = 0; i < current.length; i++) {
+    const a = current[i],
+      b = next[i];
+    if (
+      a.path !== b.path ||
+      a.name !== b.name ||
+      a.type !== b.type ||
+      a.size !== b.size ||
+      a.mtime !== b.mtime ||
+      a.mode !== b.mode ||
+      a.uid !== b.uid ||
+      a.gid !== b.gid
+    )
+      return next;
+  }
+  return current;
+}
+
 function readEdits(value: unknown): Edit[] {
   return readRows(
     value,
@@ -385,7 +408,7 @@ export function FilePanel({
   const dir = visitedDirs[0] ?? '/';
   const [path, setPath] = useState('/');
   const pathDraft = useRef<symbol | undefined>(undefined);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useReducer(reconcileEntries, []);
   const [listingConfirmed, setListingConfirmed] = useState(false);
   const filterInput = useRef<HTMLInputElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
