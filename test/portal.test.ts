@@ -268,6 +268,12 @@ test('portal login, SMS code, devices and access payload', async (t) => {
     password: 'OTP:test',
   });
 
+  for (const target of ['sshTarget', 'sftpTarget'] as const) {
+    await assert.rejects(portal[target](42, 'app', '192.0.2.10'), {
+      code: 'PORTAL_ACCESS_MISMATCH',
+    });
+  }
+
   const restored = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
   assert.equal(restored.state().status, 'logged_in');
   assert.equal((await restored.probe()).status, 'logged_in');
