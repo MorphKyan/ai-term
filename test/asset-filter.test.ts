@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { accountLabel } from '../web/status-labels.js';
 import { matchingSession } from '../web/asset-filter.js';
 import type { SessionView } from '../src/shared.js';
 
@@ -123,4 +124,19 @@ test('an exact lease owner or purpose beats busy substring hits within eligible 
     const account = { ...busy, connectedUsername: query.trim() };
     assert.equal(matchingSession(asset, [target, account], filters), account);
   }
+});
+
+test('only a live observed account is presented as the current identity', () => {
+  const row: SessionView = { asset: 'demo', ip: '192.0.2.1', status: 'ready', connected: true };
+  assert.equal(accountLabel(row, 'configured'), '当前账号未确认');
+  assert.equal(accountLabel({ ...row, connectedUsername: 'live' }, 'configured'), '当前账号：live');
+  const closed: SessionView = {
+    ...row,
+    status: 'disconnected',
+    connected: false,
+    connectedUsername: 'old',
+  };
+  assert.equal(accountLabel(closed, 'configured'), '配置账号：configured');
+  assert.equal(accountLabel(closed), '门户自动选择');
+  assert.equal(accountLabel(undefined, 'configured'), '配置账号：configured');
 });

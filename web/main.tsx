@@ -17,7 +17,7 @@ import { call, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalDraftKey } from './portal-dialog';
 import { CommandPanel, type CommandDraft } from './command-panel';
-import { labels } from './status-labels';
+import { accountLabel, labels } from './status-labels';
 import type { Config, SessionView, Binding, PortalState } from '../src/shared';
 import { parseSnapshot, type Snapshot } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
@@ -751,10 +751,7 @@ function App() {
                   >
                     <strong>{a.name}</strong>
                     <span>
-                      {a.ip} ·{' '}
-                      {s.connected && s.connectedUsername
-                        ? '当前账号：' + s.connectedUsername
-                        : (a.username ?? '门户自动选择')}
+                      {a.ip} · {accountLabel(s, a.username)}
                     </span>
                     {routes && (
                       <small className="asset-route">
@@ -817,7 +814,7 @@ function App() {
               <h1>{asset || '请选择资产'}</h1>
               <p>
                 {configAsset?.ip} <span> / </span>
-                {current?.connectedUsername ?? configAsset?.username ?? '等待确定账号'}
+                {configAsset && accountLabel(current, configAsset.username)}
               </p>
               {routes && configAsset && (
                 <p className="asset-route">
