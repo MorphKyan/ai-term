@@ -25,7 +25,17 @@ const stateStreamLabels = {
 };
 function App() {
   const [state, setState] = useState<Snapshot>();
-  const [asset, setAsset] = useState(new URLSearchParams(location.search).get('asset') ?? '');
+  const [selection, setSelection] = useState(() => ({
+    asset: new URLSearchParams(location.search).get('asset') ?? '',
+  }));
+  const { asset } = selection;
+  function setAsset(next: string) {
+    setSelection({ asset: next });
+  }
+  function followIfStillSelected(next: string) {
+    // Identity distinguishes leaving and returning to the same connection during a request.
+    setSelection((current) => (current === selection ? { asset: next } : current));
+  }
   const [query, setQuery] = useState('');
   const [occupiedOnly, setOccupiedOnly] = useState(false);
   const [runningOnly, setRunningOnly] = useState(false);
@@ -300,7 +310,7 @@ function App() {
         : configAsset.name + '~' + crypto.randomUUID().slice(0, 8);
     void perform(async () => {
       await call('connect', { asset: key });
-      setAsset(key);
+      followIfStillSelected(key);
     });
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
@@ -863,9 +873,7 @@ function App() {
                     return;
                   void perform(async () => {
                     await call('close', { asset });
-                    setAsset((selectedAsset) =>
-                      selectedAsset === asset ? assetOf(asset) : selectedAsset,
-                    );
+                    followIfStillSelected(assetOf(asset));
                   });
                 }}
               >
