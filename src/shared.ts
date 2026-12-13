@@ -93,23 +93,30 @@ function contains(value: string | undefined, term: string) {
   return value?.toLowerCase().includes(term) ?? false;
 }
 
-// A hit on shared metadata applies to all siblings; otherwise check each row independently.
-export function sessionMatcher(asset: Asset, query: string) {
-  const term = query.trim().toLowerCase();
-  if (
-    !term ||
-    contains(asset.name, term) ||
-    contains(asset.ip, term) ||
-    contains(asset.bastion, term) ||
-    contains(asset.username, term)
-  )
-    return anySession;
-  return (session: SessionView) =>
-    contains(session.asset, term) ||
-    contains(session.command, term) ||
-    contains(session.connectedUsername, term) ||
-    contains(session.lease?.owner, term) ||
-    contains(session.lease?.purpose, term);
+// Prepare the shared search once per inventory; preserve case for exact shell labels.
+export function sessionMatcher(query: string) {
+  const term = query.trim();
+  const folded = term.toLowerCase();
+  const matchesRow = (session: SessionView) =>
+    contains(session.asset, folded) ||
+    contains(session.command, folded) ||
+    contains(session.connectedUsername, folded) ||
+    contains(session.lease?.owner, folded) ||
+    contains(session.lease?.purpose, folded);
+
+  function forAsset(asset: Asset) {
+    // A hit on shared metadata applies to all siblings.
+    if (
+      !folded ||
+      contains(asset.name, folded) ||
+      contains(asset.ip, folded) ||
+      contains(asset.bastion, folded) ||
+      contains(asset.username, folded)
+    )
+      return anySession;
+    return matchesRow;
+  }
+  return { term, folded, forAsset };
 }
 
 export function emptySessionGroup() {

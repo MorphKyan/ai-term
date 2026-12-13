@@ -30,6 +30,7 @@ export function selectInventory(
   sortByName: boolean,
 ) {
   const { bastionFilter, favoriteOnly, assetAvailability } = filters;
+  const search = sessionMatcher(filters.query);
   const visibleAssets = [];
   for (const [index, a] of assets.entries()) {
     if (bastionFilter && a.bastion !== bastionFilter) continue;
@@ -41,6 +42,7 @@ export function selectInventory(
       a,
       rows.length ? rows : [{ asset: a.name, ip: a.ip, status: 'disconnected' }],
       filters,
+      search,
     );
     if (s) visibleAssets.push({ a, index, s, stats });
   }
@@ -67,10 +69,11 @@ export function matchingSession(
   a: Asset,
   rows: readonly SessionView[],
   { connectedOnly, occupiedOnly, runningOnly, query }: Filters,
+  search = sessionMatcher(query),
 ): SessionView | undefined {
-  const matches = sessionMatcher(a, query);
-  const term = rows.length > 1 ? query.trim() : '';
-  const folded = term.toLowerCase();
+  const matches = search.forAsset(a);
+  const term = rows.length > 1 ? search.term : '';
+  const folded = search.folded;
   const name = term && a.name.toLowerCase();
   let key: string | undefined;
   if (term && folded !== name) {

@@ -198,6 +198,7 @@ export class Manager extends EventEmitter {
     const { assets, bastions, maxSshConnections } = this.store.config();
     const portals = this.portalFiles.state(bastions);
     const groups = groupSessions(this.list(assets));
+    const search = sessionMatcher(query);
     return assets.flatMap((asset) => {
       const { rows: sessions, stats } = groups.get(asset.name)!;
       const session = sessions[0];
@@ -205,7 +206,7 @@ export class Manager extends EventEmitter {
       if (
         (enabled !== undefined && active !== enabled) ||
         (occupied !== undefined && Boolean(stats.occupiedCount) !== occupied) ||
-        !sessions.some(sessionMatcher(asset, query))
+        !sessions.some(search.forAsset(asset))
       )
         return [];
       return [

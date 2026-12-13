@@ -88,9 +88,12 @@ test('inventory queries share configured fields but isolate per-session metadata
     { ...base, asset: 'db~job', command: 'fixture text' },
   ];
   for (const query of ['  ', ' DB ', '192.0.', 'local', 'FAULT'])
-    assert.deepEqual(rows.filter(sessionMatcher(asset, query)), rows);
+    assert.deepEqual(rows.filter(sessionMatcher(query).forAsset(asset)), rows);
   for (const query of ['~logs', ' VIEWER '])
-    assert.deepEqual(rows.filter(sessionMatcher(asset, query)), [rows[1]]);
-  assert.deepEqual(rows.filter(sessionMatcher(asset, 'Text')), [rows[2]]);
-  assert.deepEqual(rows.filter(sessionMatcher(asset, 'unrelated')), []);
+    assert.deepEqual(rows.filter(sessionMatcher(query).forAsset(asset)), [rows[1]]);
+  assert.deepEqual(rows.filter(sessionMatcher('Text').forAsset(asset)), [rows[2]]);
+  assert.deepEqual(rows.filter(sessionMatcher('unrelated').forAsset(asset)), []);
+  const shared = sessionMatcher(' Viewer ');
+  assert.deepEqual(rows.filter(shared.forAsset({ ...asset, username: 'viewer' })), rows);
+  assert.deepEqual(rows.filter(shared.forAsset(asset)), [rows[1]]);
 });
