@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Operation, OperationResult } from '../src/shared';
 import { call } from './rpc';
 import { labels } from './status-labels';
-import { readResult } from './snapshot';
+import { pendingConnection, readResult } from './snapshot';
 
 function mergeSnapshot(previous: OperationResult, next: OperationResult): OperationResult {
   // Status, loaded prefix and file size can advance independently when reads race a poll.
@@ -86,7 +86,6 @@ export function CommandPanel({
   useEffect(() => {
     if (result?.status !== 'running' || pollIssue === result.id) return;
     const controller = new AbortController();
-    let active = true;
     let waiting = false;
     const timer = setInterval(() => {
       if (waiting) return;
@@ -101,44 +100,46 @@ export function CommandPanel({
         controller.signal,
       )
         .then((value) => {
+          if (controller.signal.aborted) return;
           const next = readResult(value, asset, result.id);
-          if (active)
-            setResult((r) => {
-              if (r?.id !== result.id || r.status !== 'running') return r;
-              return mergeSnapshot(r, next);
-            });
+          setResult((r) => {
+            if (r?.id !== result.id || r.status !== 'running') return r;
+            return mergeSnapshot(r, next);
+          });
         })
         .catch(() => {
-          if (active) setPollIssue(result.id);
+          if (!controller.signal.aborted) setPollIssue(result.id);
         })
         .finally(() => {
           waiting = false;
         });
     }, 2000);
     return () => {
-      active = false;
       controller.abort();
       clearInterval(timer);
     };
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
   async function run() {
-    const response = await perform(() =>
-      call(subshell ? 'subshell_exec' : 'exec', {
+    await perform(async () => {
+      const response = await call(subshell ? 'subshell_exec' : 'exec', {
         asset,
         command,
         cwd: cwd || undefined,
         leaseToken: token,
         requestId: crypto.randomUUID(),
         waitMs: 30000,
-      }),
-    );
-    if (response?.id) {
+      });
+      const pending = pendingConnection(response, asset);
+      if (pending) {
+        notice(`需要人工完成连接：${labels[pending] ?? pending}`);
+        return;
+      }
       try {
         setResult(readResult(response, asset));
       } catch {
         notice('无法确认操作结果，请先查看操作历史，不要直接重跑。');
       }
-    } else if (response) notice(`需要人工完成连接：${labels[response.status] ?? response.status}`);
+    });
   }
   return (
     <>

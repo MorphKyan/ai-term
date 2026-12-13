@@ -78,6 +78,16 @@ const session = z.object({
   connected: z.optional(z.boolean()),
   fingerprint: optionalText,
 });
+const pendingExecution = z.object({ status: text, session });
+
+export function pendingConnection(value: unknown, asset: string) {
+  if (!value || typeof value !== 'object' || 'id' in value) return;
+  const parsed = pendingExecution.safeParse(value);
+  if (!parsed.success) return;
+  const { session, status } = parsed.data;
+  if (session.asset === asset && session.status === status && status !== 'ready') return status;
+}
+
 const operation = z.object({
   id: text,
   asset: connection,

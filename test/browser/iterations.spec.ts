@@ -370,6 +370,33 @@ test('reusing an asset name for a different IP does not restore the old draft', 
   await expect(command).toHaveValue('');
 });
 
+test('missing execution results warn without retrying or masking a pending connection', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  const session = { ...state.sessions[0], status: 'needs_attention' };
+  const replies = [undefined, { status: 'completed' }, { status: session.status, session }];
+  const actions: string[] = [];
+  await page.routeWebSocket(/.*/, () => {});
+  await page.route('**/api/rpc', (route) => {
+    actions.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { ok: true, result: replies.shift() } });
+  });
+  await page.goto('/?asset=demo');
+  await page.getByLabel('命令', { exact: true }).fill('fixture');
+  await page.getByText('高级选项', { exact: true }).click();
+  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
+  const run = page.getByRole('button', { name: '执行并获取结果' });
+  for (const message of ['不要直接重跑', '不要直接重跑', '需要人工完成连接：待人工处理']) {
+    await run.click();
+    const alert = page.getByRole('alert').filter({ hasText: message });
+    await expect(alert).toBeVisible();
+    await alert.getByRole('button', { name: '关闭' }).click();
+  }
+  expect(actions).toEqual(Array(3).fill('subshell_exec'));
+});
+
 test('two activation events before rerender submit only one takeover request', async ({
   page,
   request,
