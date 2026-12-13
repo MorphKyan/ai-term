@@ -6,7 +6,13 @@ import {
   type Operation,
   type OperationResult,
 } from '../src/shared';
-import { executionLabel, filterHistory, historyTime, mergeSnapshot } from './command-history';
+import {
+  executionLabel,
+  filterHistory,
+  historyExitCodes,
+  historyTime,
+  mergeSnapshot,
+} from './command-history';
 import { rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { labels } from './status-labels';
@@ -415,6 +421,11 @@ export function CommandPanel({
             <option value="dropped">部分输出未保存</option>
             <option value="interrupted">已中断</option>
             <option value="unknown">结果未知</option>
+            {historyExitCodes(operations, historyStatus).map((code) => (
+              <option key={code} value={`exit:${code}`}>
+                退出码 {code}
+              </option>
+            ))}
           </select>
         )}
         {operations.length > 0 && (

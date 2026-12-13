@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '../src/shared.js';
-import { filterHistory, historyTime, mergeSnapshot } from '../web/command-history.js';
+import {
+  historyExitCodes,
+  filterHistory,
+  historyTime,
+  mergeSnapshot,
+} from '../web/command-history.js';
 
 test('history distinguishes identical commands by requested directory alongside exit status', () => {
   const base: Operation = {
@@ -33,6 +38,35 @@ test('history distinguishes identical commands by requested directory alongside 
   const capped = [subshell, dropped, partial];
   assert.deepEqual(filterHistory(capped, '', 'dropped'), [dropped, partial]);
   assert.deepEqual(filterHistory(capped, 'web', 'dropped', 'session'), [dropped]);
+});
+
+test('exact exit filters only match completed commands and survive history rotation', () => {
+  const row: Operation = {
+    id: 'one',
+    asset: 'example',
+    command: 'grep',
+    status: 'completed',
+    exitCode: 2,
+    createdAt: 1,
+    outputDropped: false,
+    executionMode: 'session',
+  };
+  const ok = { ...row, id: 'two', exitCode: 0 };
+  const rows = [
+    { ...row, id: 'three', exitCode: 127 },
+    row,
+    ok,
+    { ...row, id: 'four', command: 'diff' },
+    { ...row, id: 'five', exitCode: null },
+    { ...row, id: 'six', status: 'interrupted' as const, exitCode: 2 },
+    { ...row, id: 'seven', status: 'unknown' as const, exitCode: 7 },
+  ];
+  assert.deepEqual(historyExitCodes(rows, 'all'), [0, 2, 127]);
+  assert.deepEqual(historyExitCodes(rows, 'exit:9'), [0, 2, 9, 127]);
+  assert.deepEqual(filterHistory(rows, '', 'exit:9'), []);
+  assert.deepEqual(filterHistory(rows, '', 'exit:0'), [ok]);
+  assert.deepEqual(filterHistory(rows, 'grep', 'exit:2', 'session'), [row]);
+  assert.deepEqual(filterHistory(rows, 'grep', 'exit:2', 'subshell'), []);
 });
 
 test('late reads cannot erase a running operation’s confirmed output loss', () => {

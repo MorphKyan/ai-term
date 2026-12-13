@@ -258,8 +258,15 @@ test('history execution environment, status and text filters work together', asy
   await mode.selectOption('session');
   await page.getByLabel('操作状态').selectOption('nonzero');
   await expect(rows).toHaveCount(0);
+  await page.getByLabel('操作状态').selectOption({ label: '退出码 0' });
+  await expect(rows).toContainText('fixture-op-1');
+  await page.getByLabel('操作状态').selectOption({ label: '退出码 2' });
+  await expect(rows).toHaveCount(0);
   await mode.selectOption('subshell');
-  await expect(page.locator('.history > button')).toContainText('fixture command 2');
+  await expect(rows).toContainText('fixture-op-2');
+  await page.getByLabel('操作状态').selectOption('nonzero');
+  await expect(rows).toContainText('fixture command 2');
+  await expect(page.locator('.result')).toHaveCount(0);
 });
 
 test('clearing an empty history filter restores the first page and search focus', async ({

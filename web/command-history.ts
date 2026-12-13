@@ -20,6 +20,16 @@ export function historyTime(createdAt: number) {
   return day.join('-') + ' ' + time.map(pad).join(':');
 }
 
+export function historyExitCodes(operations: Operation[], status: string) {
+  const codes = new Set<number>();
+  for (const op of operations) {
+    if (op.status === 'completed' && op.exitCode !== null) codes.add(op.exitCode);
+  }
+  // A poll can evict the last match. Keep the selected filter visible until cleared.
+  if (status.startsWith('exit:')) codes.add(Number(status.slice(5)));
+  return [...codes].sort((a, b) => a - b);
+}
+
 export function filterHistory(
   operations: Operation[],
   historyQuery: string,
@@ -35,10 +45,11 @@ export function filterHistory(
       (historyStatus === 'all' ||
         operation.status === historyStatus ||
         (historyStatus === 'dropped' && operation.outputDropped) ||
-        (historyStatus === 'nonzero' &&
-          operation.status === 'completed' &&
+        (operation.status === 'completed' &&
           operation.exitCode !== null &&
-          operation.exitCode !== 0)) &&
+          (historyStatus === 'nonzero'
+            ? operation.exitCode !== 0
+            : historyStatus === `exit:${operation.exitCode}`))) &&
       (operation.command.toLowerCase().includes(historyTerm) ||
         operation.id.toLowerCase().includes(historyTerm) ||
         operation.cwd?.toLowerCase().includes(historyTerm)),
