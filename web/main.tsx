@@ -1,3 +1,4 @@
+import { batchSelection } from './batch-selection';
 import { FilePanel } from './file-panel';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
@@ -432,7 +433,7 @@ function App() {
   if (sortAssets)
     visibleAssets.sort((x, y) => x.a.name.localeCompare(y.a.name, undefined, { numeric: true }));
   const enabledNames = visibleAssets.filter(({ a }) => a.enabled !== false).map(({ a }) => a.name);
-  const visibleSelection = enabledNames.filter((name) => selected.includes(name));
+  const { checked, visibleSelection, hiddenSelection } = batchSelection(enabledNames, selected);
   const filtering = Boolean(
     query.trim() || occupiedOnly || runningOnly || favoriteOnly || assetAvailability !== 'all',
   );
@@ -443,7 +444,6 @@ function App() {
     setFavoriteOnly(false);
     setRunningOnly(false);
   }
-  const hiddenSelectionCount = selected.filter((name) => !enabledNames.includes(name)).length;
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
@@ -561,11 +561,10 @@ function App() {
             <button
               disabled={!enabledNames.length}
               onClick={() => {
-                const hidden = selected.filter((name) => !enabledNames.includes(name));
                 setSelected(
                   visibleSelection.length === enabledNames.length
-                    ? hidden
-                    : [...hidden, ...enabledNames],
+                    ? hiddenSelection
+                    : [...hiddenSelection, ...enabledNames],
                 );
               }}
             >
@@ -603,10 +602,23 @@ function App() {
               取消全部勾选 ({selected.length})
             </button>
           )}
-          {filtering && hiddenSelectionCount > 0 && (
-            <small role="status">
-              另有 {hiddenSelectionCount} 个已选资产被筛选隐藏，不会加入本批。
-            </small>
+          {filtering && hiddenSelection.length > 0 && (
+            <div className="asset-empty">
+              <div role="status">
+                另有 {hiddenSelection.length} 个已选资产被筛选隐藏，不会加入本批。
+              </div>
+              {visibleSelection.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelected(visibleSelection);
+                    searchInput.current?.focus();
+                  }}
+                >
+                  取消隐藏项勾选 ({hiddenSelection.length})
+                </button>
+              )}
+            </div>
           )}
           {!state.config.assets.length && (
             <p className="asset-empty">还没有资产。点击「添加资产」配置第一个连接。</p>
@@ -631,7 +643,7 @@ function App() {
                   <input
                     type="checkbox"
                     aria-label={`选择 ${a.name}`}
-                    checked={a.enabled !== false && selected.includes(a.name)}
+                    checked={a.enabled !== false && checked.has(a.name)}
                     disabled={a.enabled === false}
                     onChange={(e) =>
                       setSelected(

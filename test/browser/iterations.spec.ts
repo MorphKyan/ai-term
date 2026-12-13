@@ -1073,3 +1073,25 @@ test('terminal text size remains adjustable without browser storage', async ({ p
   await size.selectOption('15');
   await expect(page.getByTestId('terminal')).toHaveAttribute('data-font-size', '15');
 });
+
+test('discard hidden checks without losing the visible batch or changing the filter', async ({
+  page,
+  request,
+}) => {
+  await workspace(page, request);
+  await page.goto('/');
+  const demo = page.getByRole('checkbox', { name: '选择 demo', exact: true });
+  const other = page.getByRole('checkbox', { name: '选择 fixture-2' });
+  await demo.check();
+  await other.check();
+  const search = page.getByLabel('搜索资产');
+  await search.fill('fixture');
+  await page.getByRole('button', { name: '取消隐藏项勾选 (1)' }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('fixture');
+  await expect(other).toBeChecked();
+  await search.clear();
+  await expect(demo).not.toBeChecked();
+  await expect(other).toBeChecked();
+  await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
+});
