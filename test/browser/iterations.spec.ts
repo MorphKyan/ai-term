@@ -23,6 +23,43 @@ async function workspace(page: Page, request: APIRequestContext) {
   return state;
 }
 
+test('batch history renders on demand and remembers its outcome filter', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.batches = [
+    {
+      id: 'finished',
+      status: 'cancelled',
+      index: 2,
+      assets: ['demo', 'fixture-2', 'fixture-10'],
+      results: [
+        { asset: 'demo', outcome: '已连接' },
+        { asset: 'fixture-2', outcome: '资产已移除或停用，已跳过' },
+      ],
+    },
+  ];
+  await page.goto('/');
+  const history = page.locator('details.history').filter({ hasText: '上次批量登录' });
+  const summary = history.locator('summary');
+  const rows = history.locator('p');
+  await expect(summary).toContainText('已连接 1 · 已跳过 1 · 无结果记录 1');
+  await expect(rows).toHaveCount(0);
+  await summary.click();
+  await expect(rows).toHaveCount(3);
+  const filter = page.getByLabel('筛选批量登录结果');
+  await filter.selectOption('已跳过');
+  await expect(rows).toHaveText(['fixture-2 · 资产已移除或停用，已跳过']);
+  await summary.click();
+  await expect(rows).toHaveCount(0);
+  await summary.press('Enter');
+  await expect(filter).toHaveValue('已跳过');
+  await expect(rows).toHaveText(['fixture-2 · 资产已移除或停用，已跳过']);
+  await filter.selectOption('无结果记录');
+  await expect(rows).toHaveText(['fixture-10 · 无结果记录']);
+});
+
 test('a viewed sibling survives reload without taking over', async ({ page, request }) => {
   await workspace(page, request);
   await page.goto('/');

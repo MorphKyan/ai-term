@@ -3,6 +3,7 @@ import { initialFilters, selectInventory } from './asset-filter';
 import { batchReport, batchSelection, outcomeCategory, retainEnabled } from './batch-selection';
 import { FilePanel } from './file-panel';
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -38,16 +39,22 @@ const terminalFontKey = 'aiterm:terminalFont';
 const terminalFontSizes = [11, 13, 15, 17, 19];
 const defaultTerminalFont = 13;
 
-function BatchHistory({ batch }: { batch: Batch }) {
+const BatchHistory = memo(function BatchHistory({ batch }: { batch: Batch }) {
+  const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('');
-  const { rows, counts, summary } = batchReport(batch);
+  const { rows, counts, summary } = useMemo(() => batchReport(batch), [batch]);
   const filter = counts.has(category) ? category : '';
+  const visible = !open
+    ? []
+    : filter
+      ? rows.filter((row) => outcomeCategory(row.outcome) === filter)
+      : rows;
   return (
-    <details className="history">
+    <details className="history" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         上次批量登录：{labels[batch.status]} · {summary}
       </summary>
-      {counts.size > 1 && (
+      {open && counts.size > 1 && (
         <label>
           筛选结果{' '}
           <select
@@ -64,16 +71,14 @@ function BatchHistory({ batch }: { batch: Batch }) {
           </select>
         </label>
       )}
-      {rows
-        .filter((row) => !filter || outcomeCategory(row.outcome) === filter)
-        .map((r) => (
-          <p key={r.asset}>
-            {r.asset} · {r.outcome}
-          </p>
-        ))}
+      {visible.map((r) => (
+        <p key={r.asset}>
+          {r.asset} · {r.outcome}
+        </p>
+      ))}
     </details>
   );
-}
+});
 
 function isImeKey(event: KeyboardEvent) {
   // Some browsers report only 229 on the first or last key of a composition.
