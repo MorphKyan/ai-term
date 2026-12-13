@@ -1,3 +1,4 @@
+import { dequal } from 'dequal/lite';
 import {
   memo,
   useCallback,
@@ -674,7 +675,7 @@ const OperationHistory = memo(function OperationHistory({
   );
 });
 
-const HistoryEntry = memo(function HistoryEntry({
+function HistoryItem({
   operation: o,
   query,
   showRequest,
@@ -722,4 +723,6 @@ const HistoryEntry = memo(function HistoryEntry({
       </small>
     </>
   );
-});
+}
+// Snapshots reconstruct every row even when only one operation has changed.
+const HistoryEntry = memo(HistoryItem, dequal);
