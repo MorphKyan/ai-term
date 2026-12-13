@@ -669,12 +669,14 @@ export class Manager extends EventEmitter {
     this.change(s);
     return lease;
   }
+  private pendingSession(s: Session) {
+    return { status: s.status, session: this.view(s), webUrl: this.webUrl(s.asset) };
+  }
   async acquire(name: string, owner: string, purpose?: string) {
     await this.ensure(name);
     return this.queue.run(name, async () => {
       const s = this.session(name);
-      if (s.status !== 'ready')
-        return { status: s.status, session: this.view(s), webUrl: this.webUrl(name) };
+      if (s.status !== 'ready') return this.pendingSession(s);
       if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
       if (
         s.activeJob ||
@@ -926,6 +928,11 @@ export class Manager extends EventEmitter {
       throw new ToolError('REQUEST_CONFLICT', '同一请求标识对应不同命令。');
     return operation;
   }
+  private operationToken(s: Session, owner: string, token?: string, touchLease = true) {
+    if (token) return this.checkLease(s, token, undefined, touchLease).token;
+    if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
+    return this.grant(s, owner, 'agent').token;
+  }
   async execute(
     args: ActionArgs<'subshell_exec'>,
     owner: string,
@@ -959,16 +966,8 @@ export class Manager extends EventEmitter {
       // Repeat deduplication under the session lock, including concurrent retries.
       const existing = findExisting();
       if (existing) return existing;
-      if (s.status !== 'ready')
-        return {
-          pending: { status: s.status, session: this.view(s), webUrl: this.webUrl(args.asset) },
-        };
-      let token = args.leaseToken;
-      if (token) this.checkLease(s, token, undefined, touchLease);
-      else {
-        if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
-        token = this.grant(s, owner, 'agent').token;
-      }
+      if (s.status !== 'ready') return { pending: this.pendingSession(s) };
+      const token = this.operationToken(s, owner, args.leaseToken, touchLease);
       if (s.activeJob) throw new ToolError('OPERATION_RUNNING', '会话已有命令运行中。');
       if (!this.isIdle(s, await this.terminal.capture(s.binding!))) {
         if (!args.leaseToken) s.lease = undefined;
@@ -976,13 +975,13 @@ export class Manager extends EventEmitter {
         throw new ToolError('TERMINAL_BUSY', '终端未就绪。');
       }
       // Capture yields; expiry or takeover must not authorize a stale write.
-      this.checkLease(s, token!, undefined, false);
+      this.checkLease(s, token, undefined, false);
       const operation = this.operationDraft(s, args, owner, executionMode, signature);
       const { id } = operation;
       const framing = makeCommand(args.command, args.cwd, executionMode);
       const job: Job = {
         operation,
-        token: token!,
+        token,
         autoLease: !args.leaseToken,
         bytes: 0,
         redactor: new Redactor(() => this.secrets(s)),
@@ -1140,24 +1139,16 @@ export class Manager extends EventEmitter {
         };
       }
       const s = this.session(args.asset);
-      if (s.status !== 'ready')
-        return {
-          pending: { status: s.status, session: this.view(s), webUrl: this.webUrl(args.asset) },
-        };
-      let token = args.leaseToken;
-      if (token) this.checkLease(s, token);
-      else {
-        if (s.lease) throw new ToolError('SESSION_BUSY', '会话正在被使用。', this.view(s).lease);
-        token = this.grant(s, owner, 'agent').token;
-      }
+      if (s.status !== 'ready') return { pending: this.pendingSession(s) };
+      const token = this.operationToken(s, owner, args.leaseToken);
       if (s.activeJob || !this.isIdle(s, await this.terminal.capture(s.binding!))) {
         if (!args.leaseToken) s.lease = undefined;
         throw new ToolError('TERMINAL_BUSY', '终端未就绪。');
       }
-      this.checkLease(s, token!, undefined, false);
+      this.checkLease(s, token, undefined, false);
       const operation = this.operationDraft(s, args, owner, 'subshell', signature);
       this.recordOperation(operation);
-      this.commandBatches.set(operation.id, { token: token!, autoLease: !args.leaseToken });
+      this.commandBatches.set(operation.id, { token, autoLease: !args.leaseToken });
       this.store.saveOperation(operation);
       fs.writeFileSync(this.store.outputPath(operation.id), '', { mode: 0o600 });
       this.change(s);
