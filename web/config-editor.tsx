@@ -1,5 +1,6 @@
 import {
   useState,
+  useMemo,
   useRef,
   useEffect,
   useImperativeHandle,
@@ -122,8 +123,13 @@ export function ConfigEditor({
   }, [confirmClose]);
   const duration = leaseDuration(config.leaseSeconds);
   const discardedNewAsset = removed && target === 'new';
-  const formChanged =
-    removed || JSON.stringify(draft ?? config) !== JSON.stringify(originalAsset ?? settings);
+  // Compare exactly what the form would serialize (omitted and undefined fields agree).
+  const [baseline] = useState(() => JSON.stringify(draft ?? config));
+  const edited = useMemo(
+    () => JSON.stringify(draft ?? config) !== baseline,
+    [draft, config, baseline],
+  );
+  const formChanged = removed || edited;
   const dirty = formChanged && !discardedNewAsset;
   useEffect(() => {
     if (!dirty) return;
@@ -154,7 +160,10 @@ export function ConfigEditor({
     ip: invalidIp ? 'invalid-asset-ip' : connectionHint,
     username: connectionHint,
   };
-  const idErrors = assetIndex === undefined ? bastionIdErrors(config.bastions) : [];
+  const idErrors = useMemo(
+    () => (assetIndex === undefined ? bastionIdErrors(config.bastions) : []),
+    [assetIndex, config.bastions],
+  );
   const cannotSave =
     busy ||
     stale ||
