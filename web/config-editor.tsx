@@ -50,6 +50,9 @@ export function ConfigEditor({
     assetIndex !== undefined && config.assets.length === initial.assets.length
       ? config.assets[assetIndex]
       : undefined;
+  const multipleBastions = config.bastions.length > 1;
+  const bastionHost =
+    multipleBastions && asset && config.bastions.find((b) => b.id === asset.bastion)?.host;
   const duplicateName = Boolean(
     asset?.name &&
     config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
@@ -271,18 +274,22 @@ export function ConfigEditor({
                 <select
                   required
                   aria-invalid={connectionHint ? true : undefined}
-                  aria-describedby={connectionHint}
+                  aria-describedby={
+                    [bastionHost && 'bastion-host', connectionHint].filter(Boolean).join(' ') ||
+                    undefined
+                  }
                   value={asset.bastion}
                   onChange={(event) => updateAsset({ bastion: event.target.value })}
                 >
                   <option value="">请选择堡垒机</option>
                   {config.bastions.map((b, i) => (
                     <option key={i} value={b.id}>
-                      {b.name || b.id}
+                      {multipleBastions ? `${b.name}（${b.id}）` : b.name || b.id}
                     </option>
                   ))}
                 </select>
               </label>
+              {bastionHost && <p id="bastion-host">主机地址：{bastionHost}</p>}
               {duplicateConnection && (
                 <p id={connectionHint} role="alert">
                   与资产「{duplicateConnection.name}」的连接重复。请修改堡垒机、IP

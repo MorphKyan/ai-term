@@ -387,3 +387,28 @@ test('duplicate connections identify the conflicting asset but allow a shared IP
   await expect(ip).toHaveAccessibleDescription('');
   await expect(save).toBeEnabled();
 });
+
+test('same-name bastions can be distinguished before changing an asset connection', async ({
+  page,
+  request,
+}) => {
+  const { config } = await fixture(page, request);
+  const first = config.bastions[0];
+  first.name = '机房';
+  config.bastions.push({ name: first.name, id: 'backup', host: '192.0.2.88' });
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置 staging' }).click();
+  const select = page.getByLabel('所属堡垒机');
+  const save = page.getByRole('button', { name: '保存配置' });
+  await expect(select).toHaveAccessibleDescription('主机地址：' + first.host);
+  await page.getByLabel('IP 地址').fill(config.assets[0].ip);
+  await expect(select).toHaveAccessibleDescription(/连接重复/);
+  await expect(save).toBeDisabled();
+  await select.selectOption({ label: '机房（backup）' });
+  await expect(select).toHaveValue('backup');
+  await expect(select).toHaveAccessibleDescription('主机地址：192.0.2.88');
+  await expect(save).toBeEnabled();
+  await page.getByRole('button', { name: '还原表单' }).click();
+  await expect(select).toHaveValue(first.id);
+  await expect(select).toHaveAccessibleDescription('主机地址：' + first.host);
+});
