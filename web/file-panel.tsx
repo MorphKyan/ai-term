@@ -270,6 +270,81 @@ const FileRow = memo(function FileRow({
   );
 });
 
+const DirectoryNavigation = memo(function DirectoryNavigation({
+  visited,
+  busy,
+  visit,
+  copyPath,
+}: {
+  visited: readonly string[];
+  busy: boolean;
+  visit: (path: string) => void;
+  copyPath: (path: string, success: string, failure: string) => void;
+}) {
+  const [dir = '/', ...recentDirs] = visited;
+  const previousDir = recentDirs[0];
+  // Slice the original canonical path, not the escaped labels, at segment boundaries.
+  const crumbs = useMemo(
+    () =>
+      Array.from(dir.matchAll(/[^/]+/g), (match) => ({
+        destination: dir.slice(0, match.index + match[0].length),
+        label: fileLabel(match[0]),
+      })),
+    [dir],
+  );
+  return (
+    <nav className="file-path" aria-label="目录导航">
+      {previousDir && (
+        <button
+          type="button"
+          disabled={busy}
+          title={pathLabel(previousDir)}
+          onClick={() => visit(previousDir)}
+        >
+          返回上一目录
+        </button>
+      )}
+      {recentDirs.length > 1 && (
+        <select
+          aria-label="最近访问的目录"
+          value=""
+          disabled={busy}
+          onChange={(event) => visit(event.target.value)}
+        >
+          <option value="" disabled>
+            最近目录
+          </option>
+          {recentDirs.map((item) => (
+            <option key={item} value={item}>
+              {pathLabel(item)}
+            </option>
+          ))}
+        </select>
+      )}
+      <button type="button" disabled={busy || dir === '/'} onClick={() => visit('/')}>
+        根目录
+      </button>
+      <button
+        type="button"
+        onClick={() => copyPath(dir, '已复制当前目录。', '无法访问剪贴板，请手动复制目录。')}
+      >
+        复制目录
+      </button>
+      {crumbs.map(({ destination, label }) => (
+        <button
+          key={destination}
+          type="button"
+          aria-current={destination === dir ? 'location' : undefined}
+          disabled={busy || destination === dir}
+          onClick={() => visit(destination)}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+});
+
 const noFilters = { filter: '', entryType: 'all' };
 const firstPage = { ...noFilters, sortOrder: 'name', rowLimit: 100 };
 function updateListing(view: typeof firstPage, change: Partial<typeof firstPage> | 'more') {
@@ -291,8 +366,7 @@ export function FilePanel({
 }) {
   const listedDir = useRef('/');
   const [visitedDirs, setVisitedDirs] = useState<string[]>([]);
-  const [dir = '/', ...recentDirs] = visitedDirs;
-  const previousDir = recentDirs[0];
+  const dir = visitedDirs[0] ?? '/';
   const [path, setPath] = useState('/');
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -729,61 +803,12 @@ export function FilePanel({
               </button>
             </div>
           )}
-          <nav className="file-path" aria-label="目录导航">
-            {previousDir && (
-              <button
-                type="button"
-                disabled={!!busy}
-                title={pathLabel(previousDir)}
-                onClick={() => visit(previousDir)}
-              >
-                返回上一目录
-              </button>
-            )}
-            {recentDirs.length > 1 && (
-              <select
-                aria-label="最近访问的目录"
-                value=""
-                disabled={!!busy}
-                onChange={(event) => visit(event.target.value)}
-              >
-                <option value="" disabled>
-                  最近目录
-                </option>
-                {recentDirs.map((item) => (
-                  <option key={item} value={item}>
-                    {pathLabel(item)}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button type="button" disabled={!!busy || dir === '/'} onClick={() => visit('/')}>
-              根目录
-            </button>
-            <button
-              type="button"
-              onClick={() => copyPath(dir, '已复制当前目录。', '无法访问剪贴板，请手动复制目录。')}
-            >
-              复制目录
-            </button>
-            {dir
-              .split('/')
-              .filter(Boolean)
-              .map((segment, index, segments) => {
-                const destination = '/' + segments.slice(0, index + 1).join('/');
-                return (
-                  <button
-                    key={destination}
-                    type="button"
-                    aria-current={destination === dir ? 'location' : undefined}
-                    disabled={!!busy || destination === dir}
-                    onClick={() => visit(destination)}
-                  >
-                    {fileLabel(segment)}
-                  </button>
-                );
-              })}
-          </nav>
+          <DirectoryNavigation
+            visited={visitedDirs}
+            busy={!!busy}
+            visit={visit}
+            copyPath={copyPath}
+          />
           {listingConfirmed ? (
             <small>
               {counts.directory} 个目录 · {counts.file} 个文件
