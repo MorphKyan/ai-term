@@ -88,6 +88,21 @@ function readTerminalFont(): number {
 }
 
 const assetSortKey = 'aiterm:assetSort';
+const initialFilters = {
+  query: '',
+  bastionFilter: '',
+  assetAvailability: 'all',
+  favoriteOnly: false,
+  connectedOnly: false,
+  runningOnly: false,
+  occupiedOnly: false,
+};
+const filterToggles = [
+  ['favoriteOnly', '只看收藏'],
+  ['connectedOnly', '已连接'],
+  ['runningOnly', '执行中'],
+  ['occupiedOnly', '占用中'],
+] as const;
 
 function readAssetSort() {
   try {
@@ -140,12 +155,14 @@ function App() {
     // Identity distinguishes leaving and returning to the same connection during a request.
     setSelection((current) => (current === selection ? { asset: next } : current));
   }
-  const [query, setQuery] = useState('');
-  const [connectedOnly, setConnectedOnly] = useState(false);
-  const [occupiedOnly, setOccupiedOnly] = useState(false);
-  const [runningOnly, setRunningOnly] = useState(false);
-  const [bastionFilter, setBastionFilter] = useState('');
-  const [assetAvailability, setAssetAvailability] = useState('all');
+  const [filters, setFilters] = useState(initialFilters);
+  const { query, bastionFilter, assetAvailability } = filters;
+  function updateFilters(change: Partial<typeof initialFilters>) {
+    setFilters((current) => ({ ...current, ...change }));
+  }
+  function clearAssetFilters() {
+    setFilters(initialFilters);
+  }
   const [sortAssets, setSortAssets] = useState(readAssetSort);
   function toggleAssetSort() {
     setSortAssets(!sortAssets);
@@ -156,7 +173,6 @@ function App() {
       // Keep this tab usable even when browser storage is blocked.
     }
   }
-  const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const localOnly = useRef(false);
   useEffect(() => {
@@ -256,7 +272,7 @@ function App() {
     if (event.key === 'Escape') {
       if (fromSearch && !query) return;
       event.preventDefault();
-      if (fromSearch) setQuery('');
+      if (fromSearch) updateFilters({ query: '' });
       else searchInput.current?.focus();
       return;
     }
@@ -536,14 +552,14 @@ function App() {
   }
   const visibleAssets = state.config.assets.flatMap((a, index) => {
     if (bastionFilter && a.bastion !== bastionFilter) return [];
-    if (favoriteOnly && !favorites.includes(a.name)) return [];
+    if (filters.favoriteOnly && !favorites.includes(a.name)) return [];
     if (assetAvailability !== 'all' && (a.enabled !== false) !== (assetAvailability === 'enabled'))
       return [];
     const rows: SessionView[] = groups.get(a.name) ?? [
       { asset: a.name, ip: a.ip, status: 'disconnected' },
     ];
     const stats = connectionStats(rows);
-    const s = matchingSession(a, rows, { connectedOnly, occupiedOnly, runningOnly, query });
+    const s = matchingSession(a, rows, filters);
     return s ? [{ a, index, s, stats }] : [];
   });
   if (sortAssets)
@@ -552,22 +568,10 @@ function App() {
   const { checked, visibleSelection, hiddenSelection } = batchSelection(enabledNames, selected);
   const filtering = Boolean(
     query.trim() ||
-    connectedOnly ||
-    occupiedOnly ||
-    runningOnly ||
-    favoriteOnly ||
     bastionFilter ||
-    assetAvailability !== 'all',
+    assetAvailability !== 'all' ||
+    filterToggles.some(([key]) => filters[key]),
   );
-  function clearAssetFilters() {
-    setQuery('');
-    setConnectedOnly(false);
-    setOccupiedOnly(false);
-    setBastionFilter('');
-    setAssetAvailability('all');
-    setFavoriteOnly(false);
-    setRunningOnly(false);
-  }
   const recent = state.operations.filter((o) => o.asset === asset);
   const last = recent[0];
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
@@ -645,39 +649,25 @@ function App() {
               title="按 / 聚焦搜索，↑↓ 移到匹配项，横排卡片也可用 ←→，PgUp/PgDn 翻页，按 Enter 切换资产，Esc 返回搜索或清空"
               onKeyDown={navigateAssets}
               placeholder="名称、连接名、IP、账号或用途"
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => updateFilters({ query: e.target.value })}
             />
-            <button
-              type="button"
-              aria-pressed={favoriteOnly}
-              onClick={() => setFavoriteOnly(!favoriteOnly)}
-            >
-              只看收藏
-            </button>
-            <button
-              type="button"
-              aria-pressed={connectedOnly}
-              onClick={() => setConnectedOnly(!connectedOnly)}
-            >
-              已连接
-            </button>
-            <button
-              type="button"
-              aria-pressed={runningOnly}
-              onClick={() => setRunningOnly(!runningOnly)}
-            >
-              执行中
-            </button>
-            <button aria-pressed={occupiedOnly} onClick={() => setOccupiedOnly(!occupiedOnly)}>
-              占用中
-            </button>
+            {filterToggles.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={filters[key]}
+                onClick={() => setFilters((current) => ({ ...current, [key]: !current[key] }))}
+              >
+                {label}
+              </button>
+            ))}
           </div>
           <div className="select-tools">
             {routes && (
               <select
                 aria-label="按堡垒机筛选资产"
                 value={bastionFilter}
-                onChange={(event) => setBastionFilter(event.target.value)}
+                onChange={(event) => updateFilters({ bastionFilter: event.target.value })}
               >
                 <option value="">全部堡垒机</option>
                 {bastionFilter && !routes.has(bastionFilter) && (
@@ -695,7 +685,7 @@ function App() {
             <select
               aria-label="资产启用状态"
               value={assetAvailability}
-              onChange={(event) => setAssetAvailability(event.target.value)}
+              onChange={(event) => updateFilters({ assetAvailability: event.target.value })}
             >
               <option value="all">全部状态</option>
               <option value="enabled">已启用</option>

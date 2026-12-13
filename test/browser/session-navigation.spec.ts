@@ -202,7 +202,14 @@ test('clear matching filters restores the inventory and focus without losing sel
   await page.getByLabel('按堡垒机筛选资产').selectOption('fixture');
   await search.fill('demo');
   await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
+  const toggles = page.locator('.asset-search button');
+  await expect(toggles).toHaveText(['只看收藏', '已连接', '执行中', '占用中']);
+  for (const button of await toggles.all()) await button.click();
+  await expect(page.locator('.asset-search [aria-pressed="true"]')).toHaveCount(4);
+  await page.getByLabel('资产启用状态').selectOption('disabled');
   await reset.press('Enter');
+  await expect(page.getByLabel('资产启用状态')).toHaveValue('all');
+  await expect(page.locator('.asset-search [aria-pressed="true"]')).toHaveCount(0);
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
   await expect(reset).toHaveCount(0);
