@@ -86,3 +86,29 @@ test('CLI rejects ambiguous or invalid acquire purposes before initializing stat
     assert.deepEqual(readdirSync(root), []);
   }
 });
+
+test('CLI session actions require one unambiguous connection before daemon startup', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'bridge-target-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const args of [
+    ['close', 'web', 'trailing'],
+    ['takeover', 'web~logs', 'trailing'],
+    ['connect'],
+    ['watch', 'bad~key~extra'],
+  ]) {
+    await assert.rejects(run(root, ...args), (e: Error & { stderr: string }) => {
+      const { error } = JSON.parse(e.stderr);
+      assert.equal(error.code, 'INVALID_REQUEST');
+      assert.match(error.message, /ASSET/);
+      assert.doesNotMatch(e.stderr, /trailing|bad~key/);
+      return true;
+    });
+    assert.deepEqual(readdirSync(root), []);
+  }
+  const { stdout } = await run(root, 'close', 'web~logs');
+  assert.deepEqual(JSON.parse(stdout), {
+    action: 'close',
+    owner: 'CLI',
+    args: { asset: 'web~logs' },
+  });
+});

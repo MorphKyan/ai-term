@@ -223,6 +223,11 @@ async function main() {
       command,
     )
   ) {
+    if (p.length !== 2 || !actions.watch.shape.asset.safeParse(asset).success)
+      throw new ToolError(
+        'INVALID_REQUEST',
+        `${command} 需要且仅接受一个有效的 ASSET（资产名或资产名~标签）。`,
+      );
     action = command;
     args = { asset, leaseToken };
   } else if (command === 'send') {
