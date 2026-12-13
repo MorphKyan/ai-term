@@ -635,3 +635,26 @@ for (const confirmed of [true, false]) {
     },
   );
 }
+
+test('refresh lists the confirmed directory without discarding a path draft', async ({
+  page,
+  request,
+}) => {
+  const paths: string[] = [];
+  const panel = await files(page, request, (route, action, path) => {
+    if (action !== 'list') return;
+    paths.push(path);
+    if (paths.length === 2) return route.fulfill({ json: [] });
+  });
+  const path = panel.getByLabel('远程目录');
+  await path.fill('./nested');
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByText('空目录')).toBeVisible();
+  await expect(path).toHaveValue('./nested');
+  await path.press('Enter');
+  await expect(path).toHaveValue('/nested');
+  await path.fill('/unfinished');
+  await path.press('Escape');
+  await expect(path).toHaveValue('/nested');
+  expect(paths).toEqual(['/', '/', '/nested']);
+});

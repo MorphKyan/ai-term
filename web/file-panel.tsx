@@ -320,6 +320,12 @@ export function FilePanel({
             </button>
             <input
               aria-label="远程目录"
+              title="Enter 打开目录，Esc 恢复当前路径"
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                hasPathDraft.current = false;
+                setPath(dir);
+              }}
               value={path}
               onChange={(e) => {
                 hasPathDraft.current = true;
@@ -329,7 +335,11 @@ export function FilePanel({
             <button type="submit" disabled={!!busy || !path.trim() || path === dir}>
               打开
             </button>
-            <button type="button" disabled={!!busy} onClick={() => visit(dir)}>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => perform('正在读取目录…', () => list(dir))}
+            >
               刷新
             </button>
             <input
