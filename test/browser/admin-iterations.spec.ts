@@ -96,7 +96,7 @@ test('undo restores the edited asset draft rather than its older values', async 
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('duplicate name feedback appears before save and clears after editing', async ({
+test('invalid and duplicate server names block both saves until corrected', async ({
   page,
   request,
 }) => {
@@ -104,10 +104,22 @@ test('duplicate name feedback appears before save and clears after editing', asy
   await page.goto('/');
   await page.getByRole('button', { name: '配置 staging' }).click();
   const name = page.getByLabel('服务器名称');
+  const save = page.getByRole('button', { name: '保存配置' });
+  for (const value of ['web~logs', 'x'.repeat(65)]) {
+    await name.fill(value);
+    await expect(name).toHaveAccessibleDescription(/1 至 64/);
+    await expect(save).toBeDisabled();
+  }
   await name.fill('demo');
+  await expect(save).toBeDisabled();
+  await name.press('Escape');
+  await expect(page.getByRole('button', { name: '保存并关闭' })).toBeDisabled();
+  await page.getByRole('button', { name: '继续编辑' }).click();
   await expect(name).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByText('已有同名资产，请改用不同的名称。')).toBeVisible();
-  await name.fill('staging-2');
+  await name.fill('stage_2-' + 'x'.repeat(56));
+  await expect(save).toBeEnabled();
+  await expect(name).toHaveAccessibleDescription('');
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 });
 

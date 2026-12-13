@@ -314,8 +314,8 @@ test('configuration forms add, edit, validate and remove servers without JSON', 
     await page.getByRole('button', { name: '配置 new-server', exact: true }).click();
     await expect(server.getByLabel('IP 地址')).toHaveValue('192.0.2.20');
     await server.getByLabel('服务器名称').fill('demo');
-    await save.click();
-    await expect(modal.getByRole('alert')).toContainText('Names must be unique');
+    await expect(save).toBeDisabled();
+    await expect(server.getByLabel('服务器名称')).toHaveAccessibleDescription(/已有同名资产/);
     expect((await (await request.get('/api/state')).json()).config.assets[1].name).toBe(
       'new-server',
     );

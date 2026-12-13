@@ -45,3 +45,16 @@ test('grouping separates running jobs, leased terminals and pending slots', () =
     usedSlots: 3,
   });
 });
+
+test('saved server names cannot collide or contain a connection label', () => {
+  const asset = { name: 'demo', bastion: 'local', ip: '192.0.2.1' };
+  const accepts = (name: string) =>
+    configSchema.safeParse({
+      bastions: [{ id: 'local', name: 'Local', host: 'localhost' }],
+      assets: [asset, { ...asset, name, ip: '192.0.2.2' }],
+      port: 8765,
+      leaseSeconds: 300,
+    }).success;
+  assert.ok(accepts('stage_2-' + 'x'.repeat(56)));
+  for (const name of ['demo', 'web~logs', 'x'.repeat(65)]) assert.ok(!accepts(name));
+});

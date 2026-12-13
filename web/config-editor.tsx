@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { z } from 'zod';
-import type { Asset, Config } from '../src/shared';
+import { identifierPattern, type Asset, type Config } from '../src/shared';
 
 const assetIp = z.ipv4();
 
@@ -53,10 +53,14 @@ export function ConfigEditor({
   const multipleBastions = config.bastions.length > 1;
   const bastionHost =
     multipleBastions && asset && config.bastions.find((b) => b.id === asset.bastion)?.host;
-  const duplicateName = Boolean(
-    asset?.name &&
-    config.assets.some((other, index) => index !== assetIndex && other.name === asset.name),
-  );
+  function nameError() {
+    if (!asset?.name) return;
+    if (!identifierPattern.test(asset.name))
+      return '服务器名称限 1 至 64 个字符，只能使用英文字母、数字、下划线和短横线。';
+    if (config.assets.some((other, i) => i !== assetIndex && other.name === asset.name))
+      return '已有同名资产，请改用不同的名称。';
+  }
+  const invalidName = nameError();
   // Match the store's z.ipv4() rule; leave empty addresses to native required validation.
   const invalidIp = Boolean(asset?.ip && !assetIp.safeParse(asset.ip).success);
   const duplicateConnection =
@@ -70,7 +74,7 @@ export function ConfigEditor({
     );
   const connectionHint = duplicateConnection ? 'duplicate-connection' : undefined;
   const fieldHints: Partial<Record<keyof Asset, string>> = {
-    name: duplicateName ? 'duplicate-asset' : undefined,
+    name: invalidName ? 'invalid-asset-name' : undefined,
     ip: invalidIp ? 'invalid-asset-ip' : connectionHint,
     username: connectionHint,
   };
@@ -83,6 +87,7 @@ export function ConfigEditor({
   const cannotSave =
     busy ||
     stale ||
+    Boolean(invalidName) ||
     invalidIp ||
     Boolean(duplicateConnection) ||
     conflicts.some((index) => index >= 0);
@@ -263,7 +268,7 @@ export function ConfigEditor({
                   />
                 </label>
               ))}
-              {duplicateName && <p id="duplicate-asset">已有同名资产，请改用不同的名称。</p>}
+              {invalidName && <p id="invalid-asset-name">{invalidName}</p>}
               {invalidIp && (
                 <p id="invalid-asset-ip" role="alert">
                   请输入有效的 IPv4 地址，例如 192.0.2.10。每段为 0 至 255，不加前导零。
