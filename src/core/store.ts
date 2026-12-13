@@ -201,6 +201,46 @@ export class Store {
     }
     return operations;
   }
+  readOutput(id: string, cursor: number, maxBytes: number, context: { scratch?: Buffer }) {
+    let fd: number;
+    try {
+      fd = fs.openSync(this.outputPath(id), 'r');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { output: '', cursor, totalBytes: 0, truncated: false };
+      throw error;
+    }
+    try {
+      const totalBytes = fs.fstatSync(fd).size;
+      cursor = Math.max(0, Math.min(totalBytes, cursor));
+      const length = Math.min(Math.max(1, maxBytes), 1024 * 1024, totalBytes - cursor);
+      if (!length) return { output: '', cursor, totalBytes, truncated: false };
+      if (!context.scratch || context.scratch.length < length)
+        context.scratch = Buffer.alloc(length);
+      const buf = context.scratch;
+      let bytes = 0;
+      while (bytes < length) {
+        const read = fs.readSync(fd, buf, bytes, length - bytes, cursor + bytes);
+        if (!read) break;
+        bytes += read;
+      }
+      if (cursor + bytes < totalBytes) {
+        let end = bytes;
+        while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
+        if (end > 0 && buf[end - 1] >= 0xc0) end--;
+        if (end > 0) bytes = end;
+      }
+      cursor += bytes;
+      return {
+        output: buf.toString('utf8', 0, bytes),
+        cursor,
+        totalBytes,
+        truncated: cursor < totalBytes,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   outputPath(id: string) {
     if (!/^[a-f0-9-]+$/.test(id)) throw new ToolError('INVALID_OPERATION', 'Invalid operation ID.');
     return path.join(this.operationDir, `${id}.output`);

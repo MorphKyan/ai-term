@@ -74,3 +74,28 @@ test('operation discovery preserves directory order, skips sidecars and fails cl
   fs.writeFileSync(path.join(dir, 'b.json'), '{');
   assert.throws(() => store.operations(), { code: 'STORE_INVALID' });
 });
+
+test('output removed at open is empty, while other read failures stay visible', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-output-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  const file = store.outputPath('a');
+  fs.writeFileSync(file, 'fixture');
+  const open = fs.openSync;
+  let denied = false;
+  t.mock.method(fs, 'openSync', (path: string, flags: string) => {
+    if (path === file) {
+      if (denied) throw Object.assign(new Error('unavailable'), { code: 'EACCES' });
+      fs.unlinkSync(file);
+    }
+    return open(path, flags);
+  });
+  assert.deepEqual(store.readOutput('a', 0, 16, {}), {
+    output: '',
+    cursor: 0,
+    totalBytes: 0,
+    truncated: false,
+  });
+  denied = true;
+  assert.throws(() => store.readOutput('a', 0, 16, {}), { code: 'EACCES' });
+});

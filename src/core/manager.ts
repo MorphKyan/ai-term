@@ -1039,47 +1039,15 @@ export class Manager extends EventEmitter {
     context: { scratch?: Buffer; redact?: (text: string) => string } = {},
   ): OperationResult {
     const o = this.operation(id);
-    const file = this.store.outputPath(id);
-    let output = '';
-    let total = 0;
-    let bytes = 0;
-    if (fs.existsSync(file)) {
-      const fd = fs.openSync(file, 'r');
-      try {
-        total = fs.fstatSync(fd).size;
-        cursor = Math.max(0, Math.min(total, cursor));
-        const length = Math.min(Math.max(1, Math.min(maxBytes, 1024 * 1024)), total - cursor);
-        if (length) {
-          if (!context.scratch || context.scratch.length < length)
-            context.scratch = Buffer.alloc(length);
-          const buf = context.scratch;
-          while (bytes < length) {
-            const read = fs.readSync(fd, buf, bytes, length - bytes, cursor + bytes);
-            if (!read) break;
-            bytes += read;
-          }
-          if (cursor + bytes < total) {
-            let end = bytes;
-            while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--;
-            if (end > 0 && buf[end - 1] >= 0xc0) end--;
-            if (end > 0) bytes = end;
-          }
-          output = buf.toString('utf8', 0, bytes);
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
+    const page = this.store.readOutput(id, cursor, maxBytes, context);
     // A batch is one synchronous read. Neither buffer nor secrets survive this request.
     context.redact ??= snapshotRedactor(
       Object.values(this.store.credentials()).map((c) => c.password),
     );
     const result: OperationResult = {
       ...publicOperation(o),
-      output: cleanOutput(context.redact(output)),
-      cursor: cursor + bytes,
-      totalBytes: total,
-      truncated: cursor + bytes < total,
+      ...page,
+      output: cleanOutput(context.redact(page.output)),
     };
     if (o.kind === 'batch') {
       const steps = o.steps ?? [];
