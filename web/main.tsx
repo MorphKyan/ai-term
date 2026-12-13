@@ -138,8 +138,55 @@ type Modal =
   | { kind: 'config'; initial: Config; revision: string; index?: number; closeRequest: number }
   | { kind: 'import'; choices: ImportChoice[]; index: number };
 
-function App() {
+function useWorkspaceState() {
   const [state, setState] = useState<Snapshot>();
+  async function refresh(expectedRevision: string) {
+    const response = await fetch('/api/state');
+    const next = response.ok ? parseSnapshot(await response.json()) : undefined;
+    if (!next) throw new Error('invalid snapshot');
+    // A newer revision may have streamed in while this post-save read was pending.
+    setState((current) => (current?.configRevision === expectedRevision ? next : current));
+  }
+  const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  useEffect(() => {
+    const events = new EventSource('/api/events');
+    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
+    events.onmessage = (event) => {
+      try {
+        const next = parseSnapshot(JSON.parse(event.data));
+        if (!next) throw new Error('invalid snapshot');
+        clearTimeout(initialTimeout);
+        setState(next);
+        setStateStream('online');
+      } catch {
+        setStateStream('reconnecting');
+      }
+    };
+    events.onerror = () => {
+      clearTimeout(initialTimeout);
+      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
+    };
+    return () => {
+      clearTimeout(initialTimeout);
+      events.onmessage = events.onerror = null;
+      events.close();
+    };
+  }, [connectionAttempt]);
+  function reconnectStateStream() {
+    setStateStream('connecting');
+    setConnectionAttempt((attempt) => attempt + 1);
+  }
+  const retry = (stateStream === 'reconnecting' || stateStream === 'disconnected') && (
+    <button type="button" onClick={reconnectStateStream}>
+      重新连接
+    </button>
+  );
+  return { state, stateStream, retry, refresh };
+}
+
+function App() {
+  const { state, stateStream, retry, refresh } = useWorkspaceState();
   const [selection, setSelection] = useState(() => ({
     asset: new URLSearchParams(location.search).get('asset') ?? '',
   }));
@@ -190,8 +237,6 @@ function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [tokens, setTokens] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
-  const [stateStream, setStateStream] = useState<keyof typeof stateStreamLabels>('connecting');
-  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [terminalOnline, setTerminalOnline] = useState(false);
   const [terminalFont, setTerminalFont] = useState(() =>
     readPreference(
@@ -317,29 +362,6 @@ function App() {
     return perform(() => call('batch_action', { id, action, expectedIndex: index }));
   }
   const leaseSeconds = state?.config.leaseSeconds ?? 300;
-  useEffect(() => {
-    const events = new EventSource('/api/events');
-    const initialTimeout = window.setTimeout(() => setStateStream('reconnecting'), 8000);
-    events.onmessage = (event) => {
-      try {
-        const next = parseSnapshot(JSON.parse(event.data));
-        if (!next) throw new Error('invalid snapshot');
-        clearTimeout(initialTimeout);
-        setState(next);
-        setStateStream('online');
-      } catch {
-        setStateStream('reconnecting');
-      }
-    };
-    events.onerror = () => {
-      clearTimeout(initialTimeout);
-      setStateStream(events.readyState === EventSource.CLOSED ? 'disconnected' : 'reconnecting');
-    };
-    return () => {
-      clearTimeout(initialTimeout);
-      events.close();
-    };
-  }, [connectionAttempt]);
   const assets = state?.config.assets;
   const assetName = assetOf(asset);
   const configAsset = assets?.find((a) => a.name === assetName);
@@ -438,10 +460,7 @@ function App() {
   async function saveAndRefresh(config: Config, expectedRevision: string) {
     await call('config_save', { config, expectedRevision });
     try {
-      const response = await fetch('/api/state');
-      const refreshed = response.ok ? parseSnapshot(await response.json()) : undefined;
-      if (!refreshed) throw new Error('invalid snapshot');
-      setState(refreshed);
+      await refresh(expectedRevision);
       return true;
     } catch {
       setNotice('配置已保存，但界面未能刷新。请重新连接后核对，无需再次保存。');
@@ -470,10 +489,6 @@ function App() {
   function inputAction(action: 'release' | 'confirm' | 'interrupt') {
     return perform(() => leaseAction(action, asset, token, forgetToken));
   }
-  function reconnectStateStream() {
-    setStateStream('connecting');
-    setConnectionAttempt((attempt) => attempt + 1);
-  }
   const { visibleAssets, enabledNames } = useMemo(
     () => selectInventory(assets ?? [], groups, filters, favoriteNames, sortAssets),
     [assets, groups, filters, favoriteNames, sortAssets],
@@ -486,18 +501,11 @@ function App() {
     () => state?.operations.filter((o) => o.asset === asset) ?? [],
     [state?.operations, asset],
   );
-  const canRetryStateStream = stateStream === 'reconnecting' || stateStream === 'disconnected';
   if (!state)
     return (
       <main className="loading">
-        <p role="status">
-          {canRetryStateStream ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}
-        </p>
-        {canRetryStateStream && (
-          <button type="button" onClick={reconnectStateStream}>
-            重新连接
-          </button>
-        )}
+        <p role="status">{retry ? '无法连接本机会话后台。' : '正在连接本机会话后台…'}</p>
+        {retry}
       </main>
     );
   const routes =
@@ -558,11 +566,7 @@ function App() {
             <span className={`dot ${stateStream === 'online' ? 'on' : ''}`} />
             {stateStreamLabels[stateStream]}
           </span>
-          {canRetryStateStream && (
-            <button type="button" onClick={reconnectStateStream}>
-              重新连接
-            </button>
-          )}
+          {retry}
           {portalBastion && (
             <button
               type="button"

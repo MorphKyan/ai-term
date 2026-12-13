@@ -260,6 +260,53 @@ test('a failed refresh after a confirmed config save never asks for another save
   expect(saves).toBe(1);
 });
 
+test('an older post-save read cannot replace a newer streamed configuration', async ({
+  page,
+  request,
+}) => {
+  const state = await fixture(page, request);
+  const reading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/rpc', (route) => route.fulfill({ json: { ok: true } }));
+  await page.route('**/api/state', async (route) => {
+    reading.resolve();
+    await release.promise;
+    await route.fulfill({
+      json: {
+        ...state,
+        config: { ...state.config, leaseSeconds: 350 },
+        configRevision: '1'.repeat(64),
+      },
+    });
+  });
+  await page.goto('/');
+  try {
+    await page.getByRole('button', { name: '系统配置' }).click();
+    await page.getByLabel('占用时长（秒）').fill('350');
+    await page.getByRole('button', { name: '保存配置' }).click();
+    await reading.promise;
+    const latest = structuredClone(state);
+    latest.configRevision = '2'.repeat(64);
+    latest.config.assets[0].ip = '192.0.2.88';
+    latest.config.leaseSeconds = 450;
+    await page.route('**/api/events', (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'data: ' + JSON.stringify(latest) + '\n\n',
+      }),
+    );
+    await page
+      .getByRole('button', { name: '重新连接' })
+      .evaluate((b: HTMLButtonElement) => b.click());
+    await expect(page.locator('.session-heading')).toContainText('192.0.2.88');
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.getByRole('button', { name: '系统配置' }).click();
+  await expect(page.getByLabel('占用时长（秒）')).toHaveValue('450');
+});
+
 test('an externally changed config cannot be overwritten from a stale editor', async ({
   page,
   request,
