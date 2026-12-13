@@ -1286,6 +1286,24 @@ test('clearing combined file filters restores the listing locally and keeps sort
   expect(reads).toBe(initialReads);
 });
 
+test('a ranged HTTP error cannot confirm edit failure or expose partial details', async ({
+  page,
+  request,
+}) => {
+  const panel = await files(page, request, (route, action) =>
+    action === 'edit'
+      ? route.fulfill({
+          status: 409,
+          headers: { 'Content-Range': 'bytes 0-15/55' },
+          json: { error: { message: 'partial-text' } },
+        })
+      : undefined,
+  );
+  await panel.getByRole('button', { name: '编辑 alpha.txt' }).click();
+  await expect(panel.getByRole('alert')).toContainText('无法确认编辑器是否已打开');
+  await expect(panel.getByText('partial-text')).toHaveCount(0);
+});
+
 for (const action of ['edit', 'stop'] as const) {
   test(
     'SFTP reconciles an unconfirmed ' + action + ' without replaying it',

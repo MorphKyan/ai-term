@@ -55,6 +55,22 @@ test('ranged errors are inconclusive even on HTTP failures; complete errors rema
   }
 });
 
+test('redirects cannot authorize another submission or prove a lease was rejected', async (t) => {
+  const error = { code: 'LEASE_INVALID', message: 'private-text' };
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ ok: false, error }, { status: 307 }),
+  );
+  let forgotten = false;
+  await assert.rejects(
+    leaseAction('release', 'demo', 'old', () => (forgotten = true)),
+    {
+      code: 'INVALID_RESPONSE',
+    },
+  );
+  assert.equal(forgotten, false);
+  assert.equal(fetch.mock.calls[0].arguments[1]?.redirect, 'error');
+});
+
 test('terminal controls discard rejected leases immediately but retain busy or uncertain leases', async (t) => {
   const rejected = (code: string) => Response.json({ ok: false, error: { code, message: '拒绝' } });
   const replies = [

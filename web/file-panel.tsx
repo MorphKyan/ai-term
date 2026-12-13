@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { isImeKey } from './keyboard';
 import { poll } from './poll';
-import { completeReply } from './rpc';
+import { localRequest } from './rpc';
 import { editPollMs, stopEditWarning } from './edit-status.js';
 import { duplicateUploadName } from './upload-draft.js';
 
@@ -465,7 +465,7 @@ export function FilePanel({
   useEffect(() => () => activeTransfer.current?.abort(), [online]);
   const request = useCallback(
     async (action: FileAction, remotePath: string, signal?: AbortSignal, file?: File) => {
-      const res = await fetch('/api/files', {
+      const { response: res, kind } = await localRequest('/api/files', {
         method: 'POST',
         headers: {
           'x-file-request': encodeURIComponent(
@@ -476,17 +476,16 @@ export function FilePanel({
         body: file,
         signal,
       });
-      if (!res.ok) {
+      if (kind === 'error') {
         const failure: unknown = await res.json().catch(() => undefined);
         const message = record(failure) && record(failure.error) && failure.error.message;
         throw new Error(
           typeof message === 'string' && message ? message : '文件操作失败，请检查连接后重试。',
         );
       }
-      const complete = completeReply(res);
       if (action === 'download') {
         if (
-          !complete ||
+          !kind ||
           res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
             'application/octet-stream'
         ) {
@@ -501,7 +500,7 @@ export function FilePanel({
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         return;
       }
-      const data: unknown = complete ? await res.json().catch(() => undefined) : undefined;
+      const data: unknown = kind ? await res.json().catch(() => undefined) : undefined;
       if (action === 'list' || action === 'status') return data;
       // Each mutation has a single-field receipt. Never advance on a partial or conflicting reply.
       if (

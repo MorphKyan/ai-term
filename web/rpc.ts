@@ -1,5 +1,5 @@
 import * as z from 'zod/mini';
-import { ToolError } from '../src/shared';
+import { replyKind, ToolError } from '../src/shared';
 
 const nonblank = z.string().check(z.regex(/\S/));
 const envelope = z.strictObject({
@@ -9,11 +9,9 @@ const envelope = z.strictObject({
 });
 const acquired = z.object({ lease: z.object({ token: nonblank }) });
 
-export function completeReply(response: Response, { allowError = false } = {}) {
-  return (
-    !response.headers.has('content-range') &&
-    (response.status === 200 || (allowError && !response.ok))
-  );
+export async function localRequest(path: string, init?: RequestInit) {
+  const response = await fetch(path, { ...init, redirect: 'error' });
+  return { response, kind: replyKind(response.status, response.headers.has('content-range')) };
 }
 
 function invalidResponse() {
@@ -25,9 +23,9 @@ export async function call(
   args: unknown = {},
   signal?: AbortSignal,
 ): Promise<unknown> {
-  let response: Response;
+  let receipt;
   try {
-    response = await fetch('/api/rpc', {
+    receipt = await localRequest('/api/rpc', {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/json' },
@@ -36,11 +34,12 @@ export async function call(
   } catch {
     throw new ToolError('SERVICE_UNREACHABLE', '无法连接本机后台。请确认后台正常后再操作。');
   }
-  if (!completeReply(response, { allowError: true })) throw invalidResponse();
+  const { response, kind } = receipt;
+  if (!kind) throw invalidResponse();
   const reply = envelope.safeParse(await response.json().catch(() => undefined));
   if (!reply.success) throw invalidResponse();
   const { ok, result, error } = reply.data;
-  if (ok && !error && response.ok) return result;
+  if (ok && !error && kind === 'ok') return result;
   if (!ok && error && !('result' in reply.data)) throw new ToolError(error.code, error.message);
   throw invalidResponse();
 }

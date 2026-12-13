@@ -9,6 +9,13 @@ export function assetOf(key: string) {
 export const portalCodePattern = /^[A-Za-z0-9-]{3,32}$/;
 export const accountNamePattern = /^[A-Za-z0-9_.@-]+$/;
 
+// Ranged, provisional and redirect replies cannot confirm a local operation.
+export function replyKind(status: number | undefined, ranged: boolean) {
+  if (!status || ranged) return;
+  if (status === 200) return 'ok';
+  if (status >= 400 && status < 600) return 'error';
+}
+
 // RPC string limits count UTF-16 code units, not bytes.
 export const commandLimit = 65536;
 export const commandCwdLimit = 4096;

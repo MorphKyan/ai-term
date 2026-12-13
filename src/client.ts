@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { SftpProgress } from './core/sftp.js';
 import { Store } from './core/store.js';
-import { ToolError } from './shared.js';
+import { replyKind, ToolError } from './shared.js';
 import { isStreamAction } from './actions.js';
 
 // Only the transport can establish absence. A daemon error code is not socket evidence.
@@ -42,17 +42,11 @@ function parseFrame<T extends z.infer<typeof streamFrame>>(
   line: string,
   response: http.IncomingMessage,
 ) {
-  const { statusCode } = response;
-  // Even a valid error envelope is inconclusive in a partial response.
-  if (
-    response.headers?.['content-range'] !== undefined ||
-    !statusCode ||
-    (statusCode !== 200 && statusCode < 400)
-  )
-    return;
+  const kind = replyKind(response.statusCode, response.headers?.['content-range'] !== undefined);
+  if (!kind) return;
   try {
     const frame = schema.parse(JSON.parse(line));
-    if (statusCode === 200 || (!('progress' in frame) && !frame.ok)) return frame;
+    if (kind === 'ok' || (!('progress' in frame) && !frame.ok)) return frame;
   } catch {
     // Do not let an invalid wire payload escape into an adapter diagnostic.
   }
