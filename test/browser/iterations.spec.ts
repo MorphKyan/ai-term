@@ -294,7 +294,7 @@ test('a late close response never changes the asset the user switched to', async
   await page.getByRole('button', { name: '关闭连接' }).click();
   await page.locator('.asset-body').filter({ hasText: 'fixture-2' }).click();
   release();
-  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '连接', exact: true })).toBeEnabled();
   await expect(selectedTab(page)).toHaveText('fixture-2');
 });
 
