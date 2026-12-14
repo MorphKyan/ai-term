@@ -15,6 +15,9 @@ while IFS= read -r line; do
         printf '%s\\n' "$2"
       fi
       ;;
+    '-pwd')
+      printf 'sftp> -pwd\\nRemote working directory: /srv/test user\\n'
+      ;;
     '-ls')
       case "$3" in
         *missing*) printf 'Can'\\''t ls: "%s" not found\\r\\n' "$3" >&2 ;;

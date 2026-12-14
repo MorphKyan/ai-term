@@ -1,3 +1,8 @@
+import Fastify from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { registerFiles } from '../src/web-files.js';
+import type { Manager } from '../src/core/manager.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -68,4 +73,41 @@ test('web transfers and editor saves require the current human lease', async (t)
   await delay(1400);
   assert.equal(writes, 2);
   assert.equal((await send('list')).status, 400);
+});
+
+test('only a guarded web list can request the login directory without an explicit path', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const leaseToken = randomUUID();
+  let reads = 0;
+  const manager = Object.assign(new EventEmitter(), {
+    webFileTarget(asset: string, token: string) {
+      assert.equal(asset, 'demo~work');
+      assert.equal(token, leaseToken);
+      return 'mock';
+    },
+    async sftp(args: { asset: string; action: string; remotePath?: string }) {
+      assert.equal(args.asset, 'demo');
+      assert.equal(args.action, 'list');
+      reads++;
+      return { remotePath: args.remotePath ?? '/srv/app', entries: [] };
+    },
+  });
+  registerFiles(app, manager as unknown as Manager, () => ({ ok: false }));
+  const send = (action: string, remotePath?: string, token = leaseToken) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/files',
+      headers: {
+        'x-file-request': encodeURIComponent(
+          JSON.stringify({ action, remotePath, asset: 'demo~work', leaseToken: token }),
+        ),
+      },
+    });
+  assert.deepEqual((await send('list')).json(), { remotePath: '/srv/app', entries: [] });
+  assert.deepEqual((await send('list', '/')).json(), []);
+  assert.equal((await send('list', undefined, randomUUID())).statusCode, 400);
+  assert.equal((await send('list', 'relative')).statusCode, 400);
+  assert.equal((await send('upload')).statusCode, 400);
+  assert.equal(reads, 2);
 });
