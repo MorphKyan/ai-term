@@ -1,3 +1,4 @@
+import { selectedTab } from './selected-tab';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 
 async function fixture(page: Page, request: APIRequestContext) {
@@ -438,7 +439,7 @@ test('an externally changed config cannot be overwritten from a stale editor', a
   await page
     .getByRole('button', { name: '重新连接' })
     .evaluate((button: HTMLButtonElement) => button.click());
-  await expect(page.locator('.session-heading')).toContainText('192.0.2.81');
+  await expect(page.locator('.terminal-title')).toContainText('192.0.2.81');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('alert')).toContainText('配置在编辑期间发生变化');
   await expect(dialog.getByRole('button', { name: '保存配置' })).toBeDisabled();
@@ -564,7 +565,7 @@ for (const field of ['sessions', 'operations', 'batches', 'assets', 'portal'] as
         }),
       );
       await page.goto('/');
-      await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+      await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
       await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
       await page.getByLabel('搜索资产').fill('demo');
       await expect(page.locator('.asset-body')).toContainText('demo');
@@ -749,7 +750,7 @@ test('malformed discovery keeps the workspace usable for a second read', async (
   await open.click();
   await expect(page.getByRole('alert')).toContainText('无法读取已有连接列表');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveText('demo');
   await open.click();
   await expect(page.getByText('没有发现可导入的连接。')).toBeVisible();
   await expect(page.getByRole('button', { name: '导入连接', exact: true })).toBeDisabled();

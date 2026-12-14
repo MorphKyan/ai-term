@@ -1,3 +1,4 @@
+import { selectedTab } from './selected-tab';
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
 
@@ -45,7 +46,7 @@ for (const [description, response] of [
     const takeover = page.getByRole('button', { name: '接管终端', exact: true });
     await takeover.click();
     await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
-    await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+    await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
     await expect(takeover).toBeEnabled();
     expect(errors).toEqual([]);
   });
@@ -72,7 +73,7 @@ test('initial service outage exposes a retry that resumes the event stream', asy
   await expect(page.getByRole('status')).toHaveText('无法连接本机会话后台。');
   await page.unroute('**/api/events');
   await page.getByRole('button', { name: '重新连接' }).click();
-  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
 });
 
 test('a permanently closed state stream can be restarted after the app loads', async ({
@@ -91,7 +92,7 @@ test('a permanently closed state stream can be restarted after the app loads', a
     { times: 1 },
   );
   await page.goto('/');
-  const heading = page.getByRole('heading', { name: 'demo', exact: true });
+  const heading = selectedTab(page).filter({ hasText: /^demo$/ });
   const status = page.locator('.connection-status');
   await expect(heading).toBeVisible();
   await expect(status).toHaveText('已断开');
@@ -114,10 +115,16 @@ test('existing terminal works without portal login and has no SSH password form'
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '接管终端', exact: true }).click();
-  await page.getByLabel('命令', { exact: true }).fill("printf 'browser-result'");
-  await page.getByRole('button', { name: '执行并获取结果' }).click();
+  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+  await expect(page.getByLabel('命令', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '执行并获取结果' })).toHaveCount(0);
+  const response = await request.post('/api/rpc', {
+    data: { action: 'subshell_exec', args: { asset: 'demo', command: "printf 'browser-result'" } },
+  });
+  const operation = (await response.json()).result;
+  await page.locator('details.history > summary').filter({ hasText: '最近操作' }).click();
+  await page.locator('.history > button').filter({ hasText: 'browser-result' }).click();
+  await expect(page.locator('.result small')).toHaveText(operation.id);
   await expect(page.locator('.result pre')).toHaveText('browser-result');
   await expect(page.locator('.result strong')).toContainText('退出码 0');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -126,14 +133,14 @@ test('existing terminal works without portal login and has no SSH password form'
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     await page.locator('.result small').innerText(),
   );
-  await page.getByRole('button', { name: '释放', exact: true }).click();
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: /用户名与密码/ })).toHaveCount(0);
   const state = await (await request.get('/api/state')).json();
   expect(state).not.toHaveProperty('credentials');
   await page.getByRole('button', { name: '接管终端', exact: true }).click();
   await expect(page.locator('.terminal-title')).toContainText('你已获得输入权');
   await page.locator('.terminal .xterm-screen').click();
-  await page.keyboard.type('echo interactive-result');
+  await page.keyboard.type("printf '%s-%s\\n' interactive result");
   await page.keyboard.press('Enter');
   await expect
     .poll(() => page.getByTestId('terminal').textContent())
@@ -141,47 +148,62 @@ test('existing terminal works without portal login and has no SSH password form'
   await page.getByRole('button', { name: '释放', exact: true }).click();
   await expect(page.locator('.terminal-title')).toContainText('只读监控');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
-test('default commands retain the current Shell and advanced commands isolate environment changes', async ({
+test('history distinguishes retained Shell state from isolated agent commands', async ({
   page,
+  request,
 }) => {
+  const rpc = async (action: string, args: object = {}) => {
+    const response = await request.post('/api/rpc', {
+      data: { action, args: { asset: 'demo', ...args }, owner: 'history-test' },
+    });
+    const body = await response.json();
+    expect(body.ok).toBe(true);
+    return body.result;
+  };
   await page.goto('/');
-  const execute = page.getByRole('button', { name: '执行并获取结果' });
-  await page
-    .getByLabel('命令', { exact: true })
-    .fill('WEB_LOCAL=retained; builtin printf initialized');
-  await expect(execute).toBeDisabled();
-  await page.getByRole('button', { name: '接管终端', exact: true }).click();
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('initialized');
-  await page.getByLabel('命令', { exact: true }).fill('builtin printf "%s" "$WEB_LOCAL"');
-  await page.getByLabel('工作目录').fill('/tmp');
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('retained');
-  await page.getByLabel('工作目录').fill('');
-  await page.getByLabel('命令', { exact: true }).fill('pwd');
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('/tmp\n');
-  await page.getByText('高级选项', { exact: true }).click();
-  await page.getByRole('checkbox', { name: '独立子 Shell', exact: true }).check();
-  await page.getByLabel('命令', { exact: true }).fill('cd /; printf "%s" "${WEB_LOCAL-unset}"');
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('unset');
-  await expect(page.locator('.result strong')).toContainText('独立子 Shell');
-  await page.getByRole('checkbox', { name: '独立子 Shell', exact: true }).uncheck();
-  await page.getByLabel('命令', { exact: true }).fill('builtin printf "%s:%s" "$PWD" "$WEB_LOCAL"');
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('/tmp:retained');
-  await page.getByRole('button', { name: '释放', exact: true }).click();
-  await expect(execute).toBeDisabled();
-  await page.getByRole('checkbox', { name: '独立子 Shell', exact: true }).check();
-  await page.getByLabel('命令', { exact: true }).fill('printf auto-lease');
-  await execute.click();
-  await expect(page.locator('.result pre')).toHaveText('auto-lease');
+  await page.locator('details.history > summary').filter({ hasText: '最近操作' }).click();
+  const check = async (action: string, args: object, output: string) => {
+    const { id } = await rpc(action, args);
+    await page.locator('.history > button').filter({ hasText: id }).click();
+    await expect(page.locator('.result small')).toHaveText(id);
+    await expect(page.locator('.result strong')).toContainText(
+      action === 'exec' ? '当前 Shell' : '独立子 Shell',
+    );
+    await expect(page.locator('.result pre')).toHaveText(output);
+  };
+  const leaseToken = (await rpc('acquire')).lease.token;
+  try {
+    await check(
+      'exec',
+      { leaseToken, command: 'WEB_LOCAL=retained; builtin printf initialized' },
+      'initialized',
+    );
+    await check(
+      'exec',
+      { leaseToken, command: 'builtin printf "%s" "$WEB_LOCAL"', cwd: '/tmp' },
+      'retained',
+    );
+    await check('exec', { leaseToken, command: 'pwd' }, '/tmp\n');
+    await check(
+      'subshell_exec',
+      { leaseToken, command: 'cd /; printf "%s" "${WEB_LOCAL-unset}"' },
+      'unset',
+    );
+    await check(
+      'exec',
+      { leaseToken, command: 'builtin printf "%s:%s" "$PWD" "$WEB_LOCAL"' },
+      '/tmp:retained',
+    );
+  } finally {
+    await rpc('release', { leaseToken });
+  }
+  await check('subshell_exec', { command: 'printf auto-lease' }, 'auto-lease');
   await expect(page.locator('.terminal-title')).toContainText('只读监控');
 });
+
 test('spectators cannot steal a lease and cross-origin calls are rejected', async ({
   page,
   request,
@@ -568,16 +590,17 @@ test('system limit and switching between two real terminals preserve read-only a
     });
     expect(job.result.status).toBe('running');
     const panel = page.locator('.connections');
-    await expect(panel).toContainText('2/2');
-    await expect(panel).toContainText('1 执行中');
-    await expect(panel).toContainText('检查日志');
+    const occupancy = page.locator('.occupancy');
+    await expect(occupancy).toContainText('SSH 2/2');
+    await expect(occupancy).toContainText('1 执行中');
     await expect(panel.getByRole('button', { name: /新建 SSH/ })).toBeDisabled();
     await panel.locator('[title="demo~logs"]').click();
-    await expect(page.locator('h1')).toHaveText(key);
+    await expect(selectedTab(page)).toHaveText(key);
+    await expect(occupancy).toContainText('检查日志');
     await expect(page.getByTestId('terminal')).toContainText('logs_visible');
     await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
-    await panel.getByRole('button', { name: '返回默认连接' }).click();
-    await expect(page.locator('h1')).toHaveText('demo');
+    await panel.locator('button[title="demo"]').click();
+    await expect(selectedTab(page)).toHaveText('demo');
     await expect(page.getByRole('button', { name: '接管终端', exact: true })).toBeEnabled();
     await expect(page.getByTestId('terminal')).not.toContainText('logs_visible');
     await rpc('operation_wait', { operationId: job.result.id, leaseToken, waitMs: 4000 });
@@ -586,8 +609,8 @@ test('system limit and switching between two real terminals preserve read-only a
     await panel.locator('[title="demo~logs"]').click();
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '关闭连接' }).click();
-    await expect(panel).toContainText('1/2');
-    await expect(page.locator('h1')).toHaveText('demo');
+    await expect(occupancy).toContainText('SSH 1/2');
+    await expect(selectedTab(page)).toHaveText('demo');
   } finally {
     if (leaseToken) await rpc('release', { asset: key, leaseToken });
     await rpc('close', { asset: key });
@@ -694,7 +717,7 @@ test('a malformed snapshot does not erase the last usable workspace', async ({ p
     }),
   );
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
   await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
   expect(errors).toEqual([]);
 });
