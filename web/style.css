@@ -171,9 +171,9 @@ h2 {
 }
 .asset-search {
   display: flex;
-  gap: 7px;
+  gap: var(--control-gap);
   flex-wrap: wrap;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 .asset-search input {
   min-width: 0;
@@ -181,10 +181,14 @@ h2 {
   padding: 8px;
   font-size: 12px;
 }
+aside .section-top button,
 .asset-search button,
-.asset-empty button {
-  padding: 6px 8px;
-  font-size: 11px;
+.asset-empty button,
+.select-tools button,
+.select-tools select {
+  min-height: var(--control-height);
+  padding: 5px 8px;
+  font-size: var(--control-font-size);
 }
 .asset-search button[aria-pressed='true'],
 .result button[aria-pressed='true'] {
@@ -209,22 +213,17 @@ h2 {
 }
 .select-tools {
   display: flex;
-  gap: 7px;
   flex-wrap: wrap;
-  margin: 16px 0;
+  gap: var(--control-gap);
+  margin: var(--control-gap) 0 14px;
 }
 .select-tools select {
   max-width: 100%;
-  padding: 5px;
-}
-.select-tools button {
-  font-size: 11px;
-  padding: 7px 8px;
 }
 .asset {
   display: flex;
-  gap: 8px;
-  padding: 12px 10px;
+  gap: 5px;
+  padding: 10px 8px;
   margin: 6px 0;
   border: 1px solid #e4eaee;
   background: white;
@@ -287,7 +286,22 @@ h2 {
   opacity: 0.45;
 }
 .asset-switch {
-  margin-top: 1px;
+  min-height: 24px;
+}
+.asset .favorite {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #718693;
+}
+.asset .favorite:hover,
+.asset .favorite[aria-pressed='true'] {
+  color: #b67b13;
 }
 .global-switch {
   padding: 4px 6px;
@@ -691,7 +705,7 @@ h2 {
     overflow: auto;
   }
   .asset {
-    min-width: 210px;
+    min-width: min(264px, 100%);
   }
   main {
     padding: 20px 14px;
@@ -766,7 +780,8 @@ h2 {
   font-weight: 500;
 }
 .asset > button:last-child {
-  padding: 4px 6px;
+  min-height: 24px;
+  padding: 3px 4px;
   font-size: 11px;
   background: transparent;
   border-color: transparent;
