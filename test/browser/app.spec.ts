@@ -439,7 +439,9 @@ test('asset configuration opens beside the asset and prompts before discarding c
 
 test('compact header and workspace fill wide and narrow viewports', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('header').getByRole('button', { name: '系统配置' })).toBeVisible();
+  const header = page.locator('.app-header');
+  const settings = header.getByRole('button', { name: '系统配置' });
+  await expect(settings).toBeVisible();
   await expect(
     page.locator('aside').getByRole('button', { name: '配置', exact: true }),
   ).toHaveCount(0);
@@ -452,7 +454,16 @@ test('compact header and workspace fill wide and narrow viewports', async ({ pag
     expect(box!.x).toBe(0);
     expect(box!.width).toBe(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    expect((await page.locator('header').boundingBox())!.height).toBe(52);
+    const height = (await header.boundingBox())!.height;
+    if (width === 1920) {
+      expect(height).toBe(52);
+    } else {
+      // The brand and actions may occupy two rows, but action labels stay on one line.
+      expect(height).toBeGreaterThanOrEqual(52);
+      expect(height).toBeLessThanOrEqual(88);
+      await expect(settings).toHaveCSS('white-space', 'nowrap');
+      await expect(header.getByRole('button', { name: '门户未登录' })).toBeVisible();
+    }
   }
 });
 
