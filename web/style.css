@@ -45,7 +45,10 @@ button:disabled {
   opacity: 0.45;
 }
 button:focus-visible,
-select:focus-visible {
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -80,24 +83,22 @@ select {
   background: white;
   color: #203642;
 }
-input:focus,
-textarea:focus {
-  outline: 2px solid #88bcb1;
-  outline-offset: 1px;
-}
-header {
-  height: 52px;
+.app-header {
+  min-height: 52px;
   background: white;
   border-bottom: 1px solid #dfe6eb;
   padding: 0 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
+  white-space: nowrap;
 }
 .brand-icon {
   font-family: monospace;
@@ -118,9 +119,15 @@ header {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 12px;
-  color: #73848d;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
+  font-size: var(--control-font-size);
+  color: #526671;
+}
+.header-actions button {
+  min-height: var(--control-height);
+  padding: 5px 8px;
+  white-space: nowrap;
 }
 .dot,
 .status-dot {
@@ -629,7 +636,7 @@ aside .section-top button,
 }
 .modal p {
   font-size: 12px;
-  color: #758a97;
+  color: #526671;
   line-height: 1.8;
 }
 .modal label {
@@ -651,7 +658,8 @@ aside .section-top button,
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
   margin-top: 24px;
 }
 .config-fields,
@@ -703,6 +711,7 @@ aside .section-top button,
   .assets {
     display: flex;
     overflow: auto;
+    padding: 0 4px;
   }
   .asset {
     min-width: min(264px, 100%);
@@ -734,8 +743,8 @@ aside .section-top button,
   border: 1px solid #d8e1e7;
   border-radius: 999px;
   background: white;
-  color: #6c818e;
-  font-size: 12px;
+  color: #526671;
+  font-size: var(--control-font-size);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -743,7 +752,7 @@ aside .section-top button,
   background: #eef5f5;
 }
 .portal-status.awaiting_code {
-  color: #9a6a1e;
+  color: #805619;
   border-color: #ecd9b5;
   background: #fdf6e9;
 }
@@ -792,28 +801,11 @@ aside .section-top button,
   color: #17665d;
 }
 @media (max-width: 560px) {
-  .portal-status {
-    padding: 5px 7px;
+  .app-header {
+    padding: 8px 10px;
   }
-  .global-switch .switch-label {
-    display: none;
-  }
-  .portal-status .portal-label {
-    display: none;
-  }
-}
-@media (max-width: 400px) {
-  header {
-    padding: 0 10px;
-  }
-  .brand {
-    gap: 6px;
-  }
-  .brand strong {
-    font-size: 13px;
-  }
-  .header-actions {
-    gap: 8px;
+  .header-actions button {
+    padding-inline: 6px;
   }
 }
 .connections {
@@ -912,6 +904,12 @@ aside .section-top button,
   align-items: center;
   gap: 6px;
 }
+.files header {
+  min-height: var(--control-height);
+  border-bottom: 1px solid #dfe6eb;
+  padding-bottom: var(--control-gap);
+  flex-wrap: wrap;
+}
 .files header strong {
   color: #17665d;
   letter-spacing: 1px;
@@ -934,10 +932,19 @@ aside .section-top button,
   padding: 0 6px;
   font-size: var(--control-font-size, 12px);
 }
-.files form input {
+.files form {
+  flex-wrap: wrap;
+  gap: var(--control-gap);
+}
+.files form button,
+.files form input:not([hidden]) {
+  min-height: var(--control-height);
+  font-size: var(--control-font-size);
+}
+.files form input:not([hidden]) {
   min-width: 0;
   width: 0;
-  flex: 1;
+  flex: 1 1 96px;
   padding: 5px;
 }
 .files small,

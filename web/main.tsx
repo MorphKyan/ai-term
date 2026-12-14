@@ -595,7 +595,7 @@ function App() {
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
   return (
     <div className="app">
-      <header>
+      <header className="app-header">
         <div className="brand">
           <span className="brand-icon">›_</span>
           <strong>bastion bridge</strong>
