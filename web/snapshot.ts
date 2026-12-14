@@ -11,7 +11,6 @@ import {
   portalStatuses,
   sessionStatuses,
   settingLimits,
-  type Binding,
   type WorkspaceSnapshot,
   type Config,
   type OperationResult,
@@ -72,21 +71,6 @@ const session = z.object({
   connected: z.optional(z.boolean()),
   fingerprint: optionalText,
 });
-export type ImportChoice = Pick<Binding, 'socket' | 'name'>;
-const nonempty = text.check(z.minLength(1));
-const discovered = z.array(z.object({ socket: name, name: nonempty, pane: nonempty }));
-
-export function readImportChoices(value: unknown): ImportChoice[] {
-  const parsed = discovered.safeParse(value);
-  if (!parsed.success) throw new Error('无法读取已有连接列表，请重试。');
-  // Discovery lists panes, but import addresses a session by socket and name.
-  const choices = new Map<string, ImportChoice>();
-  for (const { socket, name } of parsed.data) {
-    if (connectionPattern.test(name)) choices.set(socket + ':' + name, { socket, name });
-  }
-  return [...choices.values()];
-}
-
 const operation = z.object({
   id: text,
   asset: connection,

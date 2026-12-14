@@ -550,17 +550,59 @@ aside .section-top button,
   font-size: 12px;
   cursor: pointer;
 }
+.recent-operations {
+  padding: 12px;
+}
+.history-filters,
+.history-filters label,
+.recent-operations p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--control-gap);
+  font-size: var(--control-font-size);
+}
+.history-filters,
+.recent-operations p {
+  margin: 10px 0 0;
+}
+.history-filters {
+  margin-bottom: var(--control-gap);
+}
+.history-filters :is(select, input),
+.recent-operations p button {
+  min-width: 0;
+  height: var(--control-height);
+  padding: 4px 8px;
+}
+.history-filters :is(select, input) {
+  flex: 1 1 120px;
+}
+.history-filters .history-scope {
+  flex-basis: 170px;
+}
+.history-filters > input {
+  flex: 3 1 260px;
+}
+.history-filters label {
+  flex: 1 1 270px;
+}
+.history-filters .history-sort {
+  flex-basis: 210px;
+}
 .history > button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 4px 15px;
+  gap: 3px 12px;
+  padding: 6px 8px;
   width: 100%;
   border: 0;
   border-bottom: 1px solid #e9eff2;
   border-radius: 0;
-  font-size: 11px;
+  font-size: var(--control-font-size);
   text-align: left;
-  margin-top: 8px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 .history-id {
   grid-column: 1 / -1;
@@ -583,7 +625,6 @@ aside .section-top button,
 @container (max-width: 480px) {
   .history > button {
     grid-template-columns: minmax(0, 1fr);
-    overflow-wrap: anywhere;
   }
   .history code {
     white-space: normal;
@@ -1060,7 +1101,11 @@ aside .section-top button,
   white-space: nowrap;
 }
 
+.history > button:focus-visible {
+  outline-offset: -2px;
+}
 .history > button[aria-pressed='true'] {
+  font-weight: 600;
   background: #eaf3ef;
   border-color: #509787;
 }

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-async function workspace(page: Page) {
+async function workspace(page: Page, status = 'ready') {
   const ip = '192.0.2.1';
   const calls: string[] = [];
   const state = {
@@ -15,7 +15,7 @@ async function workspace(page: Page) {
     sessions: ['demo', 'demo~logs', 'other', 'idle'].map((asset) => ({
       asset,
       ip,
-      status: asset === 'idle' ? 'disconnected' : 'ready',
+      status: asset === 'idle' ? 'disconnected' : status,
       connected: asset !== 'idle',
     })),
     operations: [],
@@ -40,7 +40,7 @@ async function workspace(page: Page) {
   await page.route('**/api/rpc', (route) => {
     const { action, args } = route.request().postDataJSON();
     calls.push(action + ':' + args.asset);
-    if (action === 'connect')
+    if (action === 'connect' && !state.sessions.some((s) => s.asset === args.asset))
       state.sessions.push({ asset: args.asset, ip, status: 'ready', connected: true });
     if (action === 'close') state.sessions = state.sessions.filter((s) => s.asset !== args.asset);
     return route.fulfill({
@@ -50,6 +50,17 @@ async function workspace(page: Page) {
   await page.goto('/?asset=demo');
   return calls;
 }
+
+test('连接 reuses the selected session after the target closes without offering import', async ({
+  page,
+}) => {
+  const calls = await workspace(page, 'target_closed');
+  const connect = page.getByRole('button', { name: '连接', exact: true });
+  await expect(connect).toBeEnabled();
+  await expect(page.getByRole('button', { name: '导入已有连接' })).toHaveCount(0);
+  await connect.click();
+  await expect.poll(() => calls).toEqual(['connect:demo']);
+});
 
 test('SSH tabs select full keys across assets and close only the new sibling', async ({ page }) => {
   const calls = await workspace(page);

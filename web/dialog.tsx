@@ -1,32 +1,26 @@
-import { useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { isImeKey } from './keyboard';
+
+function show(dialog: HTMLDialogElement | null) {
+  if (!dialog) return;
+  dialog.showModal();
+  return () => dialog.close();
+}
 
 export function Dialog({
   title,
   busy,
   dismiss,
   editor,
-  opener,
   children,
 }: {
   title: string;
   busy: boolean;
   dismiss: () => void;
   editor?: boolean;
-  opener?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
-  const show = useCallback(
-    (dialog: HTMLDialogElement | null) => {
-      if (!dialog) return;
-      // Discovery temporarily disables the opener. Restore only lost focus.
-      if (document.activeElement === document.body) opener?.current?.focus();
-      dialog.showModal();
-      return () => dialog.close();
-    },
-    [opener],
-  );
   useLayoutEffect(() => {
     // A snapshot or draft reset can remove or disable the focused control.
     const active = document.activeElement;

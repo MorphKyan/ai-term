@@ -384,13 +384,14 @@ const OperationHistory = memo(function OperationHistory({
   return (
     <details
       ref={historyPanel}
-      className="history"
+      className="history recent-operations"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>最近操作 ({operations.length})</summary>
       {open && operations.length > 0 && (
-        <>
+        <div className="history-filters" role="group" aria-label="操作筛选与排序">
           <select
+            className="history-scope"
             aria-label="最近操作搜索范围"
             value={view.field}
             onChange={(e) => updateView({ field: e.target.value as HistoryField })}
@@ -444,7 +445,7 @@ const OperationHistory = memo(function OperationHistory({
             <option value="unspecified">未记录执行环境</option>
           </select>
           <label>
-            开始日期（本地时间）
+            <span>开始日期（本地时间）</span>
             <input
               type="date"
               value={view.day}
@@ -452,6 +453,7 @@ const OperationHistory = memo(function OperationHistory({
             />
           </label>
           <select
+            className="history-sort"
             aria-label="操作排序"
             value={view.sort}
             onChange={(e) => updateView({ sort: e.target.value })}
@@ -460,7 +462,7 @@ const OperationHistory = memo(function OperationHistory({
             <option value="oldest">最早开始优先</option>
             <option value="duration">耗时最长优先（无耗时置后）</option>
           </select>
-        </>
+        </div>
       )}
       {open && operations.length > 0 && filtering && (
         <p>

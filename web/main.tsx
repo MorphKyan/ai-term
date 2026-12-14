@@ -35,12 +35,7 @@ import { PortalDialog, portalTargetKey } from './portal-dialog';
 import { HistoryPanel } from './history-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
-import {
-  parseSnapshot,
-  readImportChoices,
-  reconcileWorkspace,
-  type ImportChoice,
-} from './snapshot';
+import { parseSnapshot, reconcileWorkspace } from './snapshot';
 const portalLabels: Record<PortalState['status'], string> = {
   logged_out: '门户未登录',
   awaiting_code: '门户待验证码',
@@ -162,8 +157,7 @@ function revealConnection(tab: HTMLButtonElement | null) {
 
 type Modal =
   | { kind: 'portal' }
-  | { kind: 'config'; initial: Config; revision: string; index?: number | 'new' }
-  | { kind: 'import'; choices: ImportChoice[]; index: number; failure?: string };
+  | { kind: 'config'; initial: Config; revision: string; index?: number | 'new' };
 
 function useWorkspaceState() {
   const [state, setState] = useReducer(reconcileWorkspace, undefined);
@@ -291,7 +285,6 @@ function App() {
   }
   const [modal, setModal] = useState<Modal>();
   const [busy, setBusy] = useState(false);
-  const importLauncher = useRef<HTMLButtonElement>(null);
   const requestPending = useRef(false);
   const batchRef = useRef('');
   const searchInput = useRef<HTMLInputElement>(null);
@@ -890,7 +883,7 @@ function App() {
                     : sessionAction('connect')
                 }
               >
-                {current?.status === 'target_closed' ? '复用连接' : '连接 / 复用'}
+                连接
               </button>
               <button
                 disabled={
@@ -912,18 +905,6 @@ function App() {
                 title="结束当前连接并通过门户重新登录"
               >
                 重连
-              </button>
-              <button
-                ref={importLauncher}
-                disabled={busy || !assetEnabled}
-                onClick={() =>
-                  perform(async () => {
-                    const choices = readImportChoices(await call('discover'));
-                    setModal((open) => open ?? { kind: 'import', choices, index: 0 });
-                  })
-                }
-              >
-                导入已有连接
               </button>
             </div>
             <div>
@@ -1073,57 +1054,6 @@ function App() {
             }, 'propagate')
           }
         />
-      )}
-      {modal?.kind === 'import' && (
-        <Dialog
-          title="导入已有 tmux 连接"
-          opener={importLauncher}
-          busy={busy}
-          dismiss={() => setModal(undefined)}
-        >
-          <p>
-            登记到当前资产：<strong>{asset}</strong>。导入会将 tmux 会话命名为该资产，保留现有 SSH
-            连接。
-          </p>
-          <select
-            aria-label="已有连接"
-            disabled={busy}
-            value={modal.index}
-            onChange={(e) =>
-              setModal({ ...modal, index: Number(e.target.value), failure: undefined })
-            }
-          >
-            {modal.choices.map((b, i) => (
-              <option value={i} key={`${b.socket}:${b.name}`}>
-                {b.name} · {b.socket}
-              </option>
-            ))}
-          </select>
-          {!modal.choices.length && <p>没有发现可导入的连接。</p>}
-          {!busy && modal.failure && (
-            <div className="notice" role="alert">
-              {modal.failure}
-            </div>
-          )}
-          <div className="modal-actions">
-            <button
-              className="primary"
-              disabled={busy || !modal.choices.length}
-              onClick={() =>
-                perform(
-                  async () => {
-                    const b = modal.choices[modal.index];
-                    await call('import', { asset, socket: b.socket, name: b.name });
-                    setModal((open) => (open === modal ? undefined : open));
-                  },
-                  (failure) => setModal((open) => (open === modal ? { ...modal, failure } : open)),
-                )
-              }
-            >
-              导入连接
-            </button>
-          </div>
-        </Dialog>
       )}
     </div>
   );

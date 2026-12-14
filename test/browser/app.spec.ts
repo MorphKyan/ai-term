@@ -503,7 +503,7 @@ test('asset switches control access from the sidebar and the header', async ({ p
   const card = page.locator('.asset').filter({ hasText: 'disabled-demo' });
   const assetSwitch = card.getByRole('switch', { name: '连接开关 disabled-demo' });
   const allSwitch = page.getByRole('switch', { name: '全部资产连接' });
-  const connect = page.getByRole('button', { name: '连接 / 复用' });
+  const connect = page.getByRole('button', { name: '连接', exact: true });
   const selection = page.getByRole('checkbox', { name: '选择 disabled-demo' });
   await expect(card.getByText('已停用')).toBeVisible();
   await expect(assetSwitch).toHaveAttribute('aria-checked', 'false');
@@ -511,7 +511,6 @@ test('asset switches control access from the sidebar and the header', async ({ p
   await card.locator('.asset-body').click();
   await expect(selection).toBeDisabled();
   await expect(connect).toBeDisabled();
-  await expect(page.getByRole('button', { name: '导入已有连接' })).toBeDisabled();
   const state = await (await request.get('/api/state')).json();
   expect(
     state.config.assets.find((asset: { name: string }) => asset.name === 'disabled-demo').enabled,
@@ -721,7 +720,7 @@ test('the unconfigured workspace explains the next step', async ({ page, request
   await page.goto('/');
   await expect(page.getByText('还没有资产。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '添加资产' })).toBeEnabled();
-  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '连接', exact: true })).toBeDisabled();
 });
 
 test('a malformed snapshot does not erase the last usable workspace', async ({ page, request }) => {
@@ -766,7 +765,7 @@ test('assets remain selectable when the snapshot has no session rows', async ({
   );
   await page.goto('/');
   await expect(page.locator('.asset-body').getByText('demo', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '连接', exact: true })).toBeEnabled();
 });
 
 test('signed-out SFTP makes no file requests while showing the login step', async ({ page }) => {
