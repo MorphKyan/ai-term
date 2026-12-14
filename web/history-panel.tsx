@@ -9,14 +9,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import {
-  commandLimit,
-  commandCwdLimit,
-  ToolError,
-  type SessionView,
-  type Operation,
-  type OperationResult,
-} from '../src/shared';
+import { type Operation, type OperationResult } from '../src/shared';
 import {
   clearFilters,
   commandPreview,
@@ -29,13 +22,12 @@ import {
   historyTime,
   mergeSnapshot,
 } from './command-history';
-import { commandBlocker, rememberDraft, type CommandDraft } from './command-drafts';
 import { call } from './rpc';
 import { useClipboard } from './clipboard';
 import { isImeKey } from './keyboard';
 import { poll } from './poll';
 import { labels } from './status-labels';
-import { pendingConnection, readResult } from './snapshot';
+import { readResult } from './snapshot';
 
 function CopyResult({ text, label, feedback }: { text: string; label: string; feedback?: string }) {
   const { copy, clear, result, pending } = useClipboard();
@@ -231,42 +223,19 @@ const ResultContent = memo(function ResultContent({
   );
 });
 
-export type { CommandDraft } from './command-drafts';
 const historyPageSize = 20;
-const blankDraft: CommandDraft = { command: '', cwd: '', subshell: false };
 
-export function CommandPanel({
+export function HistoryPanel({
   asset,
-  session,
-  token,
   busy,
   operations,
-  drafts,
-  draftKey,
   perform,
-  notice,
 }: {
   asset: string;
-  session?: SessionView;
-  token?: string;
   busy: boolean;
   operations: Operation[];
-  drafts: Map<string, CommandDraft>;
-  draftKey: string;
   perform: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
-  notice: (message: string) => void;
 }) {
-  const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft);
-  const { command, cwd, subshell } = draft;
-  const blocker = commandBlocker(session, Boolean(token), subshell);
-  const commandTooLong = command.length > commandLimit;
-  const cwdTooLong = cwd.length > commandCwdLimit;
-  function updateDraft(update: Partial<CommandDraft>) {
-    const next = { ...draft, ...update };
-    rememberDraft(drafts, draftKey, next);
-    setDraft(next);
-  }
-  const commandInput = useRef<HTMLTextAreaElement>(null);
   const historyPanel = useRef<HTMLDetailsElement>(null);
   const [result, setResult] = useState<OperationResult>();
   const resultStatus = useRef<HTMLElement>(null);
@@ -299,8 +268,6 @@ export function CommandPanel({
       () => setPollIssue(id),
     );
   }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
-  const [unconfirmed, setUnconfirmed] = useState<string>();
-  const recovered = unconfirmed && operations.find((op) => op.requestId === unconfirmed);
   const readOperation = useCallback(
     async (id: string, cursor?: number) => {
       const response = await call('operation_read', { operationId: id, cursor });
@@ -315,10 +282,9 @@ export function CommandPanel({
         historyOrigin.current = origin ?? null;
         setResult((current) => (current?.id === next.id ? mergeSnapshot(current, next) : next));
         setPollIssue(undefined);
-        if (operation.requestId === unconfirmed) setUnconfirmed(undefined);
       });
     },
-    [perform, readOperation, unconfirmed],
+    [perform, readOperation],
   );
   function refreshOperation(id: string, cursor?: number) {
     return perform(async () => {
@@ -327,162 +293,48 @@ export function CommandPanel({
       if (cursor === undefined) setPollIssue(undefined);
     });
   }
-  function run() {
-    return perform(async () => {
-      const requestId = crypto.randomUUID();
-      try {
-        const response = await call(subshell ? 'subshell_exec' : 'exec', {
-          asset,
-          command,
-          cwd: cwd || undefined,
-          leaseToken: token,
-          requestId,
-          waitMs: 30000,
-        });
-        const pending = pendingConnection(response, asset);
-        if (pending) return notice(`需要人工完成连接：${labels[pending]}`);
-        setResult(readResult(response, asset, { requestId }));
-      } catch (error) {
-        // Only a confirmed rejection rules out recovery by this request ID.
-        if (
-          error instanceof ToolError &&
-          error.code !== 'SERVICE_UNREACHABLE' &&
-          error.code !== 'INVALID_RESPONSE'
-        )
-          throw error;
-        const reason = error instanceof ToolError ? error.message : '';
-        setUnconfirmed(requestId);
-        notice(reason + '无法确认操作结果，请先查看操作历史，不要直接重跑。');
-      }
-    });
-  }
   return (
     <>
-      <section className="command-panel">
-        <div className="section-top">
-          <h2>执行命令并返回结果</h2>
-          <span>
-            {subshell ? '独立子 Shell · 环境修改仅本次有效' : '当前 Shell · 目录和环境持续保留'}
-          </span>
-        </div>
-        <textarea
-          ref={commandInput}
-          aria-label="命令"
-          aria-invalid={commandTooLong}
-          aria-describedby={commandTooLong ? 'command-length-error' : undefined}
-          value={command}
-          onChange={(e) => updateDraft({ command: e.target.value })}
-          placeholder="输入前台命令，例如 hostname 或 tail -n 30 /path/to/log"
-          rows={3}
-        />
-        <div className="command-controls">
-          <input
-            aria-label="工作目录"
-            aria-invalid={cwdTooLong}
-            aria-describedby={cwdTooLong ? 'cwd-length-error' : undefined}
-            value={cwd}
-            onChange={(e) => updateDraft({ cwd: e.target.value })}
-            placeholder={subshell ? '工作目录（仅本次有效）' : '工作目录（修改后持续保留）'}
+      {result && (
+        <div key={result.id} className="result">
+          <ResultContent
+            result={result}
+            resultStatus={resultStatus}
+            wrapOutput={wrapOutput}
+            setWrapOutput={setWrapOutput}
           />
           <button
-            className="primary"
-            disabled={busy || commandTooLong || cwdTooLong || !command.trim() || Boolean(blocker)}
-            aria-describedby={blocker ? 'command-blocker' : undefined}
-            onClick={run}
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const panel = historyPanel.current;
+              const row = panel?.open
+                ? panel.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+                : null;
+              setResult(undefined);
+              (row ?? panel?.querySelector('summary'))?.focus();
+            }}
           >
-            {busy ? '等待结果…' : '执行并获取结果'}
+            收起当前结果
           </button>
+          {pollIssue === result.id && (
+            <p role="status">
+              暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
+            </p>
+          )}
+          <button type="button" disabled={busy} onClick={() => refreshOperation(result.id)}>
+            刷新操作结果
+          </button>
+          {result.truncated && (
+            <button disabled={busy} onClick={() => refreshOperation(result.id, result.cursor)}>
+              读取后续输出
+            </button>
+          )}
+          {result.outputDropped && (
+            <p className="notice">本次输出超过 64 MiB 保存上限，后续内容未保存。</p>
+          )}
         </div>
-        {commandTooLong && (
-          <p role="status" id="command-length-error">
-            命令过长（{command.length} / {commandLimit}），请缩短后执行。草稿未截断。
-          </p>
-        )}
-        {cwdTooLong && (
-          <p role="status" id="cwd-length-error">
-            工作目录过长（{cwd.length} / {commandCwdLimit}），请缩短后执行。草稿未截断。
-          </p>
-        )}
-        <button
-          type="button"
-          disabled={busy || (!command && !cwd && !subshell)}
-          onClick={() => {
-            updateDraft(blankDraft);
-            commandInput.current?.focus();
-          }}
-        >
-          清空当前草稿
-        </button>
-        <details>
-          <summary>高级选项</summary>
-          <label>
-            <input
-              type="checkbox"
-              checked={subshell}
-              onChange={(e) => updateDraft({ subshell: e.target.checked })}
-            />
-            独立子 Shell
-          </label>
-        </details>
-        {blocker && (
-          <p role="status" id="command-blocker">
-            {blocker}
-          </p>
-        )}
-        {unconfirmed && (
-          <p role="status" key={unconfirmed}>
-            请求编号：<span style={{ overflowWrap: 'anywhere' }}>{unconfirmed}</span>{' '}
-            <CopyResult text={unconfirmed} label="请求编号" />{' '}
-            {recovered ? (
-              <button type="button" disabled={busy} onClick={() => openOperation(recovered)}>
-                读取未确认操作 {recovered.id}
-              </button>
-            ) : (
-              '请求暂未出现在操作历史中，请勿直接重跑。刷新前可复制请求编号，稍后在“最近操作”中选择“仅请求编号”查找。'
-            )}
-          </p>
-        )}
-        {result && (
-          <div key={result.id} className="result">
-            <ResultContent
-              result={result}
-              resultStatus={resultStatus}
-              wrapOutput={wrapOutput}
-              setWrapOutput={setWrapOutput}
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                const panel = historyPanel.current;
-                const row = panel?.open
-                  ? panel.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
-                  : null;
-                setResult(undefined);
-                (row ?? commandInput.current)?.focus();
-              }}
-            >
-              收起当前结果
-            </button>
-            {pollIssue === result.id && (
-              <p role="status">
-                暂时无法获取最新状态。显示的是上一次确认的结果，请刷新操作结果，无需重新执行。
-              </p>
-            )}
-            <button type="button" disabled={busy} onClick={() => refreshOperation(result.id)}>
-              刷新操作结果
-            </button>
-            {result.truncated && (
-              <button disabled={busy} onClick={() => refreshOperation(result.id, result.cursor)}>
-                读取后续输出
-              </button>
-            )}
-            {result.outputDropped && (
-              <p className="notice">本次输出超过 64 MiB 保存上限，后续内容未保存。</p>
-            )}
-          </div>
-        )}
-      </section>
+      )}
       <OperationHistory
         historyPanel={historyPanel}
         operations={operations}

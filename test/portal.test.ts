@@ -424,6 +424,9 @@ test('managed SFTP reuses one process across aliases, replaces accounts and clos
   await manager.call('portal_login', { bastion: 'qizhi', username: 'tester', password: 'secret' });
   await manager.call('portal_code', { bastion: 'qizhi', code: '123456' });
   const args = { asset: '10.0.0.5', action: 'list', remotePath: '/data' } as const;
+  const home = await manager.sftp({ asset: args.asset, action: 'list' });
+  assert.equal(home.remotePath, '/srv/test user');
+  assert.equal(home.entries?.[0].path, '/srv/test user/file.bin');
   const results = await Promise.all([manager.sftp(args), manager.sftp(args)]);
   assert.deepEqual(
     results.map(({ asset, account }) => [asset, account]),

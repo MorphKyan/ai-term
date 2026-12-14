@@ -20,7 +20,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Dialog } from './dialog';
-import { ConfigEditor } from './config-editor';
+import { ConfigEditor, terminalFontSizes } from './config-editor';
 import {
   acceptsTerminalText,
   batchActive,
@@ -32,7 +32,7 @@ import {
 import { call, localRequest, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalTargetKey } from './portal-dialog';
-import { CommandPanel, type CommandDraft } from './command-panel';
+import { HistoryPanel } from './history-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
 import {
@@ -54,7 +54,7 @@ const stateStreamLabels = {
   disconnected: '已断开',
 };
 const terminalFontKey = 'aiterm:terminalFont';
-const terminalFontSizes = [11, 13, 15, 17, 19];
+
 const defaultTerminalFont = 13;
 
 function BatchReport({ batch }: { batch: Batch }) {
@@ -150,16 +150,14 @@ const filterToggles = [
   ['occupiedOnly', '占用中'],
 ] as const;
 
-// A new or restored SSH can be below the fold. Only scroll this grid when the selected
-// card mounts or changes, not on every snapshot while someone browses other sessions.
-function revealConnection(card: HTMLButtonElement | null) {
-  const grid = card?.parentElement;
-  if (!card || !grid) return;
-  const top = grid.getBoundingClientRect().top + grid.clientTop;
-  const bounds = card.getBoundingClientRect();
-  if (bounds.top < top) grid.scrollTop += bounds.top - top;
-  else if (bounds.bottom > top + grid.clientHeight)
-    grid.scrollTop += bounds.bottom - top - grid.clientHeight;
+// Reveal the selected tab without scrolling the page or stealing keyboard focus.
+function revealConnection(tab: HTMLButtonElement | null) {
+  const strip = tab?.parentElement;
+  if (!strip || !tab) return;
+  const left = tab.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+  if (left < 0) strip.scrollLeft += left;
+  else if (left + tab.offsetWidth > strip.clientWidth)
+    strip.scrollLeft += left + tab.offsetWidth - strip.clientWidth;
 }
 
 type Modal =
@@ -296,7 +294,6 @@ function App() {
   const importLauncher = useRef<HTMLButtonElement>(null);
   const requestPending = useRef(false);
   const batchRef = useRef('');
-  const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
   const assetList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -457,7 +454,7 @@ function App() {
       bastions.map(({ id, name }) => [id, name && name !== id ? `${name}（${id}）` : id]),
     );
   }, [bastions, showRoutes]);
-  const draftKey = JSON.stringify([
+  const historyKey = JSON.stringify([
     asset,
     configAsset?.ip,
     configAsset?.username,
@@ -531,9 +528,6 @@ function App() {
       return next;
     });
   }
-  function inputAction(action: 'release' | 'confirm' | 'interrupt') {
-    return perform(() => leaseAction(action, asset, token, forgetToken));
-  }
   const order = useMemo(() => inventoryOrder(assets ?? [], sortAssets), [assets, sortAssets]);
   const requiredFavorites = filters.favoriteOnly ? favoriteNames : noFavorites;
   const { visibleAssets, enabledNames } = useMemo(
@@ -557,7 +551,13 @@ function App() {
     );
   const report = state.batches.filter((b) => !batchActive(b)).at(-1);
   const limit = state.config.maxSshConnections;
-  const occupiedByOther = Boolean(current?.lease && !token);
+  // The server also lists every unconnected asset. Only show the selected placeholder.
+  const tabs = state.sessions.filter((row) => row.status !== 'disconnected' || row.asset === asset);
+  if (!current && configAsset) tabs.push({ asset, ip: configAsset.ip, status: 'disconnected' });
+  const nextTab =
+    connections.find((row) => row.asset !== asset && row.status !== 'disconnected') ??
+    tabs.find((row) => row.asset !== asset);
+
   const canTakeOver = !current?.lease && terminalVisible(current?.status);
   const acceptsText = acceptsTerminalText(current?.status);
   function terminalStatus() {
@@ -576,7 +576,8 @@ function App() {
       return;
     }
     const key =
-      connections.length === 1 && connections[0].status === 'disconnected'
+      connections.length === 0 ||
+      (connections.length === 1 && connections[0].status === 'disconnected')
         ? configAsset.name
         : configAsset.name + '~' + crypto.randomUUID().slice(0, 8);
     void perform(async () => {
@@ -594,7 +595,7 @@ function App() {
   const latest = last && (recent.find((o) => o.steps?.includes(last.id)) ?? last);
   return (
     <div className="app">
-      <header>
+      <header className="app-header">
         <div className="brand">
           <span className="brand-icon">›_</span>
           <strong>bastion bridge</strong>
@@ -793,50 +794,10 @@ function App() {
           </div>
         </aside>
         <main>
-          <div className="session-heading">
-            <div>
-              <div className="eyebrow">当前会话</div>
-              <h1>{asset || '请选择资产'}</h1>
-              <p>
-                {configAsset?.ip} <span> / </span>
-                {configAsset && accountLabel(current, configAsset.username)}
-              </p>
-              {routes && configAsset && (
-                <p className="asset-route">
-                  堡垒机：{routes.get(configAsset.bastion) ?? configAsset.bastion}
-                </p>
-              )}
-            </div>
-            <span className={`badge ${current?.status}`}>
-              {labels[current?.status ?? 'disconnected']}
-            </span>
-          </div>
           {configAsset && (
             <section className="connections" aria-label="SSH 连接">
-              <div className="section-top">
-                <h2>
-                  SSH 连接 · {usedSlots}/{limit} <span> · {runningCount} 执行中</span>
-                </h2>
-                <button
-                  onClick={addConnection}
-                  disabled={busy || !assetEnabled || usedSlots >= limit}
-                  title={
-                    usedSlots >= limit
-                      ? '已达上限，请关闭空闲连接或修改系统配置'
-                      : '使用门户会话建立独立 SSH'
-                  }
-                >
-                  ＋ 新建 SSH
-                </button>
-              </div>
-              {asset !== configAsset.name &&
-                connections.some((row) => row.asset === configAsset.name) && (
-                  <button type="button" onClick={() => setAsset(configAsset.name)}>
-                    返回默认连接
-                  </button>
-                )}
               <div className="connection-list">
-                {connections.map((row) => (
+                {tabs.map((row) => (
                   <button
                     key={row.asset}
                     ref={asset === row.asset ? revealConnection : undefined}
@@ -845,20 +806,33 @@ function App() {
                     title={row.asset}
                   >
                     <strong>
-                      {row.asset === configAsset.name ? '默认连接' : row.asset.split('~')[1]} ·{' '}
-                      {labels[row.status]}
+                      <span>{assetOf(row.asset)}</span>
+                      <span>{row.asset.slice(assetOf(row.asset).length)}</span>
                     </strong>
-                    {row.connected && row.connectedUsername && (
-                      <span title={row.connectedUsername}>账号：{row.connectedUsername}</span>
-                    )}
-                    <span>
-                      {[row.lease?.owner, row.lease?.purpose].filter(Boolean).join(' · ') ||
-                        (row.connected ? '空闲' : '未占用')}
-                    </span>
-                    {row.command && <code title={row.command}>{row.command}</code>}
+                    <small>
+                      <i className={`status-dot ${row.status}`} />
+                      {labels[row.status]}
+                      {row.connected &&
+                        row.connectedUsername &&
+                        ' · 账号：' + row.connectedUsername}
+                      {row.lease && ' · ' + row.lease.owner}
+                    </small>
                   </button>
                 ))}
               </div>
+              <button
+                className="new-ssh"
+                aria-label="新建 SSH"
+                onClick={addConnection}
+                disabled={busy || !assetEnabled || usedSlots >= limit}
+                title={
+                  usedSlots >= limit
+                    ? '已达上限，请关闭空闲连接或修改系统配置'
+                    : `为 ${assetName} 新建 SSH（${usedSlots}/${limit}）`
+                }
+              >
+                ＋
+              </button>
             </section>
           )}
           {activeBatch && (
@@ -923,7 +897,8 @@ function App() {
                   busy ||
                   !assetEnabled ||
                   Boolean(current?.lease) ||
-                  current?.status === 'disconnected'
+                  !current ||
+                  current.status === 'disconnected'
                 }
                 onClick={() => {
                   if (portal?.status !== 'logged_in') return setModal({ kind: 'portal' });
@@ -963,32 +938,54 @@ function App() {
               >
                 {token ? '已接管' : current?.lease ? '只读旁观' : '接管终端'}
               </button>
-              <button disabled={busy || !token} onClick={() => inputAction('release')}>
+              <button
+                disabled={busy || !token}
+                onClick={() => perform(() => leaseAction('release', asset, token, forgetToken))}
+              >
                 释放
               </button>
-              <button disabled={busy || !token} onClick={() => inputAction('interrupt')}>
-                中断
+              <button
+                className="danger"
+                disabled={
+                  busy || Boolean(current?.lease) || !current || current.status === 'disconnected'
+                }
+                onClick={() => {
+                  if (!window.confirm(`关闭 ${asset} 的 SSH 连接？此操作会结束当前 Shell。`))
+                    return;
+                  void perform(async () => {
+                    await call('close', { asset });
+                    followIfStillSelected(nextTab?.asset ?? assetName);
+                  });
+                }}
+              >
+                关闭连接
               </button>
             </div>
+            <span className="occupancy">
+              {current?.lease
+                ? `${current.lease.owner} 占用至 ${new Date(current.lease.expiresAt).toLocaleTimeString()}`
+                : '当前无占用'}
+              {current?.lease?.purpose && ' · ' + current.lease.purpose}
+              {current?.activeOperation && ' · 命令运行中'}
+              {configAsset && (
+                <small>
+                  {assetName} · SSH {usedSlots}/{limit} · {runningCount} 执行中
+                </small>
+              )}
+            </span>
           </div>
           <div className="terminal-split">
             <div className="terminal-shell">
               <div className="terminal-title">
-                <span aria-hidden="true">● ● ●</span>
-                <label>
-                  字号{' '}
-                  <select
-                    aria-label="终端字号"
-                    value={terminalFont}
-                    onChange={(event) => changeTerminalFont(Number(event.target.value))}
-                  >
-                    {terminalFontSizes.map((size) => (
-                      <option key={size} value={size}>
-                        {size}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <span>
+                  {configAsset && (
+                    <>
+                      {configAsset.ip} · {accountLabel(current, configAsset.username)}
+                      {routes &&
+                        ' · 堡垒机：' + (routes.get(configAsset.bastion) ?? configAsset.bastion)}
+                    </>
+                  )}
+                </span>
                 <span role="status" aria-label="终端状态" aria-atomic="true">
                   {terminalStatus()}
                 </span>
@@ -1014,36 +1011,6 @@ function App() {
               />
             )}
           </div>
-          <div className="terminal-footer">
-            <span>
-              {current?.lease
-                ? `占用到期 ${new Date(current.lease.expiresAt).toLocaleTimeString()}`
-                : '当前无占用'}
-              {current?.activeOperation ? ' · 命令运行中' : ''}
-            </span>
-            <div>
-              <button
-                disabled={busy || occupiedByOther || !acceptsText}
-                onClick={() => inputAction('confirm')}
-              >
-                确认终端可复用
-              </button>
-              <button
-                className="danger"
-                disabled={busy || Boolean(current?.lease) || current?.status === 'disconnected'}
-                onClick={() => {
-                  if (!window.confirm(`关闭 ${asset} 的 SSH 连接？此操作会结束当前 Shell。`))
-                    return;
-                  void perform(async () => {
-                    await call('close', { asset });
-                    followIfStillSelected(assetName);
-                  });
-                }}
-              >
-                关闭连接
-              </button>
-            </div>
-          </div>
           {latest && (
             <details className="last-script" key={latest.id}>
               <summary>
@@ -1060,17 +1027,12 @@ function App() {
               <pre>{latest.command}</pre>
             </details>
           )}
-          <CommandPanel
-            key={draftKey}
+          <HistoryPanel
+            key={historyKey}
             asset={asset}
-            session={current}
-            token={token}
             busy={busy}
             operations={recent}
-            drafts={commandDrafts.current}
-            draftKey={draftKey}
             perform={perform}
-            notice={setNotice}
           />
           {report && <BatchHistory key={report.id} batch={report} />}
         </main>
@@ -1093,6 +1055,8 @@ function App() {
       )}
       {modal?.kind === 'config' && (
         <ConfigEditor
+          terminalFont={terminalFont}
+          changeTerminalFont={changeTerminalFont}
           initial={modal.initial}
           stale={modal.revision !== state.configRevision}
           target={modal.index}

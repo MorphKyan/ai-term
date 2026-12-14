@@ -1,3 +1,4 @@
+import { selectedTab } from './selected-tab';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 
 async function workspace(page: Page, request: APIRequestContext) {
@@ -66,11 +67,11 @@ test('a viewed sibling survives reload without taking over', async ({ page, requ
   await page.locator('.connections button[title="demo~scratch"]').click();
   await expect(page).toHaveURL(/asset=demo%7Escratch/);
   await page.reload();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
   await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
 });
 
-test('restoring and returning to SSH sessions reveals their cards inside a long grid', async ({
+test('restoring and returning to SSH sessions reveals their tabs in a long horizontal list', async ({
   page,
   request,
 }) => {
@@ -81,18 +82,22 @@ test('restoring and returning to SSH sessions reveals their cards inside a long 
   await page.routeWebSocket(/.*/, () => {});
   await page.goto('/?asset=demo~slot30');
   const selected = page.locator('.connection-list button[aria-pressed="true"]');
-  const visibleInsideGrid = () =>
+  const visibleInStrip = () =>
     selected.evaluate((card) => {
-      const grid = card.parentElement!;
-      const top = grid.getBoundingClientRect().top + grid.clientTop;
+      const strip = card.closest('.connection-list')!;
+      const left = strip.getBoundingClientRect().left + strip.clientLeft;
       const bounds = card.getBoundingClientRect();
-      return bounds.top >= top - 1 && bounds.bottom <= top + grid.clientHeight + 1;
+      return (
+        strip.scrollWidth > strip.clientWidth &&
+        bounds.left >= left - 1 &&
+        bounds.right <= left + strip.clientWidth + 1
+      );
     });
   await expect(selected).toHaveAttribute('title', 'demo~slot30');
-  await expect.poll(visibleInsideGrid).toBe(true);
-  await page.getByRole('button', { name: '返回默认连接' }).click();
+  await expect.poll(visibleInStrip).toBe(true);
+  await page.locator('.connection-list button[title="demo"]').click();
   await expect(selected).toHaveAttribute('title', 'demo');
-  await expect.poll(visibleInsideGrid).toBe(true);
+  await expect.poll(visibleInStrip).toBe(true);
 });
 
 test('disabled assets can be isolated and are never batch-selectable', async ({
@@ -166,7 +171,8 @@ test('recovering terminal can be taken over but never promises immediate text in
   await expect(status).toHaveText('只读监控 · 中断确认中');
   await page.getByRole('button', { name: '接管终端' }).click();
   await expect(status).toHaveText('中断确认中，暂不可输入');
-  await expect(page.getByRole('button', { name: '确认终端可复用' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '确认终端可复用' })).toHaveCount(0);
 });
 
 test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
@@ -212,7 +218,7 @@ test('reveal current clears filters without changing the selected connection', a
   await page.getByLabel('搜索资产').fill('no-match');
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByLabel('搜索资产')).toBeFocused();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
 });
 
 test('favorites persist locally and filter to the saved assets', async ({ page, request }) => {
@@ -253,7 +259,7 @@ test('the running filter selects the precise busy sibling', async ({ page, reque
   await page.locator('.asset-search').getByRole('button', { name: '执行中', exact: true }).click();
   await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
   await page.locator('.asset-body').click();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
 });
 
 test('canceling close keeps the current SSH session', async ({ page, request }) => {
@@ -266,7 +272,7 @@ test('canceling close keeps the current SSH session', async ({ page, request }) 
   await page.goto('/?asset=demo~scratch');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: '关闭连接' }).click();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
   expect(closes).toBe(0);
 });
 
@@ -289,7 +295,7 @@ test('a late close response never changes the asset the user switched to', async
   await page.locator('.asset-body').filter({ hasText: 'fixture-2' }).click();
   release();
   await expect(page.getByRole('button', { name: '连接 / 复用' })).toBeEnabled();
-  await expect(page.locator('h1')).toHaveText('fixture-2');
+  await expect(selectedTab(page)).toHaveText('fixture-2');
 });
 
 function operations(count: number) {
@@ -538,10 +544,7 @@ test('history searches all rows while initially rendering only twenty', async ({
   await expect(page.locator('.history > button')).toContainText('1.25 秒');
 });
 
-test('copying a full history command never replaces the draft or repeats the operation', async ({
-  page,
-  request,
-}) => {
+test('copying a full history command never repeats the operation', async ({ page, request }) => {
   const state = await workspace(page, request);
   const command = '  ' + '示例'.repeat(60) + '\nsecond line  ';
   const cwd = '/srv/多  空格  ';
@@ -553,8 +556,6 @@ test('copying a full history command never replaces the draft or repeats the ope
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  const draft = page.getByLabel('命令', { exact: true });
-  await draft.fill('keep this');
   await page.getByText('最近操作 (1)', { exact: true }).click();
   await page.locator('.history > button').click();
   await page.getByText('查看本次操作的完整命令').click();
@@ -565,7 +566,6 @@ test('copying a full history command never replaces the draft or repeats the ope
   await page.getByRole('button', { name: '复制工作目录' }).click();
   await expect(page.getByText('已复制工作目录。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(cwd);
-  await expect(draft).toHaveValue('keep this');
   expect(calls).toEqual(['operation_read']);
 });
 
@@ -601,28 +601,6 @@ test('output wrap keeps the original text intact', async ({ page, request }) => 
   await page.getByRole('button', { name: '复制已加载输出' }).click();
   await expect(page.getByText('已复制当前已加载的输出。')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(result.output);
-});
-
-test('drafts follow their connection and disappear on reload', async ({ page, request }) => {
-  await workspace(page, request);
-  await page.goto('/');
-  const command = page.getByLabel('命令', { exact: true });
-  await command.fill('first draft');
-  await page.locator('.connections button[title="demo~scratch"]').click();
-  await expect(command).toHaveValue('');
-  await command.fill('second draft');
-  await page.getByRole('button', { name: '返回默认连接' }).click();
-  await expect(command).toHaveValue('first draft');
-  const clear = page.getByRole('button', { name: '清空当前草稿' });
-  await clear.press('Enter');
-  await expect(command).toBeFocused();
-  await expect(command).toHaveValue('');
-  await page.keyboard.type('replacement');
-  await expect(command).toHaveValue('replacement');
-  await page.locator('.connections button[title="demo~scratch"]').click();
-  await expect(command).toHaveValue('second draft');
-  await page.reload();
-  await expect(command).toHaveValue('');
 });
 
 test('copy feedback follows refreshed output even when the byte cursor stays the same', async ({
@@ -692,7 +670,6 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(page.locator('.result pre')).toHaveText('read 2');
   await expect(page.locator('.history > button')).toHaveAttribute('aria-pressed', 'true');
   expect(requests).toEqual(['operation_read', 'operation_read']);
-  await page.getByLabel('命令', { exact: true }).fill('unsubmitted draft');
   const collapse = page.getByRole('button', { name: '收起当前结果' });
   await collapse.press('Enter');
   const row = page.locator('.history > button');
@@ -702,11 +679,12 @@ test('refresh reads operation history and does not submit a command', async ({ p
   await expect(page.locator('.result strong')).toBeFocused();
   await page.getByLabel('筛选最近操作').fill('no matches');
   await collapse.press('Enter');
-  await expect(page.getByLabel('命令', { exact: true })).toBeFocused();
+  await expect(
+    page.locator('details.history > summary').filter({ hasText: '最近操作' }),
+  ).toBeFocused();
   await page.getByLabel('筛选最近操作').clear();
   expect(requests).toEqual(['operation_read', 'operation_read', 'operation_read']);
   await expect(page.locator('.result')).toHaveCount(0);
-  await expect(page.getByLabel('命令', { exact: true })).toHaveValue('unsubmitted draft');
   await expect(page.locator('.history > button')).toHaveCount(1);
 });
 
@@ -878,90 +856,28 @@ test('late compact status snapshots do not erase a loaded output page', async ({
   await expect(page.locator('.result pre')).toHaveText('hello world');
 });
 
-test('reusing an asset name for a different IP does not restore the old draft', async ({
+test('reusing a name for another IP clears the previous host’s open result', async ({
   page,
   request,
 }) => {
   const state = await workspace(page, request);
+  state.operations = operations(1);
+  await page.route('**/api/rpc', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        result: { ...state.operations[0], output: 'old host', cursor: 8, truncated: false },
+      },
+    }),
+  );
   await page.goto('/');
-  const command = page.getByLabel('命令', { exact: true });
-  await command.fill('draft for the old host');
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+  await expect(page.locator('.result pre')).toHaveText('old host');
   state.config.assets[0].ip = '192.0.2.80';
   await page.getByRole('button', { name: '重新连接' }).click();
-  await expect(page.locator('.session-heading')).toContainText('192.0.2.80');
-  await expect(command).toHaveValue('');
-});
-
-test('missing execution results warn without retrying or masking a pending connection', async ({
-  page,
-  request,
-}) => {
-  const state = await workspace(page, request);
-  const session = { ...state.sessions[0], status: 'needs_attention' };
-  const stale = {
-    ...operations(1)[0],
-    command: 'fixture',
-    output: 'wrong',
-    cursor: 5,
-    truncated: false,
-  };
-  const replies = [
-    undefined,
-    { status: 'completed' },
-    stale,
-    { ...stale, requestId: 'previous' },
-    { status: session.status, session },
-  ];
-  const actions: string[] = [];
-  await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/rpc', (route) => {
-    actions.push(route.request().postDataJSON().action);
-    return route.fulfill({ json: { ok: true, result: replies.shift() } });
-  });
-  await page.goto('/?asset=demo');
-  await page.getByLabel('命令', { exact: true }).fill('fixture');
-  await page.getByText('高级选项', { exact: true }).click();
-  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
-  const run = page.getByRole('button', { name: '执行并获取结果' });
-  for (const message of [...Array(4).fill('不要直接重跑'), '需要人工完成连接：待人工处理']) {
-    await run.click();
-    const alert = page.getByRole('alert').filter({ hasText: message });
-    await expect(alert).toBeVisible();
-    await alert.getByRole('button', { name: '关闭' }).click();
-  }
+  await expect(page.locator('.terminal-title')).toContainText('192.0.2.80');
   await expect(page.locator('.result')).toHaveCount(0);
-  expect(actions).toEqual(Array(5).fill('subshell_exec'));
-});
-
-test('lost execution replies warn against retrying but preserve explicit rejections', async ({
-  page,
-  request,
-}) => {
-  await workspace(page, request);
-  const actions: string[] = [];
-  await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/rpc', (route) => {
-    actions.push(route.request().postDataJSON().action);
-    if (actions.length === 1) return route.abort();
-    if (actions.length === 2) return route.fulfill({ status: 502, body: 'Bad Gateway' });
-    return route.fulfill({
-      json: { ok: false, error: { code: 'BUSY', message: '连接已被占用。' } },
-    });
-  });
-  await page.goto('/?asset=demo');
-  await page.getByLabel('命令', { exact: true }).fill('fixture');
-  await page.getByText('高级选项', { exact: true }).click();
-  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
-  const run = page.getByRole('button', { name: '执行并获取结果' });
-  for (const reason of ['无法连接本机后台', '本机后台返回异常', '连接已被占用']) {
-    await run.click();
-    const alert = page.getByRole('alert').filter({ hasText: reason });
-    await expect(alert).toBeVisible();
-    if (reason === '连接已被占用') await expect(alert).not.toContainText('不要直接重跑');
-    else await expect(alert).toContainText('先查看操作历史，不要直接重跑');
-    await alert.getByRole('button', { name: '关闭' }).click();
-  }
-  expect(actions).toEqual(Array(3).fill('subshell_exec'));
 });
 
 test('two activation events before rerender submit only one takeover request', async ({
@@ -1154,6 +1070,7 @@ test('changing text size preserves the same terminal socket and displayed text',
   await page.goto('/');
   const terminal = page.getByTestId('terminal');
   await expect(terminal).toContainText('kept on screen');
+  await page.getByRole('button', { name: '系统配置' }).click();
   await page.getByLabel('终端字号').selectOption('17');
   await expect(terminal).toHaveAttribute('data-font-size', '17');
   await expect(terminal).toContainText('kept on screen');
@@ -1512,10 +1429,10 @@ test('asset keys browse sorted matches without switching until Enter', async ({
   await expect(rows.last()).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(rows.first()).toBeFocused();
-  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveText('demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
   await page.keyboard.press('Enter');
-  await expect(page.locator('h1')).toHaveText('fixture-2');
+  await expect(selectedTab(page)).toHaveText('fixture-2');
 });
 
 test('asset search keeps editing, IME and empty-result keystrokes local', async ({
@@ -1543,7 +1460,7 @@ test('asset search keeps editing, IME and empty-result keystrokes local', async 
   await expect(search).toBeFocused();
   await search.press('Escape');
   await expect(search).toHaveValue('');
-  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveText('demo');
 });
 
 test('closed operation history skips rows but keeps filters and expanded pages', async ({
@@ -1604,15 +1521,18 @@ test('terminal text size survives reload but ignores unsupported saved values', 
   await workspace(page, request);
   await page.routeWebSocket('**/terminal/**', () => {});
   await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
   const size = page.getByLabel('终端字号');
   const terminal = page.getByTestId('terminal');
   await size.selectOption('19');
   await expect(terminal).toHaveAttribute('data-font-size', '19');
   await page.reload();
+  await page.getByRole('button', { name: '系统配置' }).click();
   await expect(size).toHaveValue('19');
   await expect(terminal).toHaveAttribute('data-font-size', '19');
   await page.evaluate(() => localStorage.setItem('aiterm:terminalFont', '999'));
   await page.reload();
+  await page.getByRole('button', { name: '系统配置' }).click();
   await expect(size).toHaveValue('13');
   await expect(terminal).toHaveAttribute('data-font-size', '13');
 });
@@ -1628,6 +1548,7 @@ test('terminal text size remains adjustable without browser storage', async ({ p
     });
   });
   await page.goto('/');
+  await page.getByRole('button', { name: '系统配置' }).click();
   const size = page.getByLabel('终端字号');
   await expect(size).toHaveValue('13');
   await size.selectOption('15');
@@ -1670,13 +1591,13 @@ test('connected filter opens a live sibling and excludes offline batch selection
   await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
   await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
   await page.locator('.asset-body').click();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
   await page.getByLabel('搜索资产').fill('fixture-2');
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByRole('checkbox', { name: '选择 fixture-2' })).toBeChecked();
 });
 
-test('result details identify long historical commands without changing the draft', async ({
+test('result details identify long historical commands without re-executing them', async ({
   page,
   request,
 }) => {
@@ -1696,8 +1617,6 @@ test('result details identify long historical commands without changing the draf
     });
   });
   await page.goto('/');
-  const draft = page.getByLabel('命令', { exact: true });
-  await draft.fill('not executed');
   await page.getByText('最近操作 (2)', { exact: true }).click();
   for (const i of [1, 0]) {
     const row = page.locator('.history > button').nth(i);
@@ -1712,51 +1631,8 @@ test('result details identify long historical commands without changing the draf
       state.operations[i].command,
     );
     await expect(details).toContainText('工作目录：/srv/' + i);
-    await expect(draft).toHaveValue('not executed');
   }
   expect(actions).toEqual(['operation_read', 'operation_read']);
-});
-
-test('recover a lost reply by exact request ID, not the newest identical command', async ({
-  page,
-  request,
-}) => {
-  const state = await workspace(page, request);
-  const rows = operations(2).map((row) => ({ ...row, command: 'fixture' }));
-  state.operations = [rows[0]];
-  const actions: string[] = [];
-  await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/rpc', (route) => {
-    const { action, args } = route.request().postDataJSON();
-    actions.push(action);
-    if (action === 'subshell_exec') {
-      state.operations = [rows[0], { ...rows[1], requestId: args.requestId }];
-      return route.abort();
-    }
-    expect(args.operationId).toBe(rows[1].id);
-    return route.fulfill({
-      json: {
-        ok: true,
-        result: { ...state.operations[1], output: 'found', cursor: 5, truncated: false },
-      },
-    });
-  });
-  await page.goto('/?asset=demo');
-  await page.getByLabel('命令', { exact: true }).fill('fixture');
-  await page.getByText('高级选项', { exact: true }).click();
-  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
-  await page.getByRole('button', { name: '执行并获取结果' }).click();
-  await expect(page.getByRole('alert')).toContainText('不要直接重跑');
-  await page.getByRole('button', { name: '重新连接' }).click();
-  const recover = page.getByRole('button', { name: '读取未确认操作 fixture-op-1' });
-  await expect(page.getByRole('button', { name: '复制请求编号' })).toBeVisible();
-  await expect(page.locator('.command-panel')).toContainText(
-    '请求编号：' + state.operations[1].requestId,
-  );
-  await recover.click();
-  await expect(page.locator('.result pre')).toHaveText('found');
-  await expect(recover).toBeHidden();
-  expect(actions).toEqual(['subshell_exec', 'operation_read']);
 });
 
 test('paging moves focus by a screen of matches without opening or selecting assets', async ({
@@ -1788,37 +1664,8 @@ test('paging moves focus by a screen of matches without opening or selecting ass
     await page.keyboard.press('PageDown');
     await expect(rows.last()).toBeFocused();
   }
-  await expect(page.locator('h1')).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveText('demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
-});
-
-test('oversized commands and directories stay intact and block execution until corrected', async ({
-  page,
-  request,
-}) => {
-  await workspace(page, request);
-  await page.routeWebSocket(/.*/, () => {});
-  await page.goto('/?asset=demo');
-  await page.getByText('高级选项', { exact: true }).click();
-  await page.getByRole('checkbox', { name: '独立子 Shell' }).check();
-  const command = page.getByLabel('命令', { exact: true });
-  const cwd = page.getByLabel('工作目录', { exact: true });
-  const run = page.getByRole('button', { name: '执行并获取结果' });
-  const script = '#'.repeat(65534) + '🌲';
-  const path = '/' + 'a'.repeat(4095);
-  await command.fill(script + 'x');
-  await expect(command).toHaveValue(script + 'x');
-  await expect(command).toHaveAccessibleDescription(/命令过长（65537 \/ 65536）/);
-  await expect(run).toBeDisabled();
-  await cwd.fill(path + 'x');
-  await command.fill(script);
-  await expect(command).toHaveAttribute('aria-invalid', 'false');
-  await expect(cwd).toHaveValue(path + 'x');
-  await expect(cwd).toHaveAccessibleDescription(/工作目录过长（4097 \/ 4096）/);
-  await expect(run).toBeDisabled();
-  await cwd.fill(path);
-  await expect(run).toBeEnabled();
-  await expect(page.getByText(/草稿未截断/)).toHaveCount(0);
 });
 
 test('reconnecting SSH requires confirmation for the selected shell', async ({ page, request }) => {
@@ -1868,7 +1715,7 @@ test('late clipboard feedback stays with the original connection', async ({ page
   await expect(page.getByRole('button', { name: '复制工作目录' })).toHaveCount(0);
   await page.getByRole('button', { name: '复制完整命令' }).click();
   await page.locator('.connections button[title="demo~scratch"]').click();
-  await expect(page.locator('h1')).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveText('demo~scratch');
   await page.evaluate(async () => {
     window.dispatchEvent(new Event('finish-copy'));
     await new Promise(requestAnimationFrame);

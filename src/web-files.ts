@@ -30,10 +30,14 @@ async function openEditor(file: string) {
   return child;
 }
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-const request = actions.renew.extend({
-  action: z.enum(['list', 'upload', 'download', 'edit', 'status', 'stop']),
-  remotePath: actions.sftp.shape.remotePath,
-});
+const request = actions.renew
+  .extend({ action: z.literal('list'), remotePath: z.undefined().optional() })
+  .or(
+    actions.renew.extend({
+      action: z.enum(['list', 'upload', 'download', 'edit', 'status', 'stop']),
+      remotePath: actions.sftp.shape.remotePath,
+    }),
+  );
 export function registerFiles(
   app: FastifyInstance,
   manager: Manager,
@@ -87,6 +91,12 @@ export function registerFiles(
         clearInterval(timer);
         manager.off('change', guard);
       };
+      if (remotePath === undefined) {
+        check();
+        const result = await manager.sftp({ asset: assetOf(asset), action: 'list' }, { signal });
+        check();
+        return { remotePath: result.remotePath, entries: result.entries };
+      }
       let account: string | undefined;
       const run = async (
         op: 'list' | 'upload' | 'download',

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { ToolError } from '../shared.js';
+import { isRemoteFilePath, ToolError } from '../shared.js';
 
 interface SftpTarget {
   host: string;
@@ -61,6 +61,17 @@ export function assertBatchPath(value: string, label: string) {
   if (/[\r\n]/.test(value)) throw new ToolError('INVALID_ARGUMENT', `${label}不能包含换行符。`);
   if (/[*?[\]]/.test(value))
     throw new ToolError('SFTP_PATH_UNSUPPORTED', `${label}不能包含通配符 * ? [ ]。`);
+}
+
+export function parseLoginDirectory(output: string) {
+  const home =
+    /^(?:sftp> -pwd\n)?Remote working directory: (\/[^\r\n]*)\n(?:sftp> -!echo BASTION_SFTP_MARK_\w+\n)?$/.exec(
+      output,
+    )?.[1];
+  if (!home || home.length > 4096 || (home !== '/' && !isRemoteFilePath(home)))
+    throw new ToolError('SFTP_HOME', '无法确认远端主目录，请输入绝对路径。');
+  assertBatchPath(home, 'remotePath');
+  return home;
 }
 
 export function batchQuote(value: string) {
@@ -215,6 +226,13 @@ export class SftpClient {
     const entry = entries.find((item) => item.name === name);
     if (!entry) throw new ToolError('SFTP_NOT_FOUND', '远端路径不存在。');
     return { ...entry, name: remote === '/' ? '/' : entry.name, path: remote };
+  }
+
+  // This client never changes directory. OpenSSH's initial pwd is the remote
+  // login directory, including for gateway accounts and chrooted servers.
+  async home(options: SftpOptions = {}) {
+    const output = await this.run('pwd', options, '读取远端主目录失败。');
+    return parseLoginDirectory(output);
   }
 
   async list(remote: string, options: SftpOptions = {}) {

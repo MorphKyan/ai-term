@@ -55,7 +55,10 @@ function bastionIdErrors(bastions: Config['bastions']) {
   return errors;
 }
 
+export const terminalFontSizes = [11, 13, 15, 17, 19];
 export function ConfigEditor({
+  terminalFont,
+  changeTerminalFont,
   initial,
   stale,
   busy,
@@ -63,6 +66,8 @@ export function ConfigEditor({
   target,
   close,
 }: {
+  terminalFont: number;
+  changeTerminalFont: (size: number) => void;
   initial: Config;
   stale: boolean;
   busy: boolean;
@@ -201,6 +206,22 @@ export function ConfigEditor({
         }
       }}
     >
+      {assetIndex === undefined && (
+        <label>
+          终端字号（本浏览器所有 SSH，即时生效）
+          <select
+            aria-label="终端字号"
+            value={terminalFont}
+            onChange={(event) => changeTerminalFont(Number(event.target.value))}
+          >
+            {terminalFontSizes.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {assetIndex !== undefined && (
         <p>
           连接参数在下次连接时生效。删除或重命名已连接资产前，请先关闭连接。门户中有多个可用账号时，请填写服务器用户名。

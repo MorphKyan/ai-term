@@ -30,9 +30,9 @@ import {
 } from '../shared.js';
 import { ZodError } from 'zod';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
-import { PortalFiles } from './portal-files.js';
+import { PortalFiles, type PortalFileArgs } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
-import type { ActionArgs, SftpArgs } from '../actions.js';
+import type { ActionArgs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
 import { Tmux, type Terminal, type TerminalBridge, scanHost, saveTrustedKeys } from './tmux.js';
 import { CommandFrame, makeCommand, cleanOutput, shellQuote, OutputCleaner } from './framing.js';
@@ -1449,7 +1449,7 @@ export class Manager extends EventEmitter {
     this.checkLease(this.registeredSession(name), token, 'human', false);
     return JSON.stringify([asset, config.bastions.find((b) => b.id === asset.bastion)]);
   }
-  async sftp(args: SftpArgs, options: SftpOptions = {}) {
+  async sftp(args: PortalFileArgs, options: SftpOptions = {}) {
     try {
       return await this.portalFiles.run(args, options);
     } finally {

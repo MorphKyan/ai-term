@@ -351,7 +351,7 @@ const DirectoryNavigation = memo(function DirectoryNavigation({
   );
 });
 
-const noFilters = { filter: '', entryType: 'all' };
+const noFilters = { entryType: 'all' };
 const firstPage = { ...noFilters, sortOrder: 'name', rowLimit: 100 };
 function updateListing(view: typeof firstPage, change: Partial<typeof firstPage> | 'more') {
   return change === 'more'
@@ -370,24 +370,20 @@ export function FilePanel({
   online: boolean;
   login: () => void;
 }) {
-  const listedDir = useRef('/');
+  const listedDir = useRef('');
   const [visitedDirs, setVisitedDirs] = useState<string[]>([]);
-  const dir = visitedDirs[0] ?? '/';
-  const [path, setPath] = useState('/');
+  const dir = visitedDirs[0] ?? '';
+  const [path, setPath] = useState('');
   const pathDraft = useRef<symbol | undefined>(undefined);
   const [entries, setEntries] = useReducer(reconcileEntries, []);
   const [listingConfirmed, setListingConfirmed] = useState(false);
-  const filterInput = useRef<HTMLInputElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const [{ filter, entryType, sortOrder, rowLimit }, changeView] = useReducer(
-    updateListing,
-    firstPage,
-  );
+  const [{ entryType, sortOrder, rowLimit }, changeView] = useReducer(updateListing, firstPage);
   const fileList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (fileList.current) fileList.current.scrollTop = 0;
-  }, [filter, entryType, sortOrder]);
+  }, [entryType, sortOrder]);
   const focusRow = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     const index = focusRow.current;
@@ -426,7 +422,12 @@ export function FilePanel({
         method: 'POST',
         headers: {
           'x-file-request': encodeURIComponent(
-            JSON.stringify({ asset, leaseToken: token, action, remotePath }),
+            JSON.stringify({
+              asset,
+              leaseToken: token,
+              action,
+              remotePath: action === 'list' && !remotePath ? undefined : remotePath,
+            }),
           ),
           ...(file ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
@@ -495,12 +496,24 @@ export function FilePanel({
   }, []);
   const list = useCallback(
     async (target: string, submittedDraft?: symbol) => {
-      const normalized = directoryPath(target);
+      let normalized = target && directoryPath(target);
       const signal = listing.current?.signal;
       if (!signal || signal.aborted) return;
       let items: Entry[] | undefined;
       try {
-        items = readEntries(await request('list', normalized, signal), normalized);
+        const data = await request('list', normalized, signal);
+        if (normalized) items = readEntries(data, normalized);
+        else {
+          if (
+            !record(data) ||
+            (data.remotePath !== '/' && !isRemoteFilePath(data.remotePath)) ||
+            /[\r\n*?[\]]/.test(data.remotePath) ||
+            data.remotePath.length > 4096
+          )
+            throw new Error('无法确认远端主目录，请输入绝对路径。');
+          items = readEntries(data.entries, data.remotePath);
+          normalized = data.remotePath;
+        }
       } catch (error) {
         // Keep failed destinations editable. A cancelled visit instead resumes the
         // last confirmed directory on reconnect, unless the user typed a newer draft.
@@ -520,7 +533,7 @@ export function FilePanel({
           : result,
       );
       if (listedDir.current !== normalized) changeView(noFilters);
-      // Include the current directory only after a successful read, even for the initial root.
+      // Include the current directory only after a successful read, including the login directory.
       setVisitedDirs((recent) =>
         recent[0] === normalized
           ? recent
@@ -661,26 +674,15 @@ export function FilePanel({
     },
     [perform, request],
   );
-  const term = filter.trim().toLowerCase();
   const sorted = useMemo(
     () => entries.slice().sort((a, b) => compareEntries(a, b, sortOrder)),
     [entries, sortOrder],
   );
-  const searching = Boolean(term);
-  const isFiltered = searching || entryType !== 'all';
-  const candidates = useMemo(
+  const isFiltered = entryType !== 'all';
+  const visible = useMemo(
     () =>
       entryType === 'all' ? sorted : sorted.filter((entry) => fileKind(entry.type) === entryType),
     [sorted, entryType],
-  );
-  // Keep folded names only for the duration of an active search in this listing.
-  const names = useMemo(
-    () => (searching ? candidates.map((entry) => entry.name.toLowerCase()) : undefined),
-    [candidates, searching],
-  );
-  const visible = useMemo(
-    () => (names ? candidates.filter((_, i) => names[i].includes(term)) : candidates),
-    [candidates, names, term],
   );
   const totalSize = useMemo(() => fileSizeSummary(visible), [visible]);
   const counts = useMemo(() => {
@@ -688,8 +690,8 @@ export function FilePanel({
     for (const entry of entries) result[fileKind(entry.type)]++;
     return result;
   }, [entries]);
-  const retryLabel = failedList && pathLabel(failedList.target);
-  const canVisit = Boolean(path.trim()) && path !== dir;
+  const retryLabel = failedList && (failedList.target ? pathLabel(failedList.target) : '主目录');
+  const canVisit = Boolean(path.trim()) && path !== dir && (!!dir || path.startsWith('/'));
   if (collapsed)
     return (
       <button className="file-toggle" onClick={() => collapse(false)}>
@@ -728,13 +730,14 @@ export function FilePanel({
             <button
               type="button"
               title="上级目录"
-              disabled={!!busy || dir === '/'}
+              disabled={!!busy || !dir || dir === '/'}
               onClick={() => visit(dir + '/..')}
             >
               ↑
             </button>
             <input
               aria-label="远程目录"
+              placeholder="绝对路径"
               title="Enter 打开目录，Esc 恢复当前路径"
               onKeyDown={(event) => {
                 if (event.key !== 'Escape' || isImeKey(event.nativeEvent)) return;
@@ -766,13 +769,13 @@ export function FilePanel({
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (files.length) setUploadDraft(prepareUpload(files, dir));
+                if (dir && files.length) setUploadDraft(prepareUpload(files, dir));
               }}
             />
             <button
               type="button"
               className="primary"
-              disabled={!!busy}
+              disabled={!!busy || !dir}
               onClick={() => input.current?.click()}
             >
               选择上传文件
@@ -799,12 +802,14 @@ export function FilePanel({
               </button>
             </div>
           )}
-          <DirectoryNavigation
-            visited={visitedDirs}
-            busy={!!busy}
-            visit={visit}
-            copyPath={copyPath}
-          />
+          {dir && (
+            <DirectoryNavigation
+              visited={visitedDirs}
+              busy={!!busy}
+              visit={visit}
+              copyPath={copyPath}
+            />
+          )}
           {listingConfirmed ? (
             <small>
               {counts.directory} 个目录 · {counts.file} 个文件
@@ -849,24 +854,16 @@ export function FilePanel({
             </>
           )}
           {entries.length > 0 && (
-            <>
-              <input
-                type="search"
-                ref={filterInput}
-                aria-label="筛选当前目录文件"
-                placeholder="按名称筛选当前目录"
-                value={filter}
-                onChange={(event) => changeView({ filter: event.target.value })}
-              />
+            <div className="file-options">
               <select
                 aria-label="文件排序"
                 value={sortOrder}
                 onChange={(event) => changeView({ sortOrder: event.target.value })}
               >
-                <option value="name">名称</option>
-                <option value="size">大小（降序）</option>
-                <option value="mtime">修改时间（最新优先）</option>
-                <option value="oldest">修改时间（最早优先）</option>
+                <option value="name">名称 ↑</option>
+                <option value="size">大小 ↓</option>
+                <option value="mtime">修改时间 ↓</option>
+                <option value="oldest">修改时间 ↑</option>
               </select>
               <select
                 aria-label="文件类型"
@@ -879,14 +876,14 @@ export function FilePanel({
                 <option value="link">仅符号链接</option>
                 <option value="other">仅其他条目</option>
               </select>
-            </>
+            </div>
           )}
           {isFiltered && (
             <button
               type="button"
               onClick={() => {
                 changeView(noFilters);
-                (filterInput.current ?? refreshButton.current)?.focus();
+                refreshButton.current?.focus();
               }}
             >
               清除文件筛选

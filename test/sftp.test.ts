@@ -10,6 +10,7 @@ import {
   assertBatchPath,
   batchQuote,
   parseLongListing,
+  parseLoginDirectory,
   sftpFailure,
 } from '../src/core/sftp.js';
 import { eventually } from './helpers.js';
@@ -42,6 +43,25 @@ function fakeSession(idleMs?: number) {
     },
   };
 }
+
+test('login directory accepts OpenSSH echoes and rejects ambiguous or unsafe destinations', () => {
+  const pwd = (dir: string) =>
+    'sftp> -pwd\nRemote working directory: ' + dir + '\nsftp> -!echo BASTION_SFTP_MARK_O_abc123\n';
+  for (const dir of ['/', '/srv/账户 1', '/trailing '])
+    assert.equal(parseLoginDirectory(pwd(dir)), dir);
+  for (const dir of [
+    '',
+    'relative',
+    '/a/..',
+    '/a//b',
+    '/home/*',
+    '/one\n/two',
+    '/nul\0',
+    '/' + 'x'.repeat(4096),
+  ])
+    assert.throws(() => parseLoginDirectory(pwd(dir)), ToolError);
+  assert.throws(() => parseLoginDirectory(''), ToolError);
+});
 
 test('batchQuote leaves plain paths untouched and quotes the rest', () => {
   assert.equal(batchQuote('/tmp/file.bin'), '/tmp/file.bin');

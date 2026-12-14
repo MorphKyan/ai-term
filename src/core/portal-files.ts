@@ -6,6 +6,10 @@ import { SftpClient, assertBatchPath, type SftpOptions } from './sftp.js';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { scanHost, saveTrustedKeys } from './tmux.js';
 
+// Only the web panel's initial listing may omit the destination.
+export type PortalFileArgs =
+  SftpArgs | (Omit<SftpArgs, 'remotePath'> & { action: 'list'; remotePath?: never });
+
 function requiredPath(value: string | undefined, name: string) {
   if (!value) throw new ToolError('INVALID_ARGUMENT', `缺少 ${name}。`);
   assertBatchPath(value, name);
@@ -252,9 +256,12 @@ export class PortalFiles {
     }
   }
 
-  async run(args: SftpArgs, options: SftpOptions) {
+  async run(args: PortalFileArgs, options: SftpOptions) {
     const { action, overwrite = false } = args;
-    const remotePath = requiredPath(args.remotePath, 'remotePath');
+    const explicit =
+      action === 'list' && args.remotePath === undefined
+        ? undefined
+        : requiredPath(args.remotePath, 'remotePath');
     const localPath =
       action === 'upload' || action === 'download'
         ? requiredPath(args.localPath, 'localPath')
@@ -273,6 +280,7 @@ export class PortalFiles {
         return this.connect(portal, gateway, asset, args.account, options.signal);
       });
       options.signal?.throwIfAborted();
+      const remotePath = explicit ?? (await client.home(options));
       const result = await this.perform(
         client,
         action,

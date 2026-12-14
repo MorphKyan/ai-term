@@ -1,0 +1,104 @@
+import { test, expect, type Page } from '@playwright/test';
+
+async function workspace(page: Page) {
+  const ip = '192.0.2.1';
+  const calls: string[] = [];
+  const state = {
+    config: {
+      bastions: [{ id: 'fixture', name: 'Fixture', host: ip }],
+      assets: ['demo', 'other', 'idle'].map((name) => ({ name, ip, bastion: 'fixture' })),
+      leaseSeconds: 300,
+      maxSshConnections: 4,
+      port: 8766,
+    },
+    configRevision: '0'.repeat(64),
+    sessions: ['demo', 'demo~logs', 'other', 'idle'].map((asset) => ({
+      asset,
+      ip,
+      status: asset === 'idle' ? 'disconnected' : 'ready',
+      connected: asset !== 'idle',
+    })),
+    operations: [],
+    batches: [],
+    portal: { fixture: { status: 'logged_in', url: 'https://example.invalid' } },
+    portalCredentials: {},
+  };
+  await page.routeWebSocket(/.*/, (ws) => {
+    const asset = decodeURIComponent(new URL(ws.url()).pathname.split('/').at(-1)!);
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'input') calls.push([asset, msg.leaseToken, msg.text].join(':'));
+    });
+  });
+  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/events', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'retry: 300\ndata: ' + JSON.stringify(state) + '\n\n',
+    }),
+  );
+  await page.route('**/api/rpc', (route) => {
+    const { action, args } = route.request().postDataJSON();
+    calls.push(action + ':' + args.asset);
+    if (action === 'connect')
+      state.sessions.push({ asset: args.asset, ip, status: 'ready', connected: true });
+    if (action === 'close') state.sessions = state.sessions.filter((s) => s.asset !== args.asset);
+    return route.fulfill({
+      json: { ok: true, result: { lease: { token: 'token-' + args.asset } } },
+    });
+  });
+  await page.goto('/?asset=demo');
+  return calls;
+}
+
+test('SSH tabs select full keys across assets and close only the new sibling', async ({ page }) => {
+  const calls = await workspace(page);
+  const tabs = page.locator('.connection-list button');
+  const active = page.locator('.connection-list button[aria-pressed=true]');
+  await expect(tabs).toHaveCount(3);
+  await tabs.nth(2).click();
+  await expect(active).toHaveAttribute('title', 'other');
+  await tabs.nth(1).click();
+  await expect(active).toHaveAttribute('title', 'demo~logs');
+  await page.getByRole('button', { name: '新建 SSH' }).click();
+  await expect(active).toHaveAttribute('title', /^demo~[a-f0-9]{8}$/);
+  const created = await active.getAttribute('title');
+  await expect(page.locator('.toolbar .danger')).toBeEnabled({ timeout: 7000 });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('.toolbar .danger').click();
+  await expect(active).toHaveAttribute('title', 'demo');
+  await expect(tabs).toHaveCount(3, { timeout: 7000 });
+  expect(calls).toEqual(['connect:' + created, 'close:' + created]);
+});
+
+test('SSH input and settings remain scoped to their intended targets', async ({ page }) => {
+  const calls = await workspace(page);
+  const terminal = page.getByTestId('terminal');
+  const takeover = page.getByRole('button', { name: '接管终端' });
+  await expect(page.getByText('执行命令并返回结果')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^(中断|确认终端可复用)$/ })).toHaveCount(0);
+  await expect(page.getByLabel('终端字号')).toHaveCount(0);
+  await page.getByRole('button', { name: '系统配置' }).click();
+  await page.getByLabel('终端字号').selectOption('17');
+  await page.keyboard.press('Escape');
+  await takeover.click();
+  await terminal.click();
+  await page.keyboard.press('a');
+  await expect.poll(() => calls).toContain('demo:token-demo:a');
+  await page.locator('button[title="demo~logs"]').click();
+  await expect(terminal).toHaveAttribute('data-font-size', '17');
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
+  await takeover.click();
+  await terminal.click();
+  await page.keyboard.press('b');
+  await expect.poll(() => calls).toContain('demo~logs:token-demo~logs:b');
+  await page.locator('button[title="demo"]').click();
+  await terminal.click();
+  await page.keyboard.press('c');
+  await expect.poll(() => calls).toContain('demo:token-demo:c');
+  expect(calls.filter((c) => c.includes('token-'))).toEqual([
+    'demo:token-demo:a',
+    'demo~logs:token-demo~logs:b',
+    'demo:token-demo:c',
+  ]);
+});

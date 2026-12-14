@@ -118,11 +118,23 @@ function AssetCard({
       />
       <button
         type="button"
+        className="favorite"
         aria-label={`收藏 ${a.name}`}
         aria-pressed={favorite}
         onClick={() => toggleFavorite(a.name, favorite)}
       >
-        {favorite ? '★' : '☆'}
+        <svg
+          aria-hidden="true"
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          fill={favorite ? 'currentColor' : 'none'}
+        >
+          <path d="m12 2 3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1Z" />
+        </svg>
       </button>
       <button aria-label={`配置 ${a.name}`} onClick={() => openConfig(index)}>
         配置
