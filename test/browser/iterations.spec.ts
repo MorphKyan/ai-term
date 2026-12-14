@@ -346,6 +346,38 @@ test('scope history search without confusing paths in commands with working dire
   await expect(rows).toHaveCount(2);
 });
 
+test('recent operation controls stay compact and keyboard accessible across widths', async ({
+  page,
+  request,
+}) => {
+  const state = await workspace(page, request);
+  state.operations = operations(25);
+  await page.goto('/');
+  const panel = page.locator('details.history').filter({ hasText: '最近操作' });
+  await panel.locator('summary').press('Enter');
+  await expect(panel.getByLabel('最近操作搜索范围')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(panel.getByLabel('最近操作搜索范围')).toBeFocused();
+  const search = panel.getByRole('searchbox');
+  await search.fill('fixture');
+  const clear = panel.getByRole('button', { name: '清除操作筛选' });
+  await expect(clear).toBeVisible();
+  await expect(panel.getByRole('button', { name: '显示更多操作' })).toBeVisible();
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const sizes = await panel
+      .locator('select, input, p button')
+      .evaluateAll((controls) =>
+        controls.map((el) => [el.getBoundingClientRect().height, getComputedStyle(el).fontSize]),
+      );
+    expect(sizes).toEqual(Array(8).fill([32, '12px']));
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await clear.press('Enter');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS('outline-style', 'solid');
+});
+
 test('narrow history rows wrap command previews and working directories without clipping', async ({
   page,
   request,
