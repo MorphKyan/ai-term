@@ -15,6 +15,15 @@ const entries = [
   { name: 'omega.txt', path: '/omega.txt', type: 'file', size: 2048, mtime: 1000 },
 ];
 
+function listing(route: Route, rows: unknown[], home = '/') {
+  const { remotePath } = JSON.parse(
+    decodeURIComponent(route.request().headers()['x-file-request']),
+  );
+  return route.fulfill({
+    json: remotePath === undefined ? { remotePath: home, entries: rows } : rows,
+  });
+}
+
 async function files(
   page: Page,
   request: APIRequestContext,
@@ -39,16 +48,12 @@ async function files(
     const { action, remotePath } = JSON.parse(
       decodeURIComponent(route.request().headers()['x-file-request']),
     );
+    const path = remotePath ?? '/';
     return (
-      intercept?.(route, action, remotePath) ??
-      route.fulfill({
-        json:
-          action === 'list' && remotePath === '/'
-            ? entries
-            : action === 'status' || action === 'list'
-              ? []
-              : { ok: true },
-      })
+      intercept?.(route, action, path) ??
+      (action === 'list'
+        ? listing(route, path === '/' ? entries : [])
+        : route.fulfill({ json: action === 'status' ? [] : { ok: true } }))
     );
   });
   await page.goto('/?asset=demo');
@@ -211,7 +216,7 @@ test('unknown dates sort last in either direction with natural name ties', async
     page,
     request,
     (route, action) => {
-      if (action === 'list') return route.fulfill({ json: [...unknown, ...entries] });
+      if (action === 'list') return listing(route, [...unknown, ...entries]);
     },
     5,
   );
@@ -232,7 +237,7 @@ test('details reveal long file and directory names without hovering', async ({ p
   const panel = await files(
     page,
     request,
-    (route, action) => (action === 'list' ? route.fulfill({ json: longNames }) : undefined),
+    (route, action) => (action === 'list' ? listing(route, longNames) : undefined),
     2,
   );
   const names = panel.locator('.file-list > div > :first-child');
@@ -246,39 +251,44 @@ test('details reveal long file and directory names without hovering', async ({ p
   expect(await clipped()).toEqual([true, true]);
 });
 
-test('type and name filters compose without hiding original totals', async ({ page, request }) => {
-  const panel = await files(page, request);
-  await panel.getByLabel('文件类型').selectOption('file');
-  await panel.getByLabel('筛选当前目录文件').fill('omega');
-  await expect(panel.locator('.file-list > div')).toHaveCount(1);
-  await expect(panel.getByText('共 3 项 · 匹配 1 项 · 匹配文件合计 2.0 KiB')).toBeVisible();
-  await panel.getByLabel('筛选当前目录文件').fill('alpha');
-  await expect(panel.getByText('匹配文件合计 1 B')).toBeVisible();
-});
-
-test('a typed search keeps names paired with rows after a type or sort change', async ({
+test('the panel uses the server login directory and keeps both options on one row', async ({
   page,
   request,
 }) => {
-  const panel = await files(page, request);
-  const input = panel.getByLabel('筛选当前目录文件');
-  const kind = panel.getByLabel('文件类型');
-  const rows = panel.locator('.file-name');
-  await input.pressSequentially('AlP');
-  await expect(rows).toHaveText([/alpha.txt/]);
-  await panel.getByLabel('文件排序').selectOption('size');
-  await expect(rows).toHaveText([/alpha.txt/]);
-  await kind.selectOption('directory');
-  await expect(rows).toHaveCount(0);
-  await kind.selectOption('file');
-  await expect(rows).toHaveText([/alpha.txt/]);
-  await input.fill('  OMEGA ');
-  await expect(rows).toHaveText([/omega.txt/]);
-  await input.clear();
-  await expect(rows).toHaveText([/omega.txt/, /alpha.txt/]);
+  const home = '/srv/project user';
+  const panel = await files(
+    page,
+    request,
+    (route, action) => {
+      if (action === 'list')
+        return listing(route, [{ ...entries[1], path: home + '/alpha.txt' }], home);
+    },
+    1,
+  );
+  await expect(panel.getByLabel('远程目录')).toHaveValue(home);
+  await expect(panel.getByRole('searchbox')).toHaveCount(0);
+  const sort = panel.getByLabel('文件排序');
+  const type = panel.getByLabel('文件类型');
+  expect((await sort.boundingBox())!.y).toEqual((await type.boundingBox())!.y);
+  await type.selectOption('directory');
+  await expect(panel.getByText('没有匹配的文件或目录')).toBeVisible();
+  await type.selectOption('file');
+  await expect(panel.getByText('共 1 项 · 匹配 1 项 · 匹配文件合计 1 B')).toBeVisible();
 });
 
-test('only a confirmed directory change resets both SFTP filters but not sorting', async ({
+test('a missing home never becomes a root upload destination', async ({ page, request }) => {
+  const panel = await files(
+    page,
+    request,
+    (route, action) => (action === 'list' ? route.fulfill({ json: [] }) : undefined),
+    null,
+  );
+  await expect(panel.getByLabel('远程目录')).toHaveValue('');
+  await expect(panel.getByRole('button', { name: '选择上传文件' })).toBeDisabled();
+  await expect(panel.getByRole('navigation', { name: '目录导航' })).toHaveCount(0);
+});
+
+test('only a confirmed directory change resets the SFTP type filter but not sorting', async ({
   page,
   request,
 }) => {
@@ -290,27 +300,22 @@ test('only a confirmed directory change resets both SFTP filters but not sorting
       return route.fulfill({ json: [{ ...entries[0], name: 'child', path: '/nested/child' }] });
   });
   const type = panel.getByLabel('文件类型');
-  const filter = panel.getByLabel('筛选当前目录文件');
   const sort = panel.getByLabel('文件排序');
   const path = panel.getByLabel('远程目录');
   await sort.selectOption('size');
   await type.selectOption('file');
-  await filter.fill('omega');
   await path.fill('/missing');
   await path.press('Enter');
   await expect(panel.getByRole('alert')).toHaveText('目录不存在');
   await expect(type).toHaveValue('file');
-  await expect(filter).toHaveValue('omega');
 
   await path.fill('/nested/..');
   await path.press('Enter');
   await expect(path).toHaveValue('/');
   await expect(type).toHaveValue('file');
-  await expect(filter).toHaveValue('omega');
 
   await path.fill('/nested');
   await path.press('Enter');
-  await expect(filter).toHaveValue('');
   await expect(type).toHaveValue('all');
   await expect(sort).toHaveValue('size');
   await expect(panel.getByTitle('child')).toBeVisible();
@@ -322,21 +327,21 @@ test('refresh updates a sorted, filtered directory and both totals together', as
 }) => {
   let current = entries;
   const panel = await files(page, request, (route, action) =>
-    action === 'list' ? route.fulfill({ json: current }) : undefined,
+    action === 'list' ? listing(route, current) : undefined,
   );
   await panel.getByLabel('文件排序').selectOption('size');
-  await panel.getByLabel('筛选当前目录文件').fill('.TXT');
+  await panel.getByLabel('文件类型').selectOption('file');
   const rows = panel.locator('.file-name');
   await expect(rows).toHaveText([/omega.txt/, /alpha.txt/]);
   current = [
     { ...entries[1], size: 32 },
     { ...entries[2], size: 8 },
-    { ...entries[2], name: 'hidden', path: '/hidden' },
+    { ...entries[0], name: 'hidden', path: '/hidden' },
   ];
   await panel.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(rows).toHaveText([/alpha.txt/, /omega.txt/]);
   await expect(
-    panel.getByText('0 个目录 · 3 个文件 · 共 3 项 · 匹配 2 项 · 匹配文件合计 40 B'),
+    panel.getByText('1 个目录 · 2 个文件 · 共 3 项 · 匹配 2 项 · 匹配文件合计 40 B'),
   ).toBeVisible();
 });
 
@@ -450,7 +455,7 @@ test('an empty listing is stale after an upload until a read confirms the conten
       if (action === 'upload') uploads++;
       if (action !== 'list') return;
       reads++;
-      if (reads === 1) return route.fulfill({ json: [] });
+      if (reads === 1) return listing(route, []);
       if (reads === 2) return route.fulfill({ status: 502 });
     },
     0,
@@ -563,7 +568,9 @@ test('upload labels reveal invisible characters while sending the exact selected
       await pending.promise;
       return route.fulfill({ json: { ok: true } });
     }
-    return route.fulfill({ json: action === 'list' && path === '/' ? entries : [] });
+    return action === 'list'
+      ? listing(route, path === '/' ? entries : [])
+      : route.fulfill({ json: [] });
   });
   const directory = '/reports  2026';
   const input = panel.getByLabel('远程目录');
@@ -848,7 +855,8 @@ for (const pending of ['list', 'list with newer typing', 'edit'] as const) {
           decodeURIComponent(route.request().headers()['x-file-request']),
         );
         if (action === 'status') return route.fulfill({ json: [] });
-        actions.push(action + ':' + remotePath);
+        actions.push(action + ':' + (remotePath ?? '/'));
+        if (remotePath === undefined) return listing(route, []);
         if (remotePath === '/unconfirmed' || action === 'edit') {
           await held;
           return route
@@ -874,7 +882,6 @@ for (const pending of ['list', 'list with newer typing', 'edit'] as const) {
       ).toHaveAttribute('aria-current', 'location');
 
       await panel.getByLabel('文件类型').selectOption('file');
-      await panel.getByLabel('筛选当前目录文件').fill('.txt');
       try {
         if (pending !== 'edit') {
           await panel.getByLabel('远程目录').fill('/unconfirmed');
@@ -901,7 +908,6 @@ for (const pending of ['list', 'list with newer typing', 'edit'] as const) {
         await expect(panel.getByLabel('远程目录')).toHaveValue(
           pending === 'list' ? '/restored' : '/draft',
         );
-        await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('.txt');
         await expect(panel.getByLabel('文件类型')).toHaveValue('file');
         expect(actions).toEqual([
           'list:/',
@@ -929,10 +935,7 @@ test('copying a file path sends no edit or download request', async ({ page, req
   expect(actions.every((action) => ['list', 'status'].includes(action))).toBe(true);
 });
 
-test('large directories show a limited set of rows but search the whole listing', async ({
-  page,
-  request,
-}) => {
+test('large directories reveal more rows on request', async ({ page, request }) => {
   const entries = Array.from({ length: 125 }, (_, i) => ({
     name: 'file-' + i,
     path: '/file-' + i,
@@ -943,15 +946,10 @@ test('large directories show a limited set of rows but search the whole listing'
   const panel = await files(
     page,
     request,
-    (route, action) => (action === 'list' ? route.fulfill({ json: entries }) : undefined),
+    (route, action) => (action === 'list' ? listing(route, entries) : undefined),
     125,
   );
   await expect(panel.locator('.file-list > div')).toHaveCount(100);
-  const filter = panel.getByLabel('筛选当前目录文件');
-  await filter.fill('file-124');
-  await expect(panel.locator('.file-list > div')).toHaveCount(1);
-  await expect(panel.getByRole('button', { name: '下载 file-124', exact: true })).toBeVisible();
-  await filter.clear();
   await panel.getByRole('button', { name: '显示更多文件（100/125）' }).press('Enter');
   await expect(panel.locator('.file-list > div')).toHaveCount(125);
   await expect(panel.locator('.file-list > div').nth(100)).toBeFocused();
@@ -1139,7 +1137,7 @@ test('SFTP preserves scroll on refresh but resets it for a new directory, sort o
         name: `item${i}`,
         path: (path === '/' ? '' : path) + '/item' + i,
       }));
-      return route.fulfill({ json });
+      return listing(route, json);
     },
     80,
   );
@@ -1153,7 +1151,6 @@ test('SFTP preserves scroll on refresh but resets it for a new directory, sort o
   for (const change of [
     () => panel.getByLabel('文件排序').selectOption('size'),
     () => panel.getByLabel('文件类型').selectOption('file'),
-    () => panel.getByLabel('筛选当前目录文件').fill('item'),
   ]) {
     await change();
     await expect(list).toHaveJSProperty('scrollTop', 0);
@@ -1255,8 +1252,7 @@ test('distinguish SFTP links from other read-only entries and combine type with 
   const panel = await files(
     page,
     request,
-    (route, action) =>
-      action === 'list' ? route.fulfill({ json: [...entries, ...special] }) : undefined,
+    (route, action) => (action === 'list' ? listing(route, [...entries, ...special]) : undefined),
     6,
   );
   await expect(
@@ -1271,8 +1267,6 @@ test('distinguish SFTP links from other read-only entries and combine type with 
   await type.selectOption('other');
   await expect(rows).toHaveText([/other其他条目/, /unknown其他条目/]);
   await expect(rows.getByRole('button')).toHaveCount(0);
-  await panel.getByLabel('筛选当前目录文件').fill('UNK');
-  await expect(rows).toHaveText([/unknown其他条目/]);
 });
 
 test('an empty refresh does not hide active file filters or trap future listings', async ({
@@ -1286,7 +1280,6 @@ test('an empty refresh does not hide active file filters or trap future listings
   const refresh = panel.getByRole('button', { name: '刷新', exact: true });
   await panel.getByLabel('文件排序').selectOption('size');
   await panel.getByLabel('文件类型').selectOption('file');
-  await panel.getByLabel('筛选当前目录文件').fill('alpha');
   empty = true;
   await refresh.click();
   await expect(panel.getByText('空目录', { exact: true })).toBeVisible();
@@ -1297,10 +1290,9 @@ test('an empty refresh does not hide active file filters or trap future listings
   await expect(panel.locator('.file-list > div')).toHaveCount(3);
   await expect(panel.getByLabel('文件排序')).toHaveValue('size');
   await expect(panel.getByLabel('文件类型')).toHaveValue('all');
-  await expect(panel.getByLabel('筛选当前目录文件')).toHaveValue('');
 });
 
-test('clearing combined file filters restores the listing locally and keeps sorting', async ({
+test('clearing the type filter restores the listing locally and keeps sorting', async ({
   page,
   request,
 }) => {
@@ -1309,18 +1301,15 @@ test('clearing combined file filters restores the listing locally and keeps sort
     if (action === 'list') reads++;
     return undefined;
   });
-  const search = panel.getByLabel('筛选当前目录文件');
   const type = panel.getByLabel('文件类型');
   const sort = panel.getByLabel('文件排序');
   const reset = panel.getByRole('button', { name: '清除文件筛选' });
   await sort.selectOption('size');
-  await type.selectOption('directory');
-  await search.fill('.txt');
+  await type.selectOption('link');
   await expect(panel.getByText('没有匹配的文件或目录')).toBeVisible();
   const initialReads = reads;
   await reset.press('Enter');
-  await expect(search).toBeFocused();
-  await expect(search).toHaveValue('');
+  await expect(panel.getByRole('button', { name: '刷新', exact: true })).toBeFocused();
   await expect(type).toHaveValue('all');
   await expect(sort).toHaveValue('size');
   await expect(panel.locator('.file-list > div')).toHaveCount(3);

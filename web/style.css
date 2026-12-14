@@ -919,6 +919,17 @@ aside .section-top button,
 .file-toggle {
   padding: 5px 8px;
 }
+.file-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--control-gap, 6px);
+}
+.file-options select {
+  min-width: 0;
+  height: var(--control-height, 32px);
+  padding: 0 6px;
+  font-size: var(--control-font-size, 12px);
+}
 .files form input {
   min-width: 0;
   width: 0;

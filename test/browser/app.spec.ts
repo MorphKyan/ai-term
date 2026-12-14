@@ -651,7 +651,14 @@ test('takeover shows remote directories and file counts beside the terminal', as
     const file = { type: 'file', name: 'demo.txt', path: '/logs/demo.txt', size: 1536, mtime: 0 };
     const part = (n: number) => ({ ...file, name: 'part' + n, path: '/logs/part' + n });
     return route.fulfill({
-      json: action === 'list' ? (remotePath === '/' ? [folder] : [part(10), file, part(2)]) : [],
+      json:
+        action === 'list'
+          ? remotePath === undefined
+            ? { remotePath: '/', entries: [folder] }
+            : remotePath === '/'
+              ? [folder]
+              : [part(10), file, part(2)]
+          : [],
     });
   });
   await page.goto('/');
@@ -674,15 +681,15 @@ test('takeover shows remote directories and file counts beside the terminal', as
     ]);
     await expect(panel.locator('.file-list > div').first()).toContainText('1.5 KiB');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
-    const filter = panel.getByLabel('筛选当前目录文件');
-    await filter.fill('not-found.txt');
+    const filter = panel.getByLabel('文件类型');
+    await filter.selectOption('directory');
     await expect(panel.getByText('没有匹配的文件或目录')).toBeVisible();
     await expect(panel.getByLabel('下载 demo.txt')).toHaveCount(0);
-    await filter.fill('DEMO');
+    await filter.selectOption('file');
     await expect(panel.getByLabel('下载 demo.txt')).toBeVisible();
-    await expect(panel.getByText('匹配 1 项', { exact: false })).toBeVisible();
+    await expect(panel.getByText('匹配 3 项', { exact: false })).toBeVisible();
     await panel.getByTitle('上级目录').click();
-    await expect(filter).toHaveValue('');
+    await expect(filter).toHaveValue('all');
     await expect(panel).toContainText('1 个目录');
   } finally {
     await page.getByRole('button', { name: '释放', exact: true }).click();
@@ -799,6 +806,8 @@ test('SFTP does not overlap slow polls or repeat a directory submission', async 
       await held;
       return route.fulfill({ status: 502, contentType: 'text/html', body: '<b>gateway</b>' });
     }
+    if (action === 'list' && remotePath === undefined)
+      return route.fulfill({ json: { remotePath: '/', entries: [] } });
     if (remotePath === '/only-once') listCalls++;
     return route.fulfill({ json: [] });
   });
