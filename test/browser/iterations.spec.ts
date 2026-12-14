@@ -751,9 +751,12 @@ test('a stalled result poll cannot overlap or revive a closed result', async ({
   const pending = Promise.withResolvers<void>();
   const actions: string[] = [];
   await page.route('**/api/rpc', async (route) => {
-    const { action } = route.request().postDataJSON();
+    const { action, args } = route.request().postDataJSON();
     actions.push(action);
-    if (action === 'operation_wait') await pending.promise;
+    if (action === 'operation_wait') {
+      expect(args).toEqual({ operationId: state.operations[0].id, waitMs: 0 });
+      await pending.promise;
+    }
     const result = {
       ...state.operations[0],
       status: 'running',
