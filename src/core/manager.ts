@@ -32,6 +32,7 @@ import { ZodError } from 'zod';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { PortalFiles, type PortalFileArgs } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
+import { ensureAskpass } from './askpass.js';
 import type { ActionArgs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
 import { Tmux, type Terminal, type TerminalBridge, scanHost, saveTrustedKeys } from './tmux.js';
@@ -453,24 +454,13 @@ export class Manager extends EventEmitter {
     } catch {}
     s.portalAuthFile = undefined;
   }
-  private ensureSshAskpass() {
-    const file = path.join(this.store.stateDir, 'portal-ssh-askpass.sh');
-    const script = '#!/bin/sh\nprintf \'%s\\n\' "$BASTION_BRIDGE_SSH_PASSWORD"\n';
-    let current = '';
-    try {
-      current = fs.readFileSync(file, 'utf8');
-    } catch {}
-    if (current !== script) fs.writeFileSync(file, script, { mode: 0o700 });
-    fs.chmodSync(file, 0o700);
-    return file;
-  }
   private portalSshCommand(
     s: Session,
     target: { host: string; port: number; username: string; password: string },
   ) {
     // tmux cannot pass an environment without exposing it in the command line,
     // so the one-time portal password lives in a private 0700 wrapper file.
-    const askpass = this.ensureSshAskpass();
+    const askpass = ensureAskpass(path.join(this.store.stateDir, 'portal-ssh-askpass.sh'), 'SSH');
     const wrapper = path.join(this.store.stateDir, `portal-ssh-${s.asset}.sh`);
     const script = [
       '#!/bin/sh',
