@@ -32,7 +32,7 @@ import {
 import { call, localRequest, leaseAction, takeover } from './rpc';
 import { WebTerminal } from './web-terminal';
 import { PortalDialog, portalTargetKey } from './portal-dialog';
-import { CommandPanel, type CommandDraft } from './command-panel';
+import { HistoryPanel } from './history-panel';
 import { accountLabel, labels } from './status-labels';
 import type { Batch, Config, PortalState } from '../src/shared';
 import {
@@ -296,7 +296,6 @@ function App() {
   const importLauncher = useRef<HTMLButtonElement>(null);
   const requestPending = useRef(false);
   const batchRef = useRef('');
-  const commandDrafts = useRef(new Map<string, CommandDraft>());
   const searchInput = useRef<HTMLInputElement>(null);
   const assetList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -457,7 +456,7 @@ function App() {
       bastions.map(({ id, name }) => [id, name && name !== id ? `${name}（${id}）` : id]),
     );
   }, [bastions, showRoutes]);
-  const draftKey = JSON.stringify([
+  const historyKey = JSON.stringify([
     asset,
     configAsset?.ip,
     configAsset?.username,
@@ -1060,17 +1059,12 @@ function App() {
               <pre>{latest.command}</pre>
             </details>
           )}
-          <CommandPanel
-            key={draftKey}
+          <HistoryPanel
+            key={historyKey}
             asset={asset}
-            session={current}
-            token={token}
             busy={busy}
             operations={recent}
-            drafts={commandDrafts.current}
-            draftKey={draftKey}
             perform={perform}
-            notice={setNotice}
           />
           {report && <BatchHistory key={report.id} batch={report} />}
         </main>

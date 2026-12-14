@@ -87,17 +87,6 @@ export function readImportChoices(value: unknown): ImportChoice[] {
   return [...choices.values()];
 }
 
-const pendingExecution = z.object({ status: text, session });
-
-export function pendingConnection(value: unknown, asset: string) {
-  if (!value || typeof value !== 'object' || 'id' in value) return;
-  const parsed = pendingExecution.safeParse(value);
-  if (!parsed.success) return;
-  const { session, status } = parsed.data;
-  if (session.asset === asset && session.status === status && status !== 'ready')
-    return session.status;
-}
-
 const operation = z.object({
   id: text,
   asset: connection,
@@ -114,7 +103,7 @@ const operation = z.object({
   executionMode: z.optional(z.enum(executionModes)),
   steps: z.optional(z.array(text)),
 });
-// RPC results reach the command panel independently of the event stream.
+// RPC results reach the history panel independently of the event stream.
 const operationResult = z.extend(operation, {
   id: text.check(z.minLength(1)),
   output: text,

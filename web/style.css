@@ -476,29 +476,6 @@ h1 {
   font-size: 12px;
   color: #8a7955;
 }
-.command-panel {
-  background: white;
-  border: 1px solid #dfe6eb;
-  border-radius: 10px;
-  padding: 16px;
-}
-.command-panel > textarea {
-  font-family: monospace;
-  width: 100%;
-  resize: vertical;
-  margin: 15px 0 10px;
-  font-size: 13px;
-  line-height: 1.6;
-}
-.command-controls {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-.command-controls input {
-  font-size: 12px;
-  width: 300px;
-}
 .result {
   border-top: 1px solid #e6ebee;
   margin-top: 18px;
@@ -759,12 +736,6 @@ h1 {
   }
   .terminal-container {
     height: 330px;
-  }
-  .command-controls {
-    flex-direction: column;
-  }
-  .command-controls input {
-    width: 100%;
   }
   .terminal-footer {
     align-items: flex-start;
