@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isRemoteFilePath, ToolError } from '../shared.js';
+import { ensureAskpass } from './askpass.js';
 
 interface SftpTarget {
   host: string;
@@ -38,7 +39,6 @@ interface SftpEntry {
 
 const maxOutputBytes = 16 * 1024 * 1024;
 const maxErrorBytes = 1024 * 1024;
-const askpassName = 'sftp-askpass.sh';
 const idleCloseMs = 120_000;
 const startTimeoutMs = 60_000;
 const commandTimeoutMs = 540_000;
@@ -157,18 +157,6 @@ export function sftpFailure(stderr: string, fallback: string) {
   if (/Connection (refused|timed out|closed|reset)|Couldn't read packet|kex_exchange/i.test(stderr))
     return fail('SFTP_CONNECT_FAILED', '无法建立 SFTP 连接。');
   return fail('SFTP_FAILED', fallback);
-}
-
-function ensureAskpass(stateDir: string) {
-  const file = path.join(stateDir, askpassName);
-  const script = '#!/bin/sh\nprintf \'%s\\n\' "$BASTION_BRIDGE_SFTP_PASSWORD"\n';
-  let current = '';
-  try {
-    current = fs.readFileSync(file, 'utf8');
-  } catch {}
-  if (current !== script) fs.writeFileSync(file, script, { mode: 0o700 });
-  fs.chmodSync(file, 0o700);
-  return file;
 }
 
 type Pending = {
@@ -415,7 +403,7 @@ export class SftpClient {
   }
 
   private startSession(options: SftpOptions) {
-    const askpass = ensureAskpass(this.target.stateDir);
+    const askpass = ensureAskpass(path.join(this.target.stateDir, 'sftp-askpass.sh'), 'SFTP');
     const child = spawn('sftp', this.args(), {
       stdio: ['pipe', 'pipe', 'pipe'],
       // The portal password reaches the askpass helper through its environment;

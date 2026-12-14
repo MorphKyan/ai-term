@@ -577,7 +577,17 @@ test('portal SSH replaces the interactive login and keeps the OTP out of the com
   const wrapper = path.join(root, 'state', 'portal-ssh-one.sh');
   assert.equal(fs.statSync(wrapper).mode & 0o777, 0o700);
   assert.match(fs.readFileSync(wrapper, 'utf8'), /BASTION_BRIDGE_SSH_PASSWORD/);
+  const askpass = path.join(store.stateDir, 'portal-ssh-askpass.sh');
+  assert.equal(
+    fs.readFileSync(askpass, 'utf8'),
+    `#!/bin/sh\nprintf '%s\\n' "$BASTION_BRIDGE_SSH_PASSWORD"\n`,
+  );
+  const oldTime = new Date('2020-01-01T00:00:00Z');
+  fs.utimesSync(askpass, oldTime, oldTime);
+  fs.chmodSync(askpass, 0o755);
   await manager.ensure('one~logs');
+  assert.equal(fs.statSync(askpass).mtimeMs, oldTime.getTime());
+  assert.equal(fs.statSync(askpass).mode & 0o777, 0o700);
   assert.equal(terminal.commands.length, 2);
   const other = path.join(root, 'state', 'portal-ssh-one~logs.sh');
   assert.ok(fs.existsSync(other));

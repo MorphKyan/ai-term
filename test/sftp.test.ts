@@ -150,6 +150,12 @@ test('sftp session reuses one process and serializes concurrent commands', async
     assert.equal(first[0].size, 12);
     assert.equal(second[0].path, '/data/file.bin');
     assert.equal(session.starts().length, 1);
+    const askpass = path.join(session.root, 'sftp-askpass.sh');
+    assert.equal(
+      fs.readFileSync(askpass, 'utf8'),
+      `#!/bin/sh\nprintf '%s\\n' "$BASTION_BRIDGE_SFTP_PASSWORD"\n`,
+    );
+    assert.equal(fs.statSync(askpass).mode & 0o777, 0o700);
   } finally {
     session.cleanup();
   }
