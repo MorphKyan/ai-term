@@ -99,7 +99,7 @@ test('terminal controls discard rejected leases immediately but retain busy or u
   assert.equal(fetch.mock.callCount(), 8);
 });
 
-test('new executions require an echoed request ID; history can still read legacy results', () => {
+test('history requires the selected asset and operation ID even when request IDs match', () => {
   const result = {
     id: 'existing',
     asset: 'demo',
@@ -112,15 +112,11 @@ test('new executions require an echoed request ID; history can still read legacy
     cursor: 3,
     truncated: false,
   };
-  const expected = { requestId: 'current' };
-  for (const requestId of [undefined, 'older', 'current ']) {
-    assert.throws(() => readResult({ ...result, requestId }, 'demo', expected), /无效的操作结果/);
-  }
-  const reply = { ...result, ...expected };
-  assert.equal(readResult(reply, 'demo', expected).id, 'existing');
-  assert.throws(() => readResult(reply, 'other', expected), /无效的操作结果/);
-  assert.equal(readResult(result, 'demo', { id: 'existing' }).output, 'old');
-  assert.throws(() => readResult(result, 'demo', { id: 'other' }), /无效的操作结果/);
+  const expected = { id: result.id, requestId: 'current' };
+  assert.equal(readResult(result, 'demo', expected).output, 'old');
+  assert.throws(() => readResult(result, 'other', expected), /无效的操作结果/);
+  const stale = { ...result, id: 'other', requestId: expected.requestId };
+  assert.throws(() => readResult(stale, 'demo', expected), /无效的操作结果/);
 });
 
 test('page reads reject stalls even at cursor zero but accept cleaned output and EOF', () => {

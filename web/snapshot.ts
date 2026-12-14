@@ -97,24 +97,17 @@ const operationResult = z.extend(operation, {
   leaseToken: optionalText,
 }) satisfies z.ZodMiniType<OperationResult>;
 
-// A new execution has no operation ID yet. Match the request before trusting its result.
 export function readResult(
   value: unknown,
   asset: string,
-  expected: { id: string; cursor?: number } | { requestId: string },
+  expected: { id: string; cursor?: number },
 ): OperationResult {
   const parsed = operationResult.safeParse(value);
-  if (
-    !parsed.success ||
-    parsed.data.asset !== asset ||
-    ('id' in expected
-      ? parsed.data.id !== expected.id
-      : parsed.data.requestId !== expected.requestId)
-  ) {
+  if (!parsed.success || parsed.data.asset !== asset || parsed.data.id !== expected.id) {
     throw new Error('收到无效的操作结果，已保留之前的内容。');
   }
   const { totalBytes, cursor, truncated, output } = parsed.data;
-  const start = 'id' in expected ? expected.cursor : undefined;
+  const start = expected.cursor;
   // Cursors count raw bytes. Cleaning can erase a whole page; only EOF may stay put.
   if (
     (totalBytes !== undefined && (cursor > totalBytes || truncated !== cursor < totalBytes)) ||
