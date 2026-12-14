@@ -51,14 +51,13 @@ export async function takeover(asset: string): Promise<string> {
 }
 
 export async function leaseAction(
-  action: 'renew' | 'release' | 'confirm' | 'interrupt',
+  action: 'renew' | 'release',
   asset: string,
   leaseToken: string | undefined,
   forget: (asset: string, token: string) => void,
 ) {
   try {
-    if (action === 'interrupt') await call('key', { asset, leaseToken, key: 'Ctrl-C' });
-    else await call(action, { asset, leaseToken });
+    await call(action, { asset, leaseToken });
   } catch (error) {
     if (
       leaseToken &&
@@ -68,5 +67,5 @@ export async function leaseAction(
       forget(asset, leaseToken);
     throw error;
   }
-  if (leaseToken && (action === 'release' || action === 'confirm')) forget(asset, leaseToken);
+  if (leaseToken && action === 'release') forget(asset, leaseToken);
 }

@@ -87,14 +87,14 @@ test('terminal controls discard rejected leases immediately but retain busy or u
   const run = (action: Parameters<typeof leaseAction>[0]) =>
     leaseAction(action, 'demo', 'old', (asset, token) => forgotten.push([asset, token]));
   await assert.rejects(run('release'), { code: 'TERMINAL_BUSY' });
-  await assert.rejects(run('confirm'), { code: 'INVALID_RESPONSE' });
   await assert.rejects(run('release'), { code: 'INVALID_RESPONSE' });
-  await run('interrupt');
+  await assert.rejects(run('release'), { code: 'INVALID_RESPONSE' });
+  await run('renew');
   assert.equal(forgotten.length, 0);
   await assert.rejects(run('release'), { code: 'LEASE_INVALID' });
-  await assert.rejects(run('interrupt'), { code: 'NOT_CONNECTED' });
+  await assert.rejects(run('renew'), { code: 'NOT_CONNECTED' });
   await assert.rejects(run('renew'), { code: 'UNKNOWN_ASSET' });
-  await run('confirm');
+  await run('release');
   assert.deepEqual(forgotten, Array(4).fill(['demo', 'old']));
   assert.equal(fetch.mock.callCount(), 8);
 });
