@@ -119,6 +119,27 @@ test('history requires the selected asset and operation ID even when request IDs
   assert.throws(() => readResult(stale, 'demo', expected), /无效的操作结果/);
 });
 
+test('history reads a running operation without retaining lease metadata', () => {
+  const result = {
+    id: 'running',
+    asset: 'demo',
+    command: 'fixture',
+    status: 'running',
+    exitCode: null,
+    createdAt: 1,
+    outputDropped: false,
+    output: 'partial',
+    cursor: 7,
+    truncated: false,
+  };
+  const expected = { id: result.id };
+  assert.deepEqual(readResult(result, 'demo', expected), result);
+  assert.deepEqual(
+    readResult({ ...result, leaseToken: 'unused-fixture-metadata' }, 'demo', expected),
+    result,
+  );
+});
+
 test('page reads reject stalls even at cursor zero but accept cleaned output and EOF', () => {
   const page = {
     id: 'op',

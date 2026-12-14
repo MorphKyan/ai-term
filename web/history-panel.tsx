@@ -252,11 +252,11 @@ export function HistoryPanel({
   const [pollIssue, setPollIssue] = useState<string>();
   useEffect(() => {
     if (result?.status !== 'running' || pollIssue === result.id) return;
-    const { id, leaseToken } = result;
+    const { id } = result;
     return poll(
       2000,
       'later',
-      (signal) => call('operation_wait', { operationId: id, waitMs: 0, leaseToken }, signal),
+      (signal) => call('operation_wait', { operationId: id, waitMs: 0 }, signal),
       (value) => {
         const next = readResult(value, asset, { id });
         setResult((current) =>
@@ -267,7 +267,7 @@ export function HistoryPanel({
       },
       () => setPollIssue(id),
     );
-  }, [asset, result?.id, result?.status, result?.leaseToken, pollIssue]);
+  }, [asset, result?.id, result?.status, pollIssue]);
   const readOperation = useCallback(
     async (id: string, cursor?: number) => {
       const response = await call('operation_read', { operationId: id, cursor });

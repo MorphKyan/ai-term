@@ -94,7 +94,6 @@ const operationResult = z.extend(operation, {
   cursor: integer.check(z.nonnegative()),
   totalBytes: z.optional(integer.check(z.nonnegative())),
   truncated: z.boolean(),
-  leaseToken: optionalText,
 }) satisfies z.ZodMiniType<OperationResult>;
 
 export function readResult(
