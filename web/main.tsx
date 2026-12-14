@@ -807,7 +807,7 @@ function App() {
                   >
                     <strong>
                       <span>{assetOf(row.asset)}</span>
-                      {row.asset.slice(assetOf(row.asset).length)}
+                      <span>{row.asset.slice(assetOf(row.asset).length)}</span>
                     </strong>
                     <small>
                       <i className={`status-dot ${row.status}`} />

@@ -30,10 +30,11 @@ async function workspace(page: Page) {
       if (msg.type === 'input') calls.push([asset, msg.leaseToken, msg.text].join(':'));
     });
   });
+  await page.route('**/api/files', (route) => route.fulfill({ json: [] }));
   await page.route('**/api/events', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
+      body: 'retry: 300\ndata: ' + JSON.stringify(state) + '\n\n',
     }),
   );
   await page.route('**/api/rpc', (route) => {

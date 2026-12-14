@@ -858,6 +858,10 @@ aside .section-top button,
   display: flex;
   min-width: 0;
 }
+.connection-list strong span + span {
+  flex: none;
+  max-width: 65%;
+}
 .connection-list strong span,
 .connection-list small {
   overflow: hidden;
