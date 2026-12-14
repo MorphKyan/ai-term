@@ -171,7 +171,8 @@ test('recovering terminal can be taken over but never promises immediate text in
   await expect(status).toHaveText('只读监控 · 中断确认中');
   await page.getByRole('button', { name: '接管终端' }).click();
   await expect(status).toHaveText('中断确认中，暂不可输入');
-  await expect(page.getByRole('button', { name: '确认终端可复用' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '释放', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '确认终端可复用' })).toHaveCount(0);
 });
 
 test('natural asset sorting handles numeric suffixes', async ({ page, request }) => {
