@@ -248,8 +248,17 @@ test('portal login, SMS code, devices and access payload', async (t) => {
   assert.equal(awaiting.status, 'awaiting_code');
   assert.equal(awaiting.username, 'tester');
   assert.equal((await portal.probe()).status, 'awaiting_code');
+  const cookieDir = path.join(store.stateDir, 'portals');
+  const cookieFile = path.join(cookieDir, 'qizhi.json');
+  assert.equal(fs.existsSync(cookieFile), false);
+  fs.mkdirSync(cookieDir, { recursive: true });
+  fs.chmodSync(cookieDir, 0o755);
   const loggedIn = await portal.submitCode('123456');
   assert.equal(loggedIn.status, 'logged_in');
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(cookieDir).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(cookieFile).mode & 0o777, 0o600);
+  }
 
   const devices = await portal.devices();
   assert.equal(devices.length, 1);
@@ -278,6 +287,7 @@ test('portal login, SMS code, devices and access payload', async (t) => {
   assert.equal(restored.state().status, 'logged_in');
   assert.equal((await restored.probe()).status, 'logged_in');
   assert.equal((await restored.logout()).status, 'logged_out');
+  assert.equal(fs.existsSync(cookieFile), false);
   assert.equal(
     new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl }).state().status,
     'logged_out',

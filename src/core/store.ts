@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Asset, Config, Binding, Operation } from '../shared.js';
 import {
@@ -11,6 +10,7 @@ import {
   indexAssetIdentities,
   settingLimits,
 } from '../shared.js';
+import { writePrivateJson } from './private-json.js';
 
 export function findAsset(assets: Asset[], nameOrIp: string): Asset {
   const named = assets.find((asset) => asset.name === nameOrIp);
@@ -126,7 +126,7 @@ export class Store {
       fs.chmodSync(dir, 0o700);
     }
     this.socketPath = path.join(this.stateDir, 'daemon.sock');
-    if (!fs.existsSync(this.configPath)) this.write(this.configPath, defaultConfig);
+    if (!fs.existsSync(this.configPath)) writePrivateJson(this.configPath, defaultConfig);
   }
   get configPath() {
     return path.join(this.configDir, 'config.json');
@@ -145,18 +145,6 @@ export class Store {
       throw new ToolError('STORE_INVALID', 'A private state file is invalid; inspect it locally.');
     }
   }
-  private write(file: string, value: unknown) {
-    const tmp = `${file}.${randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-      fs.renameSync(tmp, file);
-      fs.chmodSync(file, 0o600);
-    } finally {
-      try {
-        fs.unlinkSync(tmp);
-      } catch {}
-    }
-  }
   config(): Config {
     return configSchema.parse(this.read(this.configPath, defaultConfig));
   }
@@ -167,7 +155,7 @@ export class Store {
     const c = configSchema.parse(value);
     // Run the owner's synchronous guard against exactly the rows that will be written.
     checkAssets?.(c.assets);
-    this.write(this.configPath, c);
+    writePrivateJson(this.configPath, c);
     return c;
   }
   credentials(): Record<string, { password: string }> {
@@ -180,16 +168,16 @@ export class Store {
     const c = this.credentials();
     if (password === undefined) delete c[id];
     else c[id] = { password };
-    this.write(path.join(this.configDir, 'credentials.json'), c);
+    writePrivateJson(path.join(this.configDir, 'credentials.json'), c);
   }
   bindings(): Binding[] {
     return this.read(path.join(this.stateDir, 'sessions.json'), []);
   }
   saveBindings(b: Binding[]) {
-    this.write(path.join(this.stateDir, 'sessions.json'), b);
+    writePrivateJson(path.join(this.stateDir, 'sessions.json'), b);
   }
   saveOperation(o: Operation) {
-    this.write(path.join(this.operationDir, `${o.id}.json`), o);
+    writePrivateJson(path.join(this.operationDir, `${o.id}.json`), o);
   }
   operations(): Operation[] {
     const directory = this.operationDir;

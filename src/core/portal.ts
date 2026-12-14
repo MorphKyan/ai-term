@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createCipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { ToolError, type Bastion, type PortalState } from '../shared.js';
+import { writePrivateJson } from './private-json.js';
 import type { Store } from './store.js';
 
 interface PortalDevice {
@@ -644,16 +645,7 @@ export class PortalSession {
       username: this.current.username,
       cookies: [...this.cookies.entries()].map(([name, entry]) => ({ name, ...entry })),
     };
-    const file = `${this.cookieFile}.${randomBytes(6).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-      fs.renameSync(file, this.cookieFile);
-      fs.chmodSync(this.cookieFile, 0o600);
-    } finally {
-      try {
-        fs.unlinkSync(file);
-      } catch {}
-    }
+    writePrivateJson(this.cookieFile, data, randomBytes(6).toString('hex'));
   }
 
   private removeCookieFile() {
