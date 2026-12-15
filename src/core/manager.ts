@@ -34,7 +34,7 @@ import { PortalFiles, type PortalFileArgs } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
 import { openSshOptions } from './openssh.js';
 import { ensureAskpass } from './askpass.js';
-import type { ActionArgs } from '../actions.js';
+import { type ActionArgs, defaultWaitMs, maxWaitMs, subshellWaitMs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
 import { Tmux, type Terminal, type TerminalBridge, scanHost, saveTrustedKeys } from './tmux.js';
 import { CommandFrame, makeCommand, cleanOutput, shellQuote, OutputCleaner } from './framing.js';
@@ -933,8 +933,10 @@ export class Manager extends EventEmitter {
           : undefined;
       return { id: old.id, token: args.leaseToken ?? token };
     };
+    const waitMs =
+      args.waitMs ?? (executionMode === 'session' ? defaultWaitMs : subshellWaitMs.default);
     const existing = findExisting();
-    if (existing) return this.wait(existing.id, args.waitMs ?? 30000, existing.token, touchLease);
+    if (existing) return this.wait(existing.id, waitMs, existing.token, touchLease);
     await this.ensure(args.asset);
     const created = await this.queue.run(args.asset, async () => {
       const s = this.session(args.asset);
@@ -993,7 +995,7 @@ export class Manager extends EventEmitter {
       return { id, token };
     });
     if ('pending' in created) return created.pending;
-    return this.wait(created.id!, args.waitMs ?? 30000, created.token, touchLease);
+    return this.wait(created.id!, waitMs, created.token, touchLease);
   }
   private operation(id: string) {
     const operation = this.operations.get(id);
@@ -1036,7 +1038,7 @@ export class Manager extends EventEmitter {
     const operation = this.operation(id);
     const s = this.sessions.get(operation.asset);
     const active = () => s?.activeJob?.operation.id === id || this.commandBatches.has(id);
-    waitMs = Math.max(0, Math.min(60000, waitMs));
+    waitMs = Math.max(0, Math.min(maxWaitMs, waitMs));
     if (
       token &&
       s &&
@@ -1112,7 +1114,7 @@ export class Manager extends EventEmitter {
     });
     if ('pending' in created) return created.pending;
     if (!created.existing) void this.runCommandBatch(created.id!, args, owner);
-    return this.wait(created.id!, args.waitMs ?? 30000, created.token);
+    return this.wait(created.id!, args.waitMs ?? subshellWaitMs.default, created.token);
   }
   private async runCommandBatch(id: string, args: BatchArgs, owner: string) {
     const operation = this.operations.get(id)!;
@@ -1515,7 +1517,7 @@ export class Manager extends EventEmitter {
           : this.executeSubshellBatch(resolved, owner);
       }
       case 'operation_wait':
-        return this.wait(args.operationId, args.waitMs ?? 30000, args.leaseToken);
+        return this.wait(args.operationId, args.waitMs ?? defaultWaitMs, args.leaseToken);
       case 'operation_read':
         return this.result(args.operationId, args.cursor, args.maxBytes);
       case 'batch_start':

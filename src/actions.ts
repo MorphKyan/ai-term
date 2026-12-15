@@ -17,13 +17,18 @@ const assetNameOrIpv4 = z
 const token = z.string().uuid().describe('acquire 返回的 lease.token 或运行中的 leaseToken');
 const cursor = z.number().int().min(0).optional();
 const operationId = z.string().uuid().describe('执行结果的 id');
-const waitMs = z
-  .number()
-  .int()
-  .min(0)
-  .max(60000)
-  .optional()
-  .describe('等待毫秒数，默认 30000，0 立即返回');
+export const defaultWaitMs = 300_000;
+export const maxWaitMs = 600_000;
+export const subshellWaitMs = { default: 30_000, max: 60_000 };
+const waitSchema = (fallback: number, max: number) =>
+  z
+    .number()
+    .int()
+    .min(0)
+    .max(max)
+    .optional()
+    .describe(`等待毫秒数，默认 ${fallback}，最大 ${max}，0 立即返回`);
+const waitMs = waitSchema(defaultWaitMs, maxWaitMs);
 const requestId = z
   .string()
   .min(1)
@@ -55,9 +60,13 @@ const execution = {
     .regex(/^[^\x00]*$/)
     .optional(),
   requestId,
-  waitMs,
 };
-const subshell = { ...execution, asset: assetNameOrIpv4, leaseToken: token.optional() };
+const subshell = {
+  ...execution,
+  waitMs: waitSchema(subshellWaitMs.default, subshellWaitMs.max),
+  asset: assetNameOrIpv4,
+  leaseToken: token.optional(),
+};
 export const actions = {
   state: z.object({}),
   config_save: z.object({
@@ -103,6 +112,7 @@ export const actions = {
   close: z.object({ asset }),
   exec: z.object({
     ...execution,
+    waitMs,
     command,
     leaseToken: token,
   }),

@@ -30,6 +30,8 @@ node dist/cli.js release web01 --lease LEASE_TOKEN
 
 `acquire` 可用 `--purpose` 标注占用用途（最多 200 个字符）。用途会显示在网页上，也能用 `list --query` 搜索，请勿填写敏感信息。
 
+`exec` 和 `operation_wait`（CLI：`wait`）默认等待 5 分钟，最长 10 分钟。用 `waitMs`（CLI：`--wait-ms`）指定毫秒数，0 立即返回。命令完成即返回；等待到期仍在运行时，用原 `id` 继续等待，不要重新执行。MCP 客户端的工具超时应长于等待时间，并预留通信时间。
+
 用 `acquire` 返回的完整连接键和当前令牌。并行 SSH 使用 `web01~logs` 等独立连接键。 `exec` 保留当前 Shell；`subshell-exec` / `subshell-batch` 不共享环境。释放只归还输入权。结果为 `unknown` 时先核实，不自动重跑；查同一请求时保留原 `requestId`。
 
 MCP 使用 stdio：`node /绝对路径/dist/mcp.js`。用 `config --snapshot` 导出配置和版本，编辑其中的 `config` 后用 `config --config-file FILE` 导回，过期快照会被拒绝。可先用 `config --config-file FILE --check` 离线校验裸配置或快照，仅返回资产和堡垒机数量，不写入、不检查当前版本或连接占用。裸配置文件导入是完整替换；直接调 `config_save` 需传 `expectedRevision`。

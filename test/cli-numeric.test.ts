@@ -21,7 +21,10 @@ test('CLI validates decimal options before initializing daemon state', (t) => {
   }
 
   for (const [command, flag, value] of [
-    ['wait', '--wait-ms', '60001'],
+    ['wait', '--wait-ms', '600001'],
+    ['exec', '--wait-ms', '600001'],
+    ['subshell-exec', '--wait-ms', '60001'],
+    ['subshell-batch', '--wait-ms', '60001'],
     ['wait', '--wait-ms', ''],
     ['subshell-exec', '--wait-ms', 'NaN'],
     ['read', '--cursor', '-1'],
@@ -34,7 +37,7 @@ test('CLI validates decimal options before initializing daemon state', (t) => {
     assert.ok(error.message.includes(flag));
   }
   // Valid bounds reach the next local check without starting a daemon.
-  for (const wait of ['0', '60000']) {
+  for (const wait of ['0', '600000']) {
     assert.equal(failure('exec', 'fixture', 'true', '--wait-ms', wait).code, 'LEASE_REQUIRED');
   }
   assert.equal(

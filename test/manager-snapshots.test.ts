@@ -581,3 +581,44 @@ test('read-only waits observe the requested completion or timeout without lease 
   await assert.rejects(manager.wait('2', 5), { code: 'UNKNOWN_OPERATION' });
   assert.equal(config.mock.callCount(), 0);
 });
+
+test('exec retries and operation_wait return the same running job after 5 or up to 10 minutes', async (t) => {
+  const args = { asset: 'demo', command: 'fixture', requestId: 'retry', leaseToken: 'token' };
+  const signature = createHash('sha256')
+    .update(JSON.stringify([args.asset, args.command, null]))
+    .digest('hex');
+  const { manager, store } = fixture(t, [
+    { ...operation(1), requestId: args.requestId, signature, executionMode: 'session' },
+  ]);
+  store.saveConfig({
+    ...store.config(),
+    bastions: [{ id: 'test', name: 'Test', host: 'example.test' }],
+    assets: [{ name: 'demo', ip: '192.0.2.1', bastion: 'test' }],
+  });
+  manager.sessions.set(args.asset, {
+    asset: args.asset,
+    status: 'ready',
+    output: '',
+    cursor: 0,
+    extraSecrets: [],
+    lease: { token: args.leaseToken, owner: 'test', kind: 'agent', expiresAt: Date.now() + 60000 },
+    redactor: new Redactor(() => []),
+  });
+  manager.operations.get('1')!.status = 'running';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [action, input] of [
+    ['exec', args],
+    ['operation_wait', { operationId: '1' }],
+  ] as const) {
+    for (const waitMs of [undefined, 600000, 0]) {
+      const pending = manager.call(action, { ...input, waitMs });
+      if (waitMs !== 0) {
+        t.mock.timers.tick((waitMs ?? 300000) - 1);
+        assert.equal(manager.listenerCount('operation'), 1);
+        t.mock.timers.tick(1);
+      }
+      assert.equal(manager.listenerCount('operation'), 0);
+      assert.partialDeepStrictEqual(await pending, { id: '1', status: 'running' });
+    }
+  }
+});

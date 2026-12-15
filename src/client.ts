@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { SftpProgress } from './core/sftp.js';
 import { Store } from './core/store.js';
 import { replyKind, ToolError } from './shared.js';
-import { isStreamAction } from './actions.js';
+import { isStreamAction, maxWaitMs } from './actions.js';
 
 // Only the transport can establish absence. A daemon error code is not socket evidence.
 class DaemonUnavailable extends ToolError {}
@@ -197,7 +197,9 @@ function post(
       disconnected();
     });
     req.on('close', disconnected);
-    req.setTimeout(options ? 600_000 : 70_000, () => {
+    const rpcTimeout =
+      action === 'exec' || action === 'operation_wait' ? maxWaitMs + 70_000 : 70_000;
+    req.setTimeout(options ? 600_000 : rpcTimeout, () => {
       if (settled) return;
       disconnected();
       req.destroy();
