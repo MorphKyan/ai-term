@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { expect, test, type Page } from '@playwright/test';
 
 function portalSnapshot(status: 'logged_out' | 'awaiting_code', saved = false) {
@@ -26,12 +27,7 @@ function portalSnapshot(status: 'logged_out' | 'awaiting_code', saved = false) {
 
 async function mockPortal(page: Page, status: 'logged_out' | 'awaiting_code', saved = false) {
   const state = portalSnapshot(status, saved);
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
 }
 
 for (const saved of [false, true]) {

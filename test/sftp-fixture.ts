@@ -5,6 +5,7 @@ import path from 'node:path';
 // 触发远端错误；-ls /die 直接退出，模拟会话断开；-ls /slow 挂起用于取消。
 const fakeSftp = `#!/bin/sh
 printf '%s\\n' "$$" >> "$SFTP_FAKE_LOG"
+printf '%s\\0' "$@" > "$SFTP_FAKE_LOG.argv"
 while IFS= read -r line; do
   set -- $line
   case "$1" in
@@ -52,6 +53,10 @@ export function fakeSftpProcess(root: string) {
   process.env.SFTP_FAKE_LOG = log;
   return {
     log,
+    args() {
+      const raw = fs.readFileSync(log + '.argv', 'utf8');
+      return raw.split('\0').slice(0, -1);
+    },
     starts() {
       if (!fs.existsSync(log)) return [];
       return fs.readFileSync(log, 'utf8').trim().split('\n').map(Number);

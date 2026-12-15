@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { test, expect } from '@playwright/test';
 
 test('return to latest output from scrollback without reconnecting or sending input', async ({
@@ -8,12 +9,7 @@ test('return to latest output from scrollback without reconnecting or sending in
   state.sessions = [
     { asset: 'demo', ip: state.config.assets[0].ip, status: 'ready', connected: true },
   ];
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   let connections = 0;
   let sendOutput!: (text: string) => void;
   const inputs: string[] = [];

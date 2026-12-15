@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isRemoteFilePath, ToolError } from '../shared.js';
+import { openSshOptions } from './openssh.js';
 import { ensureAskpass } from './askpass.js';
 
 interface SftpTarget {
@@ -182,8 +183,6 @@ export class SftpClient {
   private child?: ChildProcessWithoutNullStreams;
   private chain: Promise<unknown> = Promise.resolve();
   private pending?: Pending;
-  private stdoutBuffer = '';
-  private stderrBuffer = '';
   private idleTimer?: NodeJS.Timeout;
   private closed = false;
   private stopped = Promise.resolve();
@@ -358,28 +357,7 @@ export class SftpClient {
       '/dev/null',
       '-b',
       '-',
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      'UpdateHostKeys=no',
-      '-o',
-      'GlobalKnownHostsFile=/dev/null',
-      '-o',
-      `UserKnownHostsFile=${this.target.knownHosts}`,
-      '-o',
-      'ConnectTimeout=20',
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-o',
-      'PubkeyAuthentication=no',
-      '-o',
-      'PreferredAuthentications=password',
-      '-o',
-      'NumberOfPasswordPrompts=1',
-      '-o',
-      'LogLevel=ERROR',
+      ...openSshOptions(this.target.knownHosts, 20, 15),
       '-P',
       String(this.target.port),
       '--',
@@ -418,8 +396,6 @@ export class SftpClient {
     });
     this.child = child;
     this.stopped = new Promise<void>((resolve) => child.once('close', () => resolve()));
-    this.stdoutBuffer = '';
-    this.stderrBuffer = '';
     child.stdin.on('error', () => {
       if (this.child === child) this.fail(this.sessionLost());
     });
@@ -456,8 +432,6 @@ export class SftpClient {
         reject,
       };
       this.pending = pending;
-      this.stdoutBuffer = '';
-      this.stderrBuffer = '';
       this.disarmIdle();
       if (options.signal) {
         pending.signal = options.signal;
@@ -492,36 +466,28 @@ export class SftpClient {
     if (!pending) return;
     if (isError) {
       if (pending.gotErr) return;
-      this.stderrBuffer += text;
-      if (this.stderrBuffer.length > maxErrorBytes) {
+      pending.stderr += text;
+      if (pending.stderr.length > maxErrorBytes) {
         this.fail(new ToolError('SFTP_FAILED', '远端返回的错误信息过长，已关闭会话。'));
         return;
       }
+      const index = pending.stderr.indexOf(`${pending.err}\n`);
+      if (index < 0) return;
+      pending.stderr = pending.stderr.slice(0, index);
+      pending.gotErr = true;
     } else {
       if (pending.gotOut) return;
-      this.stdoutBuffer += text;
-      if (this.stdoutBuffer.length > maxOutputBytes) {
+      pending.stdout += text;
+      if (pending.stdout.length > maxOutputBytes) {
         this.fail(new ToolError('SFTP_OUTPUT_TOO_LARGE', '远端返回的数据过大，请缩小目录范围。'));
         return;
       }
-    }
-    if (!isError && !pending.gotOut) {
-      const index = ('\n' + this.stdoutBuffer).indexOf(`\n${pending.out}\n`);
+      const index = ('\n' + pending.stdout).indexOf(`\n${pending.out}\n`);
       if (index < 0) return;
-      pending.stdout = this.stdoutBuffer.slice(0, index);
-      this.stdoutBuffer = '';
+      pending.stdout = pending.stdout.slice(0, index);
       pending.gotOut = true;
-      this.complete(pending);
-      return;
     }
-    if (isError && !pending.gotErr) {
-      const index = this.stderrBuffer.indexOf(`${pending.err}\n`);
-      if (index < 0) return;
-      pending.stderr = this.stderrBuffer.slice(0, index);
-      this.stderrBuffer = '';
-      pending.gotErr = true;
-      this.complete(pending);
-    }
+    this.complete(pending);
   }
 
   private complete(pending: Pending) {
@@ -551,10 +517,9 @@ export class SftpClient {
   private onExit() {
     this.child = undefined;
     const pending = this.pending;
-    const stderr = pending?.stderr || this.stderrBuffer;
     this.fail(
-      pending?.handshake && stderr.trim()
-        ? sftpFailure(stderr, pending.fallback)
+      pending?.handshake && pending.stderr.trim()
+        ? sftpFailure(pending.stderr, pending.fallback)
         : this.sessionLost(),
     );
   }

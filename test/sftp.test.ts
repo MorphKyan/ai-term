@@ -176,6 +176,53 @@ test('sftp session reports a failed command and keeps serving', async () => {
   }
 });
 
+function scriptedSession(script: string) {
+  const session = fakeSession();
+  fs.writeFileSync(path.join(session.root, 'bin', 'sftp'), '#!/bin/sh\n' + script);
+  return session;
+}
+
+test('handshake exit keeps incomplete stderr after the stdout marker', async (t) => {
+  const session = scriptedSession(`
+    read -r cmd out
+    read -r cmd err redirect
+    echo "$out"
+    printf 'Host key verification failed' >&2
+    exit 1
+  `);
+  t.after(() => session.cleanup());
+  await assert.rejects(session.client.list('/data'), { code: 'SFTP_HOST_KEY_MISMATCH' });
+});
+
+test('split markers in opposite stream orders discard trailing output', async (t) => {
+  const session = scriptedSession(`
+    read -r cmd out
+    read -r cmd err redirect
+    echo "$out"
+    sleep 0.02
+    echo "$err" >&2
+    read -r command
+    read -r cmd out
+    read -r cmd err redirect
+    printf '%s' "$err" >&2
+    sleep 0.02
+    echo >&2
+    echo 'ignored' >&2
+    printf '%s' '-rw-r--r--    1 1000 1001 12 Dec  2 09:41 file'
+    sleep 0.02
+    echo '.bin'
+    printf '%s' "$out"
+    sleep 0.02
+    echo
+    echo '-rw-r--r--    1 1000 1001 12 Dec  2 09:41 ignored'
+    read -r command
+  `);
+  t.after(() => session.cleanup());
+  const entries = await session.client.list('/data');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, 'file.bin');
+});
+
 test('sftp session rejects work when the transport dies', async () => {
   const session = fakeSession();
   try {

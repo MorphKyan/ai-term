@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { selectedTab } from './selected-tab';
 import { test, expect, type Page } from '@playwright/test';
 
@@ -35,12 +36,7 @@ async function mockSessions(
     state.config.assets.push({ name: 'replica', ip, bastion: 'backup' });
   }
   await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
 }
 
 test('search previews and opens the exact sibling ahead of a longer connection key', async ({

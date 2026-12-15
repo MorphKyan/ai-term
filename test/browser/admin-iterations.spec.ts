@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { selectedTab } from './selected-tab';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 
@@ -11,12 +12,7 @@ async function fixture(page: Page, request: APIRequestContext) {
     { asset: 'demo', ip: '127.0.0.1', status: 'ready', connected: true },
     { asset: 'staging', ip: '192.0.2.10', status: 'disconnected' },
   ];
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   return state;
 }
 
