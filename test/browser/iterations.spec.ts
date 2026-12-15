@@ -20,6 +20,11 @@ async function workspace(page: Page, request: APIRequestContext) {
   return state;
 }
 
+async function openOnlyHistoryEntry(page: Page) {
+  await page.getByText('最近操作 (1)', { exact: true }).click();
+  await page.locator('.history > button').click();
+}
+
 test('batch history renders on demand and remembers its outcome filter', async ({
   page,
   request,
@@ -584,8 +589,7 @@ test('copying a full history command never repeats the operation', async ({ page
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await page.getByText('查看本次操作的完整命令').click();
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.getByRole('button', { name: '复制完整命令' }).click();
@@ -608,8 +612,7 @@ test('output wrap keeps the original text intact', async ({ page, request }) => 
   };
   await page.route('**/api/rpc', (route) => route.fulfill({ json: { ok: true, result } }));
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const output = page.getByRole('region', { name: '操作输出' });
   const wrap = page.getByRole('button', { name: '输出自动换行' });
   const overflows = () => output.evaluate((el) => el.scrollWidth > el.clientWidth);
@@ -655,8 +658,7 @@ test('copy feedback follows refreshed output even when the byte cursor stays the
     };
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const copy = page.getByRole('button', { name: '复制已加载输出' });
   const feedback = page.getByText('已复制当前已加载的输出。');
   const refresh = page.getByRole('button', { name: '刷新操作结果' });
@@ -692,8 +694,7 @@ test('refresh reads operation history and does not submit a command', async ({ p
     });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await page.getByRole('button', { name: '刷新操作结果' }).click();
   await expect(page.locator('.result pre')).toHaveText('read 2');
   await expect(page.locator('.history > button')).toHaveAttribute('aria-pressed', 'true');
@@ -764,8 +765,7 @@ test('a stalled result poll cannot overlap or revive a closed result', async ({
   });
   await page.goto('/');
   await page.clock.install();
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await expect(page.locator('.result strong')).toContainText('执行中');
   try {
     await page.clock.fastForward(2100);
@@ -805,8 +805,7 @@ test('a failed poll preserves the last known status and offers a read-only recov
   });
   await page.goto('/');
   await page.clock.install();
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await expect(page.locator('.result strong')).toContainText('执行中');
   await page.clock.fastForward(2200);
   await expect(page.getByText('暂时无法获取最新状态。', { exact: false })).toBeVisible();
@@ -876,8 +875,7 @@ test('late compact status snapshots do not erase a loaded output page', async ({
   });
   await page.goto('/');
   await page.clock.install();
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await page.getByRole('button', { name: '读取后续输出' }).click();
   await expect(page.locator('.result pre')).toHaveText('hello world');
   await page.clock.fastForward(2200);
@@ -902,8 +900,7 @@ test('reusing a name for another IP clears the previous host’s open result', a
     }),
   );
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await expect(page.locator('.result pre')).toHaveText('old host');
   state.config.assets[0].ip = '192.0.2.80';
   await page.getByRole('button', { name: '重新连接' }).click();
@@ -949,8 +946,7 @@ test('a malformed operation response cannot erase the currently displayed output
     }),
   );
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await expect(page.locator('.result pre')).toHaveText('retained');
   valid = false;
   await page.getByRole('button', { name: '刷新操作结果' }).click();
@@ -985,8 +981,7 @@ test('dismissing a running result aborts its pending status request', async ({ p
   try {
     await page.goto('/');
     await page.clock.install();
-    await page.getByText('最近操作 (1)', { exact: true }).click();
-    await page.locator('.history > button').click();
+    await openOnlyHistoryEntry(page);
     await expect(page.locator('.result pre')).toHaveText('working');
     const poll = page.waitForRequest((r) => r.postDataJSON()?.action === 'operation_wait');
     await page.clock.fastForward(2200);
@@ -1260,8 +1255,7 @@ test('output pagination rejects rewinds and stalls but accepts cleaned pages and
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const more = page.getByRole('button', { name: '读取后续输出' });
   const output = page.locator('.result pre');
   const warning = page.getByRole('alert').filter({ hasText: '输出分页异常' });
@@ -1324,8 +1318,7 @@ for (const [button, prefix, expected] of [
     });
     await page.goto('/');
     await page.clock.install();
-    await page.getByText('最近操作 (1)', { exact: true }).click();
-    await page.locator('.history > button').click();
+    await openOnlyHistoryEntry(page);
     const refresh = page.getByRole('button', { name: '刷新操作结果' });
     const status = page.locator('.result strong');
     const timing = page.locator('.result .result-time');
@@ -1369,8 +1362,7 @@ test('history refresh isolates malformed metadata and results from a sibling ses
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const output = page.locator('.result pre');
   const refresh = page.getByRole('button', { name: '刷新操作结果' });
   await expect(output).toHaveText('retained');
@@ -1409,8 +1401,7 @@ test('completion exposes output appended after the last loaded page', async ({ p
   });
   await page.goto('/');
   await page.clock.install();
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const more = page.getByRole('button', { name: '读取后续输出' });
   const progress = page.locator('.result [role="status"]');
   await expect(progress).toHaveText('已读取 5 / 11 字节，仍有后续输出未加载。');
@@ -1740,8 +1731,7 @@ test('late clipboard feedback stays with the original connection', async ({ page
         window.addEventListener('finish-copy', () => resolve(), { once: true }),
       );
   });
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   await page.getByText('查看本次操作的完整命令').click();
   await expect(page.getByRole('button', { name: '复制工作目录' })).toHaveCount(0);
   await page.getByRole('button', { name: '复制完整命令' }).click();
@@ -1768,8 +1758,7 @@ test('jump between loaded output edges without fetching a truncated page', async
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const log = page.getByRole('region', { name: '操作输出' });
   await page.getByRole('button', { name: '已加载输出末尾' }).click();
   expect(
@@ -1794,8 +1783,7 @@ test('find literal text only in loaded output and navigate without reading more'
     return route.fulfill({ json: { ok: true, result } });
   });
   await page.goto('/');
-  await page.getByText('最近操作 (1)', { exact: true }).click();
-  await page.locator('.history > button').click();
+  await openOnlyHistoryEntry(page);
   const log = page.getByRole('region', { name: '操作输出' });
   const search = page.getByRole('searchbox', { name: '查找已加载输出' });
   await search.fill('[.*]');
