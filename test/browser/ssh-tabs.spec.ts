@@ -12,7 +12,7 @@ async function workspace(page: Page, status = 'ready') {
       port: 8766,
     },
     configRevision: '0'.repeat(64),
-    sessions: ['demo', 'demo~logs', 'other', 'idle'].map((asset) => ({
+    sessions: ['demo', 'demo~logs', 'other', 'other~logs', 'idle'].map((asset) => ({
       asset,
       ip,
       status: asset === 'idle' ? 'disconnected' : status,
@@ -62,15 +62,51 @@ test('连接 reuses the selected session after the target closes without offerin
   await expect.poll(() => calls).toEqual(['connect:demo']);
 });
 
-test('SSH tabs select full keys across assets and close only the new sibling', async ({ page }) => {
+test('SSH tabs follow the asset despite identical IPs and suffixes', async ({ page }) => {
   const calls = await workspace(page);
   const tabs = page.locator('.connection-list button');
   const active = page.locator('.connection-list button[aria-pressed=true]');
-  await expect(tabs).toHaveCount(3);
-  await expect(tabs.locator('strong')).toHaveText(['手动连接 1', 'logs', '手动连接 2']);
+  const select = (name: string) => page.locator('.asset-body').getByText(name, { exact: true });
+  await expect(tabs.locator('strong')).toHaveText(['手动连接 1', 'logs']);
+  await select('other').click();
+  await expect(tabs.locator('strong')).toHaveText(['手动连接 2', 'logs']);
+  await tabs.nth(1).click();
+  await expect(active).toHaveAttribute('title', 'other~logs');
+  await select('idle').click();
+  await expect(tabs).toHaveCount(1);
+  await expect(active).toHaveAttribute('title', 'idle');
+  await expect(active).toContainText('未连接');
+  await expect(page.locator('.toolbar .danger')).toBeDisabled();
+  await select('demo').click();
+  await expect(tabs.locator('strong')).toHaveText(['手动连接 1', 'logs']);
+  await tabs.nth(1).click();
+  await expect(active).toHaveAttribute('title', 'demo~logs');
+  expect(calls).toEqual([]);
+});
+
+test('closing the last SSH tab stays on the same asset', async ({ page }) => {
+  const calls = await workspace(page);
+  const tabs = page.locator('.connection-list button');
+  const close = page.locator('.toolbar .danger');
+  page.on('dialog', (dialog) => dialog.accept());
+  await expect(tabs).toHaveCount(2);
+  await close.click();
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs).toHaveAttribute('title', 'demo~logs');
+  await close.click();
+  await expect(tabs.locator('strong')).toHaveText(['手动连接 1']);
+  await expect(tabs).toHaveAttribute('title', 'demo');
+  await expect(tabs).toContainText('未连接');
+  await expect(close).toBeDisabled();
+  expect(calls).toEqual(['close:demo', 'close:demo~logs']);
+});
+
+test('SSH tabs create and close only the new sibling', async ({ page }) => {
+  const calls = await workspace(page);
+  const tabs = page.locator('.connection-list button');
+  const active = page.locator('.connection-list button[aria-pressed=true]');
+  await expect(tabs).toHaveCount(2);
   await expect(page.locator('.occupancy small')).toHaveText('SSH 2/4 · 0 执行中');
-  await tabs.nth(2).click();
-  await expect(active).toHaveAttribute('title', 'other');
   await tabs.nth(1).click();
   await expect(active).toHaveAttribute('title', 'demo~logs');
   await page.getByRole('button', { name: '新建 SSH' }).click();
@@ -81,7 +117,7 @@ test('SSH tabs select full keys across assets and close only the new sibling', a
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('.toolbar .danger').click();
   await expect(active).toHaveAttribute('title', 'demo');
-  await expect(tabs).toHaveCount(3, { timeout: 7000 });
+  await expect(tabs).toHaveCount(2, { timeout: 7000 });
   expect(calls).toEqual(['connect:' + created, 'close:' + created]);
 });
 
