@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { expect, test } from '@playwright/test';
 
 test('reload protects a rejected configuration draft until reset or successful save', async ({
@@ -19,12 +20,7 @@ test('reload protects a rejected configuration draft until reset or successful s
     portalCredentials: {},
   };
   await page.routeWebSocket(/.*/, () => {});
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   let saves = 0;
   await page.route('**/api/rpc', (route) => {
     saves++;

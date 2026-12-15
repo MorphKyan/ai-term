@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { selectedTab } from './selected-tab';
 import { test, expect } from '@playwright/test';
 import { localShell } from '../helpers';
@@ -641,12 +642,7 @@ test('takeover shows remote directories and file counts beside the terminal', as
     status: 'logged_in',
     url: 'https://portal.example.test',
   };
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   await page.route('**/api/files', (route) => {
     const { action, remotePath } = JSON.parse(
       decodeURIComponent(route.request().headers()['x-file-request']),
@@ -711,12 +707,7 @@ test('the unconfigured workspace explains the next step', async ({ page, request
   const state = await (await request.get('/api/state')).json();
   state.config.assets = [];
   state.sessions = [];
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   await page.goto('/');
   await expect(page.getByText('还没有资产。', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '添加资产' })).toBeEnabled();
@@ -757,12 +748,7 @@ test('assets remain selectable when the snapshot has no session rows', async ({
 }) => {
   const state = await (await request.get('/api/state')).json();
   state.sessions = [];
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   await page.goto('/');
   await expect(page.locator('.asset-body').getByText('demo', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '连接', exact: true })).toBeEnabled();
@@ -795,12 +781,7 @@ test('SFTP does not overlap slow polls or repeat a directory submission', async 
     status: 'logged_in',
     url: 'https://portal.example.test',
   };
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   let statusCalls = 0;
   let listCalls = 0;
   let releasePoll!: () => void;

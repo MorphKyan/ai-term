@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { test, expect, type Page, type APIRequestContext, type Route } from '@playwright/test';
 
 const entries = [
@@ -35,12 +36,7 @@ async function files(
     status: 'logged_in',
     url: 'https://portal.example.test',
   };
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   await page.route('**/api/rpc', (route) =>
     route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
   );

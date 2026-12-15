@@ -1,3 +1,4 @@
+import { routeWorkspaceEvents } from './workspace-events';
 import { test, expect } from '@playwright/test';
 
 test('narrow workspace keeps portal status, path and keyboard focus usable', async ({ page }) => {
@@ -19,12 +20,7 @@ test('narrow workspace keeps portal status, path and keyboard focus usable', asy
     portalCredentials: {},
   };
   await page.routeWebSocket(/.*/, (ws) => ws.onMessage(() => {}));
-  await page.route('**/api/events', (route) =>
-    route.fulfill({
-      contentType: 'text/event-stream',
-      body: 'data: ' + JSON.stringify(state) + '\n\n',
-    }),
-  );
+  await routeWorkspaceEvents(page, state);
   await page.route('**/api/rpc', (route) =>
     route.fulfill({ json: { ok: true, result: { lease: { token: 'mock-only' } } } }),
   );
