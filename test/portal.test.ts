@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -224,7 +224,7 @@ async function mockPortal(accounts = ['app']) {
   };
 }
 
-test('portal login, SMS code, devices and access payload', async (t) => {
+async function portalFixture(t: TestContext) {
   const mock = await mockPortal();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-portal-'));
   t.after(async () => {
@@ -242,8 +242,12 @@ test('portal login, SMS code, devices and access payload', async (t) => {
   };
   config.bastions = [bastion];
   store.saveConfig(config);
-
   const portal = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
+  return { mock, store, bastion, portal };
+}
+
+test('portal login, SMS code, devices and access payload', async (t) => {
+  const { mock, store, bastion, portal } = await portalFixture(t);
   assert.equal(portal.state().status, 'logged_out');
   const awaiting = await portal.login('tester', 'secret');
   assert.equal(awaiting.status, 'awaiting_code');
@@ -296,48 +300,14 @@ test('portal login, SMS code, devices and access payload', async (t) => {
 });
 
 test('portal rejects an invalid SMS code without losing the form', async (t) => {
-  const mock = await mockPortal();
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-portal-'));
-  t.after(async () => {
-    await mock.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const store = new Store(root);
-  const config = store.config();
-  const bastion: Bastion = {
-    id: 'qizhi',
-    name: 'Test portal',
-    host: '127.0.0.1',
-    port: 22,
-    username: 'tester',
-  };
-  config.bastions = [bastion];
-  store.saveConfig(config);
-  const portal = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
+  const { portal } = await portalFixture(t);
   assert.equal((await portal.login('tester', 'secret')).status, 'awaiting_code');
   await assert.rejects(() => portal.submitCode('000000'), { code: 'PORTAL_CODE_FAILED' });
   assert.equal((await portal.submitCode('123456')).status, 'logged_in');
 });
 
 test('portal reports a failed login that bounces back to the login page', async (t) => {
-  const mock = await mockPortal();
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-portal-'));
-  t.after(async () => {
-    await mock.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const store = new Store(root);
-  const config = store.config();
-  const bastion: Bastion = {
-    id: 'qizhi',
-    name: 'Test portal',
-    host: '127.0.0.1',
-    port: 22,
-    username: 'tester',
-  };
-  config.bastions = [bastion];
-  store.saveConfig(config);
-  const portal = new PortalSession(store, { ...bastion, portalUrl: mock.baseUrl });
+  const { portal } = await portalFixture(t);
   await assert.rejects(() => portal.login('locked', 'secret'), {
     code: 'PORTAL_LOGIN_FAILED',
     message: '门户用户名或密码不正确。',
