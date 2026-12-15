@@ -49,7 +49,7 @@ test('search previews and opens the exact sibling ahead of a longer connection k
   await expect(page.locator('.asset-target')).toHaveText('打开 demo~log');
   await search.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(selectedTab(page)).toHaveText('demo~log');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~log');
 });
 
 for (const navigation of ['stay', 'switch', 'return'] as const) {
@@ -75,7 +75,7 @@ for (const navigation of ['stay', 'switch', 'return'] as const) {
     await expect(create).toBeEnabled();
     const expected =
       navigation === 'stay' ? args.asset : navigation === 'switch' ? 'demo~other' : 'demo';
-    await expect(selectedTab(page)).toHaveText(expected);
+    await expect(selectedTab(page)).toHaveAttribute('title', expected);
     await expect(page).toHaveURL((url) => url.searchParams.get('asset') === expected);
   });
 }
@@ -92,7 +92,7 @@ test('SSH tabs distinguish the observed account from other shells before switchi
   await expect(cards.locator('button[title="demo"]')).toContainText('账号：reader');
   await expect(cards.locator('button[title="demo~ops"]')).toContainText('账号：operator');
   await expect(cards.locator('button[title="demo~unknown"]')).not.toContainText('账号：');
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
 });
 
 test('a connection named constructor stays read-only before takeover and after release', async ({
@@ -104,7 +104,7 @@ test('a connection named constructor stays read-only before takeover and after r
   );
   await page.goto('/?asset=constructor');
   const release = page.getByRole('button', { name: '释放', exact: true });
-  await expect(selectedTab(page)).toHaveText('constructor');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'constructor');
   await expect(release).toBeDisabled();
   await page.getByRole('button', { name: '接管终端' }).click();
   await release.click();
@@ -121,7 +121,7 @@ test('account search previews and opens the exact live account, not a prefix', a
   await expect(row).toContainText('当前账号：reader');
   await expect(row).not.toContainText('reader2');
   await row.click();
-  await expect(selectedTab(page)).toHaveText('demo~logs');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~logs');
 });
 
 test('equal IPs and duplicate bastion names still identify the route before and after selection', async ({
@@ -154,9 +154,9 @@ test('a blocked URL update does not close the workspace or prevent the next sele
     };
   });
   await cards.locator('[title="demo~logs"]').click();
-  await expect(selectedTab(page)).toHaveText('demo~logs');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~logs');
   await cards.locator('[title="demo~other"]').click();
-  await expect(selectedTab(page)).toHaveText('demo~other');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~other');
   await expect(page).toHaveURL('/?asset=demo%7Eother&view=full#shell');
 });
 
@@ -169,7 +169,7 @@ test('bastion filter scopes search and batch selection without switching session
   await page.getByRole('button', { name: '全选', exact: true }).click();
   await filter.selectOption({ label: 'Fixture（backup）' });
   await expect(page.locator('.asset-body strong')).toHaveText(['replica']);
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
   await expect(page.getByText('另有 1 个已选资产被筛选隐藏，不会加入本批。')).toBeVisible();
   await expect(page.getByRole('button', { name: '串行登录 (1)' })).toBeEnabled();
   const hidden = page.getByRole('list', { name: '隐藏的已选资产' });
@@ -214,7 +214,7 @@ test('clear matching filters restores the inventory and focus without losing sel
   await expect(page.locator('.asset-body strong')).toHaveText(['demo', 'replica']);
   await expect(page.getByLabel('选择 replica', { exact: true })).toBeChecked();
   await expect(sort).toHaveAttribute('aria-pressed', 'true');
-  await expect(selectedTab(page)).toHaveText('demo~logs');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~logs');
 });
 
 test('left and right follow horizontal asset cards without switching sessions', async ({
@@ -235,7 +235,7 @@ test('left and right follow horizontal asset cards without switching sessions', 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.keyboard.press('ArrowRight');
   await expect(cards.first()).toBeFocused();
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
 });
 
@@ -254,7 +254,7 @@ test('name sorting survives reload without restoring filters or batch selections
   await page.reload();
   await expect(names).toHaveText(['replica', 'zulu']);
   await expect(check).not.toBeChecked();
-  await expect(selectedTab(page)).toHaveText('zulu');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'zulu');
   await sort.click();
   await page.reload();
   await expect(names).toHaveText(['zulu', 'replica']);
