@@ -561,7 +561,7 @@ for (const field of ['sessions', 'operations', 'batches', 'assets', 'portal'] as
         }),
       );
       await page.goto('/');
-      await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+      await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
       await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
       await page.getByLabel('搜索资产').fill('demo');
       await expect(page.locator('.asset-body')).toContainText('demo');

@@ -67,6 +67,8 @@ test('SSH tabs select full keys across assets and close only the new sibling', a
   const tabs = page.locator('.connection-list button');
   const active = page.locator('.connection-list button[aria-pressed=true]');
   await expect(tabs).toHaveCount(3);
+  await expect(tabs.locator('strong')).toHaveText(['手动连接 1', 'logs', '手动连接 2']);
+  await expect(page.locator('.occupancy small')).toHaveText('SSH 2/4 · 0 执行中');
   await tabs.nth(2).click();
   await expect(active).toHaveAttribute('title', 'other');
   await tabs.nth(1).click();
@@ -74,12 +76,45 @@ test('SSH tabs select full keys across assets and close only the new sibling', a
   await page.getByRole('button', { name: '新建 SSH' }).click();
   await expect(active).toHaveAttribute('title', /^demo~[a-f0-9]{8}$/);
   const created = await active.getAttribute('title');
+  await expect(active.locator('strong')).toHaveText(created!.split('~')[1]);
   await expect(page.locator('.toolbar .danger')).toBeEnabled({ timeout: 7000 });
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('.toolbar .danger').click();
   await expect(active).toHaveAttribute('title', 'demo');
   await expect(tabs).toHaveCount(3, { timeout: 7000 });
   expect(calls).toEqual(['connect:' + created, 'close:' + created]);
+});
+
+test('asset details span the action columns on desktop and mobile', async ({ page }) => {
+  await workspace(page);
+  const card = page.locator('.asset.active');
+  await expect(card.locator('strong')).toHaveText('demo');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await card.evaluate((el) => {
+      const rect = (s: string) => {
+        const { top, left, bottom, right } = el.querySelector(s)!.getBoundingClientRect();
+        return { top, left, bottom, right };
+      };
+      return {
+        name: rect('strong'),
+        controls: [rect('.asset-switch'), rect('.favorite'), rect('button:last-child')],
+        account: rect('.asset-body span'),
+        status: rect('.asset-body small:last-child'),
+      };
+    });
+    const { name, controls, account, status } = boxes;
+    for (const control of controls) {
+      expect(control.top).toBeCloseTo(name.top);
+      expect(control.left).toBeGreaterThanOrEqual(name.right);
+      expect(control.bottom).toBeLessThanOrEqual(account.top);
+    }
+    expect(status.top).toBeGreaterThanOrEqual(account.bottom);
+    for (const row of [account, status]) {
+      expect(row.left).toBeCloseTo(name.left);
+      expect(row.right).toBeCloseTo(controls[2].right);
+    }
+  }
 });
 
 test('SSH input and settings remain scoped to their intended targets', async ({ page }) => {

@@ -68,7 +68,7 @@ test('a viewed sibling survives reload without taking over', async ({ page, requ
   await page.locator('.connections button[title="demo~scratch"]').click();
   await expect(page).toHaveURL(/asset=demo%7Escratch/);
   await page.reload();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
   await expect(page.getByRole('button', { name: '释放', exact: true })).toBeDisabled();
 });
 
@@ -219,7 +219,7 @@ test('reveal current clears filters without changing the selected connection', a
   await page.getByLabel('搜索资产').fill('no-match');
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByLabel('搜索资产')).toBeFocused();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
 });
 
 test('favorites persist locally and filter to the saved assets', async ({ page, request }) => {
@@ -260,7 +260,7 @@ test('the running filter selects the precise busy sibling', async ({ page, reque
   await page.locator('.asset-search').getByRole('button', { name: '执行中', exact: true }).click();
   await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
   await page.locator('.asset-body').click();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
 });
 
 test('canceling close keeps the current SSH session', async ({ page, request }) => {
@@ -273,7 +273,7 @@ test('canceling close keeps the current SSH session', async ({ page, request }) 
   await page.goto('/?asset=demo~scratch');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('button', { name: '关闭连接' }).click();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
   expect(closes).toBe(0);
 });
 
@@ -296,7 +296,7 @@ test('a late close response never changes the asset the user switched to', async
   await page.locator('.asset-body').filter({ hasText: 'fixture-2' }).click();
   release();
   await expect(page.getByRole('button', { name: '连接', exact: true })).toBeEnabled();
-  await expect(selectedTab(page)).toHaveText('fixture-2');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'fixture-2');
 });
 
 function operations(count: number) {
@@ -1451,10 +1451,10 @@ test('asset keys browse sorted matches without switching until Enter', async ({
   await expect(rows.last()).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(rows.first()).toBeFocused();
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
   await page.keyboard.press('Enter');
-  await expect(selectedTab(page)).toHaveText('fixture-2');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'fixture-2');
 });
 
 test('asset search keeps editing, IME and empty-result keystrokes local', async ({
@@ -1482,7 +1482,7 @@ test('asset search keeps editing, IME and empty-result keystrokes local', async 
   await expect(search).toBeFocused();
   await search.press('Escape');
   await expect(search).toHaveValue('');
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
 });
 
 test('closed operation history skips rows but keeps filters and expanded pages', async ({
@@ -1613,7 +1613,7 @@ test('connected filter opens a live sibling and excludes offline batch selection
   await expect(page.locator('.asset-body strong')).toHaveText(['demo']);
   await expect(page.getByRole('button', { name: '串行登录 (0)' })).toBeDisabled();
   await page.locator('.asset-body').click();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
   await page.getByLabel('搜索资产').fill('fixture-2');
   await page.getByRole('button', { name: '清除筛选' }).click();
   await expect(page.getByRole('checkbox', { name: '选择 fixture-2' })).toBeChecked();
@@ -1686,7 +1686,7 @@ test('paging moves focus by a screen of matches without opening or selecting ass
     await page.keyboard.press('PageDown');
     await expect(rows.last()).toBeFocused();
   }
-  await expect(selectedTab(page)).toHaveText('demo');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
   await expect(page.locator('aside input:checked')).toHaveCount(0);
 });
 
@@ -1736,7 +1736,7 @@ test('late clipboard feedback stays with the original connection', async ({ page
   await expect(page.getByRole('button', { name: '复制工作目录' })).toHaveCount(0);
   await page.getByRole('button', { name: '复制完整命令' }).click();
   await page.locator('.connections button[title="demo~scratch"]').click();
-  await expect(selectedTab(page)).toHaveText('demo~scratch');
+  await expect(selectedTab(page)).toHaveAttribute('title', 'demo~scratch');
   await page.evaluate(async () => {
     window.dispatchEvent(new Event('finish-copy'));
     await new Promise(requestAnimationFrame);

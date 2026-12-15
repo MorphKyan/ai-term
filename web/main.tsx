@@ -380,6 +380,10 @@ function App() {
   const displayed = useDisplayed(state);
   const leaseSeconds = config?.leaseSeconds ?? 300;
   const assets = config?.assets;
+  const assetNumbers = useMemo(
+    () => new Map(assets?.map((a, index) => [a.name, index + 1])),
+    [assets],
+  );
   const assetName = assetOf(asset);
   const configAsset = useMemo(() => assets?.find((a) => a.name === assetName), [assets, assetName]);
   useEffect(() => {
@@ -553,6 +557,12 @@ function App() {
 
   const canTakeOver = !current?.lease && terminalVisible(current?.status);
   const acceptsText = acceptsTerminalText(current?.status);
+  function tabLabel(key: string) {
+    const suffix = key.slice(assetOf(key).length + 1);
+    if (suffix) return suffix;
+    const number = assetNumbers.get(key);
+    return number ? '手动连接 ' + number : '手动连接';
+  }
   function terminalStatus() {
     if (!asset) return '请选择资产';
     if (!terminalOnline) return '终端重连中…';
@@ -798,10 +808,7 @@ function App() {
                     onClick={() => setAsset(row.asset)}
                     title={row.asset}
                   >
-                    <strong>
-                      <span>{assetOf(row.asset)}</span>
-                      <span>{row.asset.slice(assetOf(row.asset).length)}</span>
-                    </strong>
+                    <strong>{tabLabel(row.asset)}</strong>
                     <small>
                       <i className={`status-dot ${row.status}`} />
                       {labels[row.status]}
@@ -950,7 +957,7 @@ function App() {
               {current?.activeOperation && ' · 命令运行中'}
               {configAsset && (
                 <small>
-                  {assetName} · SSH {usedSlots}/{limit} · {runningCount} 执行中
+                  SSH {usedSlots}/{limit} · {runningCount} 执行中
                 </small>
               )}
             </span>

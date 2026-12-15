@@ -47,7 +47,7 @@ for (const [description, response] of [
     const takeover = page.getByRole('button', { name: '接管终端', exact: true });
     await takeover.click();
     await expect(page.getByRole('alert')).toContainText('本机后台返回异常');
-    await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+    await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
     await expect(takeover).toBeEnabled();
     expect(errors).toEqual([]);
   });
@@ -74,7 +74,7 @@ test('initial service outage exposes a retry that resumes the event stream', asy
   await expect(page.getByRole('status')).toHaveText('无法连接本机会话后台。');
   await page.unroute('**/api/events');
   await page.getByRole('button', { name: '重新连接' }).click();
-  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+  await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
 });
 
 test('a permanently closed state stream can be restarted after the app loads', async ({
@@ -93,7 +93,7 @@ test('a permanently closed state stream can be restarted after the app loads', a
     { times: 1 },
   );
   await page.goto('/');
-  const heading = selectedTab(page).filter({ hasText: /^demo$/ });
+  const heading = selectedTab(page).and(page.locator('[title="demo"]'));
   const status = page.locator('.connection-status');
   await expect(heading).toBeVisible();
   await expect(status).toHaveText('已断开');
@@ -116,7 +116,7 @@ test('existing terminal works without portal login and has no SSH password form'
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+  await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
   await expect(page.getByLabel('命令', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '执行并获取结果' })).toHaveCount(0);
   const response = await request.post('/api/rpc', {
@@ -149,7 +149,7 @@ test('existing terminal works without portal login and has no SSH password form'
   await page.getByRole('button', { name: '释放', exact: true }).click();
   await expect(page.locator('.terminal-title')).toContainText('只读监控');
   await page.reload();
-  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+  await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
   expect(errors).toEqual([]);
 });
 test('history distinguishes retained Shell state from isolated agent commands', async ({
@@ -606,12 +606,12 @@ test('system limit and switching between two real terminals preserve read-only a
     await expect(occupancy).toContainText('1 执行中');
     await expect(panel.getByRole('button', { name: /新建 SSH/ })).toBeDisabled();
     await panel.locator('[title="demo~logs"]').click();
-    await expect(selectedTab(page)).toHaveText(key);
+    await expect(selectedTab(page)).toHaveAttribute('title', key);
     await expect(occupancy).toContainText('检查日志');
     await expect(page.getByTestId('terminal')).toContainText('logs_visible');
     await expect(page.getByRole('button', { name: '只读旁观' })).toBeDisabled();
     await panel.locator('button[title="demo"]').click();
-    await expect(selectedTab(page)).toHaveText('demo');
+    await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
     await expect(page.getByRole('button', { name: '接管终端', exact: true })).toBeEnabled();
     await expect(page.getByTestId('terminal')).not.toContainText('logs_visible');
     await rpc('operation_wait', { operationId: job.result.id, leaseToken, waitMs: 4000 });
@@ -621,7 +621,7 @@ test('system limit and switching between two real terminals preserve read-only a
     page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: '关闭连接' }).click();
     await expect(occupancy).toContainText('SSH 1/2');
-    await expect(selectedTab(page)).toHaveText('demo');
+    await expect(selectedTab(page)).toHaveAttribute('title', 'demo');
   } finally {
     if (leaseToken) await rpc('release', { asset: key, leaseToken });
     await rpc('close', { asset: key });
@@ -725,7 +725,7 @@ test('a malformed snapshot does not erase the last usable workspace', async ({ p
     }),
   );
   await page.goto('/');
-  await expect(selectedTab(page).filter({ hasText: /^demo$/ })).toBeVisible();
+  await expect(selectedTab(page).and(page.locator('[title="demo"]'))).toBeVisible();
   await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible();
   expect(errors).toEqual([]);
 });
