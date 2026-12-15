@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import { connectDaemon, stopDaemon } from './client.js';
 import { startServer } from './server.js';
-import { actions } from './actions.js';
+import { actions, defaultWaitMs, maxWaitMs, subshellWaitMs } from './actions.js';
 import { controlKeys } from './core/tmux.js';
 import { configSchema } from './core/store.js';
 import { publicError, ToolError } from './shared.js';
@@ -11,7 +11,7 @@ import { publicError, ToolError } from './shared.js';
 const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge serve                         前台运行（停止后 SSH 保留）
   bastion-bridge start | stop | status
-  bastion-bridge exec ASSET 'COMMAND' --lease TOKEN [--cwd DIR] [--request-id ID] [--wait-ms 30000]
+  bastion-bridge exec ASSET 'COMMAND' --lease TOKEN [--cwd DIR] [--request-id ID] [--wait-ms ${defaultWaitMs}]
   bastion-bridge subshell-exec ASSET 'COMMAND' [--cwd DIR] [--lease TOKEN] [--request-id ID]
   bastion-bridge subshell-batch ASSET --commands-file FILE [--cwd DIR] [--lease TOKEN] [--request-id ID] [--check]
   bastion-bridge list [--query TEXT] [--enabled true|false] [--occupied true|false]
@@ -24,7 +24,7 @@ const help = `bastion bridge — 本机堡垒机会话工具
   bastion-bridge key ASSET KEY --lease TOKEN
     KEY: ${controlKeys.join(', ')}
   bastion-bridge read ASSET --lease TOKEN [--cursor N]
-  bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms 30000]
+  bastion-bridge wait OPERATION [--lease TOKEN] [--wait-ms ${defaultWaitMs}]
   bastion-bridge result OPERATION [--cursor N]
   bastion-bridge import ASSET --socket TMUX_SOCKET --name TMUX_SESSION
   bastion-bridge config [--snapshot | --config-file FILE [--config-revision REV] [--check]]
@@ -34,7 +34,9 @@ subshell-batch --check 仅离线校验请求和命令数组格式，不连接、
 config --check 仅离线校验配置文件，不保存、不检查在线版本或连接占用。
 --purpose 用途会显示在网页上，最多 200 个字符，请勿填写敏感信息。
 list 可组合筛选：--query 搜索资产、IP、账号、堡垒机 ID、占用者或用途；--occupied 表示存在租约。
---wait-ms 为 0 至 60000 的十进制整数（0 立即返回）；--cursor 为非负十进制安全整数。
+--wait-ms 为十进制整数，0 立即返回。exec / wait 默认 ${defaultWaitMs}，最大 ${maxWaitMs}；
+subshell-exec / subshell-batch 默认 ${subshellWaitMs.default}，最大 ${subshellWaitMs.max}。
+--cursor 为非负十进制安全整数。
 输出均为 JSON。密码/验证码只能由私有文件读取，不提供命令行明文参数。
 默认流程：acquire → exec（当前 Bash 环境持续保留）→ release（保留 SSH 和环境）。
 高级操作：subshell-exec/subshell-batch 使用独立子 Shell，可自动申请和释放占用。
@@ -80,16 +82,18 @@ function configImport(file: string, revision?: string) {
   return { config: source.config, expectedRevision: version.data };
 }
 
-function numericOption(name: 'wait-ms' | 'cursor', values: string[] | undefined) {
-  const schema =
-    name === 'wait-ms' ? actions.operation_wait.shape.waitMs : actions.operation_read.shape.cursor;
+function numericOption(
+  name: 'wait-ms' | 'cursor',
+  values: string[] | undefined,
+  max = Number.MAX_SAFE_INTEGER,
+) {
   let result: number | undefined;
   for (const raw of values ?? []) {
     const value = Number(raw);
-    if (!/^\d+$/.test(raw) || !schema.safeParse(value).success)
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value > max)
       invalidRequest(
         name === 'wait-ms'
-          ? '--wait-ms 必须是 0 至 60000 的十进制整数。'
+          ? `--wait-ms 必须是 0 至 ${max} 的十进制整数。`
           : '--cursor 必须是非负十进制安全整数。',
       );
     result = value;
@@ -190,7 +194,11 @@ async function main() {
   onlyFor(['socket', 'name'], 'import');
   onlyFor(['submit'], 'send');
   if (v.cwd === '') invalidRequest('--cwd 不能为空。要使用当前目录，请省略 --cwd。');
-  const waitMs = numericOption('wait-ms', v['wait-ms']);
+  const waitMs = numericOption(
+    'wait-ms',
+    v['wait-ms'],
+    command === 'exec' || command === 'wait' ? maxWaitMs : subshellWaitMs.max,
+  );
   const cursor = numericOption('cursor', v.cursor);
   if (p.length > 1 && ['serve', 'stop', 'start', 'status'].includes(command))
     invalidRequest(`${command} 不接受额外参数。`);
