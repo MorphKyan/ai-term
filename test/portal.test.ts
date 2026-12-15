@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -401,6 +402,33 @@ test('changing the portal URL invalidates the session without sending cookies to
   assert.equal(new PortalSession(store, changed).state().status, 'logged_out');
 });
 
+function expectedOptions(knownHosts: string, timeout: number, interval: number) {
+  return [
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    'UpdateHostKeys=no',
+    '-o',
+    'GlobalKnownHostsFile=/dev/null',
+    '-o',
+    `UserKnownHostsFile=${knownHosts}`,
+    '-o',
+    `ConnectTimeout=${timeout}`,
+    '-o',
+    `ServerAliveInterval=${interval}`,
+    '-o',
+    'ServerAliveCountMax=3',
+    '-o',
+    'PubkeyAuthentication=no',
+    '-o',
+    'PreferredAuthentications=password',
+    '-o',
+    'NumberOfPasswordPrompts=1',
+    '-o',
+    'LogLevel=ERROR',
+  ];
+}
+
 test('managed SFTP reuses one process across aliases, replaces accounts and closes on logout', async (t) => {
   const mock = await mockPortal(['app', 'other']);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-portal-'));
@@ -435,6 +463,19 @@ test('managed SFTP reuses one process across aliases, replaces accounts and clos
   await manager.call('portal_code', { bastion: 'qizhi', code: '123456' });
   const args = { asset: '10.0.0.5', action: 'list', remotePath: '/data' } as const;
   const home = await manager.sftp({ asset: args.asset, action: 'list' });
+  assert.deepEqual(fake.args(), [
+    '-o',
+    'BatchMode=no',
+    '-F',
+    '/dev/null',
+    '-b',
+    '-',
+    ...expectedOptions(store.knownHostsPath, 20, 15),
+    '-P',
+    '22',
+    '--',
+    'tester@127.0.0.1',
+  ]);
   assert.equal(home.remotePath, '/srv/test user');
   assert.equal(home.entries?.[0].path, '/srv/test user/file.bin');
   const results = await Promise.all([manager.sftp(args), manager.sftp(args)]);
@@ -536,7 +577,7 @@ class SshTerminal implements Terminal {
 
 test('portal SSH replaces the interactive login and keeps the OTP out of the command line', async (t) => {
   const mock = await mockPortal();
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bastion-bridge-ssh-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bastion bridge's ssh-"));
   const store = new Store(root);
   const config = store.config();
   const bastion: Bastion = {
@@ -577,6 +618,16 @@ test('portal SSH replaces the interactive login and keeps the OTP out of the com
   const wrapper = path.join(root, 'state', 'portal-ssh-one.sh');
   assert.equal(fs.statSync(wrapper).mode & 0o777, 0o700);
   assert.match(fs.readFileSync(wrapper, 'utf8'), /BASTION_BRIDGE_SSH_PASSWORD/);
+  fs.writeFileSync(path.join(root, 'ssh'), '#!/bin/sh\nprintf "%s\\0" "$@"\n', { mode: 0o700 });
+  const argv = execFileSync(wrapper, { env: { PATH: root }, encoding: 'utf8' });
+  assert.deepEqual(argv.split('\0').slice(0, -1), [
+    '-tt',
+    ...expectedOptions(store.knownHostsPath, 15, 30),
+    '-p',
+    '22',
+    '--',
+    'tester@127.0.0.1',
+  ]);
   const askpass = path.join(store.stateDir, 'portal-ssh-askpass.sh');
   assert.equal(
     fs.readFileSync(askpass, 'utf8'),

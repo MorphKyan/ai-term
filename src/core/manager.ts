@@ -32,6 +32,7 @@ import { ZodError } from 'zod';
 import { Store, findAsset, requireEnabledAsset } from './store.js';
 import { PortalFiles, type PortalFileArgs } from './portal-files.js';
 import { KeyedQueue } from './queue.js';
+import { openSshOptions } from './openssh.js';
 import { ensureAskpass } from './askpass.js';
 import type { ActionArgs } from '../actions.js';
 import type { SftpOptions } from './sftp.js';
@@ -481,28 +482,7 @@ export class Manager extends EventEmitter {
     return [
       'ssh',
       '-tt',
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      'UpdateHostKeys=no',
-      '-o',
-      'GlobalKnownHostsFile=/dev/null',
-      '-o',
-      `UserKnownHostsFile=${this.store.knownHostsPath}`,
-      '-o',
-      'ConnectTimeout=15',
-      '-o',
-      'ServerAliveInterval=30',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-o',
-      'PubkeyAuthentication=no',
-      '-o',
-      'PreferredAuthentications=password',
-      '-o',
-      'NumberOfPasswordPrompts=1',
-      '-o',
-      'LogLevel=ERROR',
+      ...openSshOptions(this.store.knownHostsPath, 15, 30),
       '-p',
       String(port),
       '--',

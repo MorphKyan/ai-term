@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isRemoteFilePath, ToolError } from '../shared.js';
+import { openSshOptions } from './openssh.js';
 import { ensureAskpass } from './askpass.js';
 
 interface SftpTarget {
@@ -358,28 +359,7 @@ export class SftpClient {
       '/dev/null',
       '-b',
       '-',
-      '-o',
-      'StrictHostKeyChecking=yes',
-      '-o',
-      'UpdateHostKeys=no',
-      '-o',
-      'GlobalKnownHostsFile=/dev/null',
-      '-o',
-      `UserKnownHostsFile=${this.target.knownHosts}`,
-      '-o',
-      'ConnectTimeout=20',
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-o',
-      'PubkeyAuthentication=no',
-      '-o',
-      'PreferredAuthentications=password',
-      '-o',
-      'NumberOfPasswordPrompts=1',
-      '-o',
-      'LogLevel=ERROR',
+      ...openSshOptions(this.target.knownHosts, 20, 15),
       '-P',
       String(this.target.port),
       '--',
