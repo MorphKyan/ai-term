@@ -548,12 +548,10 @@ function App() {
     );
   const report = state.batches.filter((b) => !batchActive(b)).at(-1);
   const limit = state.config.maxSshConnections;
-  // The server also lists every unconnected asset. Only show the selected placeholder.
-  const tabs = state.sessions.filter((row) => row.status !== 'disconnected' || row.asset === asset);
+  // Only the selected asset's sessions and its current placeholder belong in the strip.
+  const tabs = connections.filter((row) => row.status !== 'disconnected' || row.asset === asset);
   if (!current && configAsset) tabs.push({ asset, ip: configAsset.ip, status: 'disconnected' });
-  const nextTab =
-    connections.find((row) => row.asset !== asset && row.status !== 'disconnected') ??
-    tabs.find((row) => row.asset !== asset);
+  const nextTab = tabs.find((row) => row.asset !== asset);
 
   const canTakeOver = !current?.lease && terminalVisible(current?.status);
   const acceptsText = acceptsTerminalText(current?.status);
