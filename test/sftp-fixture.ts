@@ -54,7 +54,8 @@ export function fakeSftpProcess(root: string) {
   return {
     log,
     args() {
-      return fs.readFileSync(log + '.argv', 'utf8').split('\0').slice(0, -1);
+      const raw = fs.readFileSync(log + '.argv', 'utf8');
+      return raw.split('\0').slice(0, -1);
     },
     starts() {
       if (!fs.existsSync(log)) return [];
